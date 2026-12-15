@@ -44,6 +44,8 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
       - run: npm run check
+      - name: Exercise the disposable PostgreSQL proofs
+        run: node --test --test-concurrency=1 proofs/postgres/*.test.mjs
       - run: npm ls --all > /dev/null
       - run: npm audit --audit-level=high
 

@@ -23,6 +23,16 @@ On Linux, install the browser libraries with Playwright's `--with-deps` option i
 
 The root pins the same fingerprint package as the client to keep npm’s dependency tree consistent. The dependency override limits the `minimatch` update to the Expo fingerprint tool. Recheck its upstream dependency, audit, both exports and the clean install before changing or removing the override. Track [the glob pattern advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [the escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4).
 
+## Isolated database proofs
+
+The source job also runs the [PostgreSQL experiments](../proofs/postgres/README.md). With PostgreSQL 16 server binaries on the path and a non-root account, repeat them locally from the repository root.
+
+```sh
+node --test --test-concurrency=1 proofs/postgres/*.test.mjs
+```
+
+Each test uses its own disposable cluster with a private Unix socket. Leave any existing database untouched. The demo and its regular test commands do not require PostgreSQL.
+
 ## Test matrix
 
 | Environment                              | Checks                                                                                                                                                                   | Evidence and limits                                                                                                                       |

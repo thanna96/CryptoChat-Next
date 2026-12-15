@@ -1,0 +1,33 @@
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 3px solid #217dc3;
+  outline-offset: -3px;
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+div:has(> input:focus-visible),
+div:has(> textarea:focus-visible) {
+  box-shadow: 0 0 0 2px #127a69;
+}
+::selection {
+  color: #0f302e;
+  background: #a9e7cf;
+}
+body {
+  overscroll-behavior: none;
+  background: #f5f8f7;
+}
+#root {
+  height: 100dvh;
+}
+textarea {
+  field-sizing: content;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #b5c7c3 transparent;
+}

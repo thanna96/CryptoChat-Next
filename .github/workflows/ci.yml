@@ -22,14 +22,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - run: npm ci --ignore-scripts --engine-strict --no-audit --no-fund
+      - &install
+        run: npm ci --ignore-scripts --engine-strict --no-audit --no-fund
       - name: Validate workflow syntax with actionlint
         shell: bash
         run: |
@@ -44,8 +47,30 @@ jobs:
       - run: npm ls --all > /dev/null
       - run: npm audit --audit-level=high
 
+  web:
+    name: Web export and browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - run: npm run export:web
+      - run: npm exec --no -- playwright install --with-deps chromium webkit
+      - run: npm run test:web
+
+  ios:
+    name: iOS JavaScript export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - run: npm run export:ios
+
   ci-gate:
-    needs: [quality]
+    needs: [quality, web, ios]
     if: always()
     permissions: {}
     runs-on: ubuntu-24.04
@@ -57,7 +82,7 @@ jobs:
         shell: node {0}
         run: |
           const results = JSON.parse(process.env.RESULTS);
-          const required = ['quality'];
+          const required = ['quality', 'web', 'ios'];
           for (const name of required) {
             const result = results[name]?.result;
             console.log(name, result ?? 'missing');

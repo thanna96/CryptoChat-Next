@@ -8,7 +8,7 @@ const workflows = new URL('../.github/workflows/', import.meta.url);
 const load = (file) => parse(readFileSync(new URL(file, workflows), 'utf8'));
 const ci = load('ci.yml');
 const gate = ci.jobs['ci-gate'];
-const required = ['quality'];
+const required = ['quality', 'web', 'ios'];
 
 // The absence of a condition matters. A literal YAML false would silently skip the step.
 function mandatory(entry) {
@@ -57,12 +57,16 @@ test('untrusted jobs have bounded time, pinned actions, no saved credentials or 
   }
 });
 
-test('required checks include source and dependency validation', () => {
+test('required checks include source, audit, both exports and the exported browser app', () => {
   const commands = (id) => ci.jobs[id].steps.map((step) => step.run);
   const quality = commands('quality');
   assert.ok(quality.includes('npm run check'));
   assert.ok(quality.includes('npm audit --audit-level=high'));
   assert.ok(quality.includes('npm ls --all > /dev/null'));
+  assert.ok(commands('ios').includes('npm run export:ios'));
+  const web = commands('web');
+  const build = web.indexOf('npm run export:web');
+  assert.ok(build >= 0 && web.indexOf('npm run test:web') > build);
 });
 
 // Run the gate's actual inline program, so changing its logic changes these results.

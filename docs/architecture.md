@@ -2,7 +2,7 @@
 
 ## M0 boundary
 
-**The planned M0 demo uses synthetic data. It provides no private messaging.** The web server may deliver the application bundle and its assets. Opening a thread, typing, retrying a send or completing a simulated verification must never transmit conversation data. Use invented text even when testing locally.
+**The M0 demo uses synthetic data. It provides no private messaging.** The web server may deliver the application bundle and its assets. Opening a thread, typing, retrying a send or completing a simulated verification must never transmit conversation data. Use invented text even when testing locally.
 
 | Location                   | Responsibility                                                                                                        |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------- |

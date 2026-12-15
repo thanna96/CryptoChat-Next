@@ -13,7 +13,7 @@ function pair(t) {
       ('phone', 'b_phone', 'b_web', 60),
       ('replacement', 'b_new', 'b_web', 60),
       ('old', 'a_web', 'a_phone', 1),
-      ('other-account', 'b_new', 'a_phone', 60);
+      ('other-account', 'b_new', 'a_web', 60);
     UPDATE room SET tick = 1;
   `);
   return db;
@@ -61,10 +61,11 @@ test('the sponsoring installation must approve the exact request before expiry',
   assert.equal(await other("SELECT approve('web','a_web')"), 'f');
   assert.equal(await bob("SELECT approve('web','a_web')"), 'f');
   assert.equal(await alice("SELECT approve('web','a_laptop')"), 'f');
-  assert.equal(await alice("SELECT approve('other-account','b_new')"), 'f');
   assert.equal(await alice("SELECT approve('old','a_web')"), 'f');
   assert.equal(await alice("SELECT approve('web','a_web')"), 't');
   assert.equal(await alice("SELECT approve('web','a_web')"), 'f');
+  // Active sponsor, different platforms, unoccupied phone slot, wrong account.
+  assert.equal(await other("SELECT approve('other-account','b_new')"), 'f');
   assert.equal(await bob("SELECT approve('phone','b_phone')"), 't');
   assert.equal(await other('SELECT grants()'), 'a_phone\na_web\nb_phone\nb_web');
   assert.equal(sql('SELECT count(*) FROM requests WHERE used'), '2');

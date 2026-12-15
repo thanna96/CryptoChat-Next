@@ -1,6 +1,6 @@
 // All server state lives under a fresh owner-only directory. No existing cluster,
 // connection environment variables, service files or TCP listeners are used.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,13 +14,18 @@ export function database(t) {
   const root = mkdtempSync('/tmp/cryptochat-postgres-');
   const data = join(root, 'data');
   const clients = new Set();
-  let started = false;
+  let attemptedStart = false;
   const control = (...args) =>
     execFileSync(join(bin, 'pg_ctl'), ['-D', data, '-w', '-t', '20', ...args], options);
 
   t.after(() => {
     for (const child of clients) child.stdin.end();
-    if (started) control('stop', '-m', 'fast');
+    // pg_ctl can time out while the server keeps starting in the background.
+    if (attemptedStart) {
+      const { status } = spawnSync(join(bin, 'pg_ctl'), ['status', '-D', data], options);
+      if (status === 0) control('stop', '-m', 'fast');
+      else if (status !== 3) throw Error('Cannot confirm that the temporary cluster stopped');
+    }
     rmSync(root, { recursive: true, force: true });
   });
   execFileSync(
@@ -50,8 +55,8 @@ export function database(t) {
       '',
     ].join('\n'),
   );
+  attemptedStart = true;
   control('start', '-l', join(root, 'server.log'));
-  started = true;
 
   const args = (user) => [
     '-X',

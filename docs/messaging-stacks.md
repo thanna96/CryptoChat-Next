@@ -2,7 +2,7 @@
 
 [Issue #5](https://github.com/thanna96/CryptoChat-Next/issues/5) · 15 December 2026 UTC · [Product decisions](decisions.md) · [Threat model](threat-model.md)
 
-**No stack has passed M1.** The default Synapse policy failed a storage test. Wire CoreCrypto can open local stores in a browser and an iOS simulator. Advance it only to isolated experiments. The existing messenger stays synthetic. No accounts, hosting, distribution license or production protocol have been selected.
+**No stack has passed M1.** Synapse’s built-in retention failed a storage test with an explicit seven-day policy. Wire CoreCrypto can open local stores in a browser and an iOS simulator. Advance it only to isolated experiments. The existing messenger stays synthetic. No accounts, hosting, distribution license or production protocol have been selected.
 
 ## The decision that rules out stock retention
 

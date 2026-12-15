@@ -1,4 +1,4 @@
-"""Characterize Synapse's default retention on synthetic encrypted-event envelopes."""
+"""Characterize seven-day Synapse retention on synthetic encrypted-event envelopes."""
 
 import json
 from importlib.metadata import version

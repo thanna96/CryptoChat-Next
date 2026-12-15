@@ -13,7 +13,7 @@ work=$(sh proofs/bindings/prepare.sh browser) &&
   python3.13 -m http.server 4174 --bind 127.0.0.1 --directory "$work/web"
 ```
 
-In a second terminal, run `node proofs/bindings/browsers.mjs`. The check runs Chromium and two WebKit sessions. It exits nonzero if any store fails. With Playwright 1.66.0 on this Mac the last session reports an unavailable origin private file system (OPFS) for CoreCrypto. Preserve that failure in the result. Never switch to unprotected storage to get a passing result.
+In a second terminal, run `node proofs/bindings/browsers.mjs`. The check runs Chromium and two WebKit sessions. It exits nonzero if any store fails. With Playwright 1.66.0 on this Mac, CoreCrypto failed to initialize its origin private file system (OPFS) pool in the ephemeral WebKit session. Preserve that failure in the result. Never switch to unprotected storage to get a passing result.
 
 For a manual check, open `http://127.0.0.1:4174/` in a fresh test profile in Safari or in the iOS simulator. Allow the two checks to finish. Record only the platform, version and two status lines. Stop the server with Ctrl+C. Discard the profile to remove IndexedDB and OPFS data.
 

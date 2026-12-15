@@ -20,7 +20,7 @@ python -m pip check
 python -m twisted.trial tests.rest.client.test_retention quiet_room.QuietRoom.test_storage_after_expiry
 ```
 
-The expected result is **13 tests passed**. Twelve come from [upstream](https://github.com/element-hq/synapse/blob/v1.167.0/tests/rest/client/test_retention.py). [The extra test](quiet_room.py) sends one opaque marker in each of two rooms using the encrypted event type. Only the busy room gets another event on day four. Both use a seven-day maximum with hourly purge jobs.
+The expected result is **13 tests passed**. Twelve come from [upstream](https://github.com/element-hq/synapse/blob/v1.167.0/tests/rest/client/test_retention.py). [The extra test](quiet_room.py) sends one opaque marker in each of two rooms using the encrypted event type. Only the busy room gets another event on day four. The test explicitly enables a seven-day maximum with hourly purge jobs in both rooms. [Synapse ships with retention disabled](https://github.com/element-hq/synapse/blob/v1.167.0/synapse/config/retention.py#L50).
 
 | Day eight                   | Visible through the client filter | Payload in the event_json table |
 | --------------------------- | --------------------------------- | ------------------------------- |

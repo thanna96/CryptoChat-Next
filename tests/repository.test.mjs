@@ -6,7 +6,7 @@ import { parse } from 'yaml';
 
 const read = (path) => readFileSync(path, 'utf8');
 
-test('setup instructions, source links and screenshots resolve from a clean checkout', () => {
+test('setup instructions and source links resolve from a clean checkout', () => {
   for (const file of globSync(['*.md', 'docs/**/*.md'])) {
     for (const [, target] of read(file).matchAll(/\]\(([^)]+)\)/g)) {
       const [path] = target.split('#');

@@ -1,13 +1,11 @@
 # CryptoChat Next
 
-A one-to-one messenger in development for the web and iPhone. Try the inbox, pick up a draft where you left it, or see what happens when a message fails to send.
+A one-to-one messenger in development for the web and iPhone.
 
-[Run locally](#run-locally) · [Try the demo](#try-the-demo) · [Beta roadmap](https://github.com/thanna96/CryptoChat-Next/issues/27) · [Security](SECURITY.md)
+[Run locally](#run-locally) · [Beta roadmap](https://github.com/thanna96/CryptoChat-Next/issues/27) · [Security](SECURITY.md)
 
 > [!IMPORTANT]
 > **Local demo only. Use invented text.** There are no real accounts, encryption, message delivery or secure storage. The people, portraits, verification codes and receipts are fictional. Reloading or resetting the demo clears your changes.
-
-![Desktop browser showing eight sample chats alongside Maya's conversation about a morning photo walk. The demo notice and message lifetime are visible above the thread.](docs/images/web.png)
 
 ## Run locally
 
@@ -19,21 +17,6 @@ npm run dev
 ```
 
 Open the local URL printed by Expo. You can start exploring immediately without an account, API key or environment file. [Optional CLI settings](apps/client/.env.example) are available for development.
-
-## Try the demo
-
-These are screenshots of the running web client at a phone-sized viewport. Select any image for a closer look.
-
-|                                                          Find a chat                                                          |                                                      Pick up a conversation                                                      |                                                                 Check a contact                                                                  |
-| :---------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------: |
-| [![Narrow inbox with search, unread and favorite filters, and one failed send](docs/images/inbox.png)](docs/images/inbox.png) | [![Maya's sample conversation with read labels, timer and composer](docs/images/conversation.png)](docs/images/conversation.png) | [![Kai's sample verification dialog with a comparison code and an option to cancel](docs/images/verification.png)](docs/images/verification.png) |
-
-- **Maya Chen** · Type a reply and switch chats. Return to find your draft. Open the timer to see how the proposed 24-hour window works.
-- **Kai Park** · Cancel the sample verification. The composer stays locked. Try again and select **Simulate a match** to open the thread.
-- **Theo Walker** · In Settings, enable **Simulate offline**. Retry the failed message, then select **Reconnect**. Watch the original bubble change from queued to delivered.
-- **Settings** · Turn off **Read indicators** to hide read labels. Choose **Reset demo** to start over.
-
-On the web, use <kbd>⌘</kbd> or <kbd>Ctrl</kbd> + <kbd>K</kbd> to search chats, <kbd>Enter</kbd> to send locally and <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line.
 
 ## What the beta must prove
 

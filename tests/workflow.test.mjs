@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import test from 'node:test';
+import { parse } from 'yaml';
+
+const workflows = new URL('../.github/workflows/', import.meta.url);
+const load = (file) => parse(readFileSync(new URL(file, workflows), 'utf8'));
+const ci = load('ci.yml');
+const gate = ci.jobs['ci-gate'];
+const required = ['quality'];
+
+test('all pull requests and main pushes run one unprivileged ci-gate', () => {
+  assert.deepEqual(ci.on, { pull_request: null, push: { branches: ['main'] } });
+  assert.deepEqual(ci.permissions, { contents: 'read' });
+  assert.deepEqual(gate.permissions, {});
+  assert.equal(gate.if, 'always()');
+  assert.ok(!gate['continue-on-error']);
+  assert.equal(gate['runs-on'], 'ubuntu-24.04');
+  assert.ok(gate['timeout-minutes'] > 0 && gate['timeout-minutes'] <= 5);
+  assert.deepEqual(gate.needs.toSorted(), required.toSorted());
+  const checks = readdirSync(workflows)
+    .filter((file) => /\.ya?ml$/.test(file))
+    .flatMap((file) => Object.entries(load(file).jobs).map(([id, job]) => job.name ?? id));
+  assert.equal(checks.filter((name) => name === 'ci-gate').length, 1);
+});
+
+test('untrusted jobs have bounded time, pinned actions, no saved credentials or shared caches', () => {
+  assert.doesNotMatch(JSON.stringify(ci), /\bsecrets\s*(?:\.|\[)/i);
+  for (const id of required) {
+    const job = ci.jobs[id];
+    assert.equal(job['runs-on'], 'ubuntu-24.04');
+    assert.ok(job['timeout-minutes'] > 0 && job['timeout-minutes'] <= 15);
+    assert.ok(!job.permissions && !job.if && !job['continue-on-error']);
+    const actions = job.steps.filter((step) => step.uses);
+    assert.equal(actions.length, 2);
+    assert.match(actions[0].uses, /^actions\/checkout@[a-f0-9]{40}$/);
+    assert.match(actions[1].uses, /^actions\/setup-node@[a-f0-9]{40}$/);
+    assert.equal(actions[0].with['persist-credentials'], false);
+    assert.equal(actions[1].with['package-manager-cache'], false);
+    assert.equal(actions[1].with['node-version-file'], '.nvmrc');
+    assert.equal(actions[1].with.cache, undefined);
+    assert.ok(job.steps.some((step) => /^npm ci .*--ignore-scripts\b/.test(step.run)));
+    assert.ok(job.steps.every((step) => !step.if && !step['continue-on-error']));
+  }
+});
+
+test('required checks include source and dependency validation', () => {
+  const commands = (id) => ci.jobs[id].steps.map((step) => step.run);
+  const quality = commands('quality');
+  assert.ok(quality.includes('npm run check'));
+  assert.ok(quality.includes('npm audit --audit-level=high'));
+  assert.ok(quality.includes('npm ls --all > /dev/null'));
+});
+
+// Run the gate's actual inline program, so changing its logic changes these results.
+function runGate(results) {
+  assert.equal(gate.steps.length, 1);
+  const [step] = gate.steps;
+  assert.ok(!step.if && !step['continue-on-error']);
+  assert.equal(step.shell, 'node {0}');
+  assert.equal(step.env.RESULTS, '${{ toJSON(needs) }}');
+  const processResult = spawnSync(process.execPath, ['--eval', step.run], {
+    env: { RESULTS: JSON.stringify(results) },
+    timeout: 5000,
+  });
+  assert.ifError(processResult.error);
+  return processResult.status;
+}
+
+const passing = Object.fromEntries(required.map((name) => [name, { result: 'success' }]));
+
+test('ci-gate accepts only the complete set of successful mandatory jobs', () => {
+  assert.equal(runGate(passing), 0);
+  assert.equal(runGate({ ...passing, unknown: { result: 'success' } }), 1);
+});
+
+for (const name of required) {
+  test(`ci-gate fails closed on a non-passing or missing ${name} job`, () => {
+    for (const result of ['failure', 'cancelled', 'skipped', 'unexpected', undefined]) {
+      assert.equal(runGate({ ...passing, [name]: { result } }), 1, String(result));
+    }
+    const missing = { ...passing };
+    delete missing[name];
+    assert.equal(runGate(missing), 1);
+    assert.equal(runGate({ ...missing, unrelated: { result: 'success' } }), 1);
+  });
+}

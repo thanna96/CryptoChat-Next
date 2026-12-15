@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="referrer" content="no-referrer">
+<title>CryptoChat Next · Build plan and agent prompt</title>
+<style>
+:root{--ink:#142f31;--quiet:#455e5f;--accent:#006653;--border:#cfdbd7;--tint:#e7f4ec;--warm:#fcf3df}
+*{box-sizing:border-box}html{scroll-padding-top:1rem}body{margin:0;background:#f7f9f7;color:var(--ink);font:16px/1.56 system-ui,-apple-system,sans-serif}article{max-width:1060px;margin:auto;padding:32px 42px 58px}
+a{color:var(--accent);text-underline-offset:3px}header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:18px;border-bottom:1px solid var(--border)}header b,.label,th,.num{font:600 12px/1.5 ui-monospace,SFMono-Regular,monospace;letter-spacing:.07em;text-transform:uppercase}header b,.num,.label{color:var(--accent)}
+header a{font-size:14px}h1,h2,h3,p,ul,ol{margin:0}h1{font-size:clamp(40px,6.2vw,67px);line-height:1.06;letter-spacing:-.06em;margin:30px 0 14px}h2{font-size:27px;letter-spacing:-.035em;line-height:1.18}h3{font-size:18px;letter-spacing:-.02em}h3+p,p+p{margin-top:6px}
+.lead{font-size:20px;max-width:780px;line-height:1.48;letter-spacing:-.01em}nav{display:flex;gap:12px 22px;flex-wrap:wrap;margin:25px 0;font-size:14px;font-weight:600}
+section{margin-top:35px}section>h2{border-top:1px solid var(--border);padding:24px 0 14px}.num{margin-right:12px;vertical-align:middle}
+.call{border-left:4px solid var(--accent);background:var(--tint);padding:16px 21px} .call p{max-width:900px}.notice{background:var(--warm);border-color:#987235}
+.flex{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:14px}button,select{font:inherit;font-weight:600;font-size:14px;cursor:pointer;border-radius:7px;padding:10px 15px;border:1px solid var(--accent)}button{color:white;background:var(--accent)}select{background:white;color:var(--ink)}button:hover{background:#00473c}button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #b55816;outline-offset:4px}
+code,pre,textarea{font:14px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}code{color:#144c47}small,.hint,#status,footer{font-size:14px;color:var(--quiet)}#status{font-weight:600}
+details{margin-top:14px}summary{cursor:pointer;font-weight:600;color:var(--accent)}textarea{display:block;color:var(--ink);background:#fff;min-height:340px;width:100%;padding:18px;border-radius:6px;border:1px solid var(--border);margin:12px 0}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:22px 32px;margin-top:19px}.duo p,li{font-size:15px;line-height:1.55}
+table{border-collapse:collapse;text-align:left;width:100%;font-size:14px;margin-top:15px}th{color:var(--quiet);padding:9px 10px;background:#e8eeea}td{padding:12px 10px;vertical-align:top;border-bottom:1px solid var(--border)}td:first-child{font-weight:650}td em{display:block; font-size:12px; font-weight:500; font-style:normal; color:var(--quiet);margin-top:4px}
+th:first-child{width:27%} tr[hidden]{display:none}td:last-child{width:51%} .tight td:last-child{width:41%}.tight td:nth-child(2){white-space:nowrap}.summary{font-size:15px;color:var(--quiet);max-width:880px}.caption{margin-top:12px}
+ol,ul{padding-left:22px}li+li{margin-top:9px}li::marker{font-weight:650;color:var(--accent)}.refs{margin:16px 0;font-size:14px}footer{padding-top:18px;border-top:1px solid var(--border);margin-top:28px}
+@media(max-width:700px){article{padding:20px 18px 45px}.lead{font-size:18px}.duo{grid-template-columns:1fr;gap:15px}nav{gap:9px 14px}thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}table,tbody,tr,td{display:block}td,td:last-child,.tight td:last-child{width:100%;padding:3px 0;border:0}tr{padding:12px 0;border-bottom:1px solid var(--border)}td:first-child{font-size:16px}td em{display:inline;margin-left:8px}td:nth-child(2){color:var(--quiet)}td::before{content:attr(data-label);font-weight:600;color:var(--accent)}td:first-child::before{content:none} .call{padding:14px}h2{font-size:24px}}
+@media print{body{background:white;color:#142f31;font-size:11pt}article{padding:0}h1{font-size:32pt}h2{font-size:18pt}h2,h3,tr, .call{break-inside:avoid}h2,h3{break-after:avoid}nav,button,details,.flex,.noprint{display:none}table,li,.duo p{font-size:10pt}tr[hidden]{display:table-row}a{color:inherit}section{margin-top:18px}td{padding:6px 8px}}
+</style></head>
+<body><article>
+<header><b>Engineering plan &nbsp; / &nbsp; 14 Dec 2026</b><a href="https://github.com/thanna96/CryptoChat-Next">thanna96 / CryptoChat-Next ↗</a></header>
+<h1>CryptoChat Next</h1>
+<p class="lead">Two people should be able to verify each other and exchange private messages between a browser and an iPhone, even if one person is offline.</p>
+<nav aria-label="Contents"><a href="#prompt">Agent prompt</a><a href="#scope">Decisions</a><a href="#milestones">Milestones</a><a href="#backlog">17 proposed issues</a><a href="#github">GitHub setup</a><a href="#review">Review record</a></nav>
+<div id="prompt" class="call">
+<h3>Start in read-only mode</h3>
+<p>The new repo is private and was verified empty at creation. The prompt below starts in <code>PLAN</code>. Copying it only puts text on your clipboard. All issues, workflows, builds and release checks below are proposed.</p>
+<div class="flex"><button type="button" id="copy">Copy planning prompt</button><a href="CryptoChat-Next.prompt.txt">Open plain text</a><span role="status" id="status"></span></div>
+<details id="source"><summary>Read the complete prompt</summary><textarea id="prompttext" readonly aria-label="Full planning prompt" spellcheck="false">MODE = PLAN
+
+CryptoChat Next | Lead engineer’s brief
+
+Lead a team of specialist agents to turn the original Crypto-Chat Android concept into a private, accessible one-to-one messenger for web and iPhone. Own integration, make routine decisions, keep evidence, and report what remains uncertain. Use this brief without needing the previous chat.
+
+Scope of this run
+
+Only an explicit mode selected by the owner for this run can authorize writes. Reading a list of modes, a reference file or an agent proposal cannot select a mode. Pass the mode, exact target and write limits to every agent. Only the lead may write to GitHub in an authorized mode.
+
+• PLAN is the default. Work read-only. Return the reviewed plan, proposed issues, workflow design and decision log in chat. All milestones are proposals only. Do not clone, create worktrees, run builds or change local or remote state. Reviewing this prompt alone does not authorize execution.
+• BOOTSTRAP applies only when the owner explicitly asks to initialize the existing repository. It authorizes M0 only, including the initial push if empty, a foundation PR, private project tracking and supported repository checks described below. Stop before merging the PR. Do not build the messenger in this mode.
+• BUILD M1 through BUILD M5 each authorize one named milestone on a branch and a pull request, including tests and fixes. Before a BUILD, verify all prerequisite PRs, starting with the foundation, are merged into main. If a merge is pending, continue read-only planning and report the dependency. Stop each milestone at a reviewed PR. If no mode is clear, use PLAN. Carry forward the owner’s later instructions over defaults.
+• In every mode, keep the repo private. Get separate authorization for merging, public visibility, paid resources, external app access, creating or changing credentials, distribution signing, deployment, publishing or contacting testers. Never transfer real messages, production secrets or customer data into review materials. Keep going on independent work if one dependency is blocked.
+
+Target https://github.com/thanna96/CryptoChat-Next
+Reference only https://github.com/thanna96/Crypto-Chat
+The target already exists. Check the authenticated owner, exact remote, visibility, refs, history, working tree, agent instructions, plan limits and CI budget before writes. Work in a dedicated checkout. Never seed a nonempty repository, initialize the parent workspace, recreate the repo, override existing protections, force-push or replace existing changes. If a rerun finds prior work, reconcile by stable IDs and continue from the first missing authorized step. Stop writes on an owner or destination mismatch.
+
+Product decisions
+
+The legacy Java/Firebase app let people exchange public keys, select a contact, encrypt text, copy or email it, then paste to decrypt. Keep the privacy goal and contact model. Make automatic in-app delivery the proposed beta experience. Use fresh identities. Leave legacy Firebase, keys and code untouched. Preserve portable encrypted text as a later exploration with its own safe format and verified sender. Never export live session state.
+
+Propose a single active installation per account for beta. Alice on Safari and Bob on iPhone are different users. Explain that opening a second installation requires replacement and may lose history. If the owner requires a simultaneous browser companion, move verified linking, device-specific delivery, revocation and history policy ahead of beta and re-estimate. Defer groups, media, calls, disappearing messages, backups and Android. Flag changes to the prior product assumptions clearly.
+
+Run the team
+
+Use real subagents in parallel waves within the available capacity. Assign each a concise scope, deliverable and acceptance criteria. If capacity is limited, sequence the waves and report actual participation. Do not fabricate independent review.
+
+1. Product and accessibility defines the critical journey, failure states and measurable usability criteria.
+2. Protocol security compares maintained implementations, trust assumptions, device lifecycle, licensing and compatibility.
+3. Browser engineering covers responsive web, keyboard interaction, local state, multiple tabs and script integrity.
+4. iOS engineering covers native integration, Keychain, VoiceOver, notifications and physical device testing.
+5. Backend and privacy owns data boundaries, authorization, abuse prevention, deletion, retention and reconnect behavior.
+6. GitHub and supply chain owns project tracking, automation, dependency integrity and release permissions.
+7. Quality engineering owns fixtures, negative tests, retry simulations, CI evidence and regression coverage.
+8. Independent reviewers challenge scope, security, reliability and release readiness. Assign reviewers who did not author the work under review.
+
+First gather independent proposals, then reconcile conflicts in a decision log with rationale, alternatives, evidence and triggers to revisit. Give implementers separate file ownership and isolated branches or worktrees where useful. The lead integrates shared interfaces, migrations, lockfiles and workflows, and coordinates all GitHub writes. Keep branches short-lived. Recheck the integrated result after parallel work.
+
+Delivery order and exit criteria
+
+M0  Foundation and planning
+Verify a truly empty remote before the single seed push to main. Seed concise README, SECURITY, CONTRIBUTING, ignore rules and a working, dependency-light validation workflow. Run its checks locally first. Use the first branch and PR for the remaining foundation, without imposing a rule that blocks bootstrap. Include setup instructions, AGENTS.md, architecture and threat-model drafts, a decision log, support and vulnerability reporting routes, issue forms and a PR template. Defer the distribution license until the owner decides. Use real paths and maintainers for CODEOWNERS only when useful.
+Create a provisional Expo Router and strict TypeScript scaffold with a synthetic inbox and conversation. Start with apps/client, shared contracts, platform adapters, test fixtures, docs and workflows. Add backend migrations only for the chosen stack. Pin the runtime and package manager, commit one lockfile and provide env examples without credentials. Require a fresh checkout to run the documented checks and web demo. Verify the iOS scaffold separately. Record any missing hardware. No screen can imply the synthetic demo is secure.
+
+M1  Security and interoperability proof
+Define threats from a curious or compromised relay, substituted identities, lost devices, malicious web updates, browser data loss and metadata exposure. Document limits for compromised endpoints. Evaluate two candidate approaches where possible, allowing either or both to fail. Compare current upstream support, audits, license, platform bindings, offline operation, verification, forward secrecy, maintenance and operating cost. Treat Expo and Supabase as candidates. Examine a full messaging stack such as Matrix alongside a maintained SDK with a separate relay. Verify real browser and native support. A TypeScript package with Node bindings alone does not prove either. Never design a custom protocol or fall back to plaintext.
+Check access to a physical iPhone first. Use only an existing owner-authorized development signing setup. Mark physical tests unverified if unavailable. Build a local proof using synthetic identities, with reusable storage and session adapters. Exchange long Unicode messages both ways between Safari and a physical iPhone development build. Test offline delivery, restart, lost acknowledgements, duplicate and reordered events, altered ciphertext, replay and key changes. Check that the SDK can persist encrypted state, recover after interruptions and reject unverified replacements. Keep device secrets local. Use platform-protected wrapping keys and the selected SDK’s supported storage. Test concurrent tabs, cleared browser storage and reinstall. Document the web origin trust boundary.
+Record a pass or failure per environment. A simulator result cannot stand in for physical hardware. If the proof fails or remains unverified, stop protocol-dependent work, keep mock data isolated and present options. Re-estimate only after the proof. Do not promise a launch date.
+
+M2  Accounts, contact consent and device trust
+Implement registration, sign-in, profile, exact username lookup with rate limits, contact request, accept, reject, block and QR contact invitations. A contact link only identifies a prospective contact. Verify identity separately using the selected protocol. Require confirmation for device replacement, revoke old sessions and keys for future delivery, and visibly require reverification. Prove password reset alone cannot expose old messages. Document logout and recovery consequences before destructive choices. Test anonymous, unrelated, blocked and replaced clients. Replace a device with its socket still open and a new send queued. Deny future sends and deliveries to the old client, including over that socket. Hold pending sends until reverification and prepare them again for the correct identity using the SDK. Never dispatch stale ciphertext to a retired device.
+
+M3  One complete private conversation
+Integrate the proven SDK and storage and session adapters into the inbox, thread and composer on both clients. Repeat M1 tests on the integrated app and requalify any changed components. Use a durable encrypted outbox, stable message IDs, acknowledgements, bounded retries, reconnect catch-up and deduplication. Define queued, sent, delivered and failed states by observable events. Make read receipts opt-in. Only accept receipts tied to the authorized recipient and message. Never label a server acknowledgement as delivery to a device. Treat live events as hints backed by authorized durable sync. If Supabase wins, test database RLS and private Realtime authorization separately with local migrations and policy tests. If a messaging stack wins, use its native sync and equivalent authorization tests. Avoid two message backends.
+Prove A and B see one copy after lost acknowledgements, disconnection and restarts. Inject crashes between encryption, local persistence, submission and acknowledgement. Verify no session rollback, unsafe key reuse or duplicate display. C cannot read, send, subscribe or forge receipts. Check a unique synthetic phrase stays out of relay payloads, logs, analytics, crash reports, push previews and CI artifacts. Reject tampering and replay. Pause sends on unexpected verified identity changes.
+
+M4  Privacy, safety and usability
+Implement generic optional notifications, in-app account deletion, blocking, consent-based reporting, filtering and a support process. Show exactly what a report discloses. Specify retention and purge tests for local stores, server records, queued items and backups. Explain the limits of erasing recipient copies. Verify denied permissions, logout, replacement, keyboard-only operation, large text, VoiceOver, contrast, dark/light modes, narrow layouts and desktop split view. Check Safari and Chromium, simulator and real iPhone independently.
+
+M5  Beta readiness
+Repeat the entire two-person journey on a clean install, test upgrades and rollback, review privacy disclosures, abuse response, Apple review requirements and export-compliance questions. Prepare a web and TestFlight release checklist, artifact manifest and rollback runbook. Use synthetic test accounts. Seek independent professional security review before making production privacy assurances. No automatic distribution. Record separate readiness decisions for web and iPhone.
+
+GitHub operating plan for authorized modes
+
+• In M0 create or reuse one dedicated private GitHub Project owned by thanna96. Confirm privacy and ownership before adding content. Link only the target repo. Use the built-in auto-add workflow scoped to this repo before filing issues, then backfill missing items. Do not assume the repository GITHUB_TOKEN can manage Projects. Create M0–M5 milestones, a board and a prioritized table. Use Backlog → Ready → In progress → Review → Done, priority, area and milestone. Give each issue an ID, objective, dependencies, acceptance tests, owner role and evidence. Link PRs and close only on verified completion. If features or permissions are unavailable, use repo issues and milestones or a local backlog. Never create duplicates or buy upgrades.
+• Add bug and feature forms, a private path for sensitive findings, a PR checklist covering tests, security, screenshots with synthetic data, migrations and rollback, and Dependabot updates for the chosen ecosystem and Actions. Specify setup and troubleshooting commands. Separate proposed settings from settings actually enforced.
+• Run GitHub Actions on pull_request and pushes to main. Use minimal read permissions, no persisted checkout credentials, reviewed full commit SHA pins, frozen installs, timeouts and cancellation of superseded PR runs. Keep untrusted PR code away from privileged triggers, secrets, signing jobs, shared privileged caches and production runners. Redact and expire artifacts. Use supported native scanning or local alternatives for secrets, vulnerabilities and static analysis. Monitor runner costs.
+• Grow checks alongside working code. Cover formatting, lint, types, unit and protocol tests, web export and browser smoke tests, local authorization tests and workflow validation. Use an unsigned macOS simulator job on a budgeted cadence and for relevant release candidates. Keep it separate from ordinary PR gates if it cannot run for every PR. Release automation must be manually gated, use trusted refs and narrowly scoped credentials.
+• Keep a single, uniquely named ci-gate check with explicit needs and if: always(). Bind it to GitHub Actions where supported, verify it on the current PR revision and include merge_group if a merge queue is enabled. Fail for failed, cancelled, missing or skipped mandatory jobs. Avoid workflow-wide path filters on required checks. Test a controlled failure and recovery. Require only proven checks after a real PR run. When supported, require PRs, ci-gate, resolved discussions and protection from force pushes and branch deletion on main. For a solo owner, keep required human approvals at zero until another eligible maintainer exists. Document manual checks if private rules are unavailable.
+
+Review and repair loops
+
+Before coding, have independent reviewers challenge the merged plan. Resolve inconsistencies and re-review. For every PR, run local checks, then have independent reviewers inspect the diff, tests and failure paths. Classify findings as blocker, high, medium or low. Log the affected revision, evidence, impact, owner and required retest. Fix defects, add regression tests, rerun failed and affected checks and have reviewers reassess the new revision. Repeat after integration. Never claim approval on stale evidence. After three unsuccessful cycles, report remaining blockers and continue unaffected work. No open blockers or high findings, failed mandatory tests or unverified critical paths may be called ready. Record accepted lower risks with rationale and follow-up. Agent review is separate from GitHub approvals and a professional security assessment.
+
+Return a concise decision summary, dependency-ordered backlog, estimates with assumptions and external costs, risks, test matrix, review ledger and next authorized action. For work performed, include verified links, commit IDs, checks run, skipped checks and blockers. For PLAN, give provisional effort ranges only, label all future work as proposed and finish without making changes.</textarea></details>
+</div>
+<p class="hint caption">When ready, explicitly request <code>MODE = BOOTSTRAP</code> to initialize the existing repo and open the first PR. After that PR merges, select <code>MODE = BUILD M1</code> for the interoperability proof. Each build covers one milestone and stops at review.</p>
+<section id="scope"><h2><span class="num">01</span>Decisions to make before building</h2>
+<div class="duo"><div><h3>What carries forward?</h3><p>The <a href="https://github.com/thanna96/Crypto-Chat/blob/master/CryptoChat/main/java/EncryptActivity.java">Android prototype</a> let people pick a contact, encrypt text and share it through another app. Move the everyday exchange into a conversation. Keep portable encrypted text as a separate later feature. Start with fresh identities and leave the <a href="https://github.com/thanna96/Crypto-Chat/blob/master/CryptoChat/main/java/GenkeyActivity.java">old Firebase keys</a> untouched.</p></div>
+<div><h3>Can one person use both clients?</h3><p>The proposed beta supports one active installation per account. Replacing a phone or browser revokes the prior installation and can lose history. If same-account desktop and iPhone use is essential, add verified device linking and per-device delivery before estimating the beta.</p></div>
+<div><h3>Which stack earns the commitment?</h3><p>Try <a href="https://docs.expo.dev/router/introduction/">Expo Router</a> for shared screens. Compare a complete service such as Matrix with a supported encryption SDK plus a relay. Check browser and native builds, license and maintenance. <a href="https://github.com/signalapp/libsignal#readme">libsignal</a> disclaims external support, and its Node bridge alone does not establish browser support.</p></div>
+<div><h3>What can the service learn?</h3><p>Keep decryption keys and plaintext on authorized clients. Document which identifiers, contacts, timestamps and delivery events the service sees and when it deletes them. A compromised device or malicious browser update can expose readable content. Explain those limits before making privacy claims.</p></div></div>
+</section><section id="milestones"><h2><span class="num">02</span>Milestones and effort</h2>
+<p class="summary">These are provisional engineering days for one experienced developer using an existing protocol. Re-estimate after M1. Access to hardware, Apple enrollment, hosted services, runner minutes, independent assessment and the wait for external review are separate dependencies.</p>
+<table class="tight"><thead><tr><th>Milestone</th><th>Effort</th><th>Evidence required to move on</th></tr></thead><tbody>
+<tr><td>M0 · Foundation</td><td>3–5 days</td><td>A clean checkout runs the synthetic demo. The first PR shows a failing check and a successful fix.</td></tr>
+<tr><td>M1 · Interoperability</td><td>5–10 days for proof</td><td>Safari and a physical iPhone exchange encrypted messages both ways. Record SDK and hosting decisions or a clear reason to stop.</td></tr>
+<tr><td>M2 · Identity and contacts</td><td>5–10 days</td><td>A contact verifies an identity. A replacement invalidates trust and prevents the old installation from receiving future messages.</td></tr>
+<tr><td>M3 · Delivery</td><td>10–15 days</td><td>Two people see one copy of each valid message. An unrelated account cannot read, subscribe, send or forge receipts.</td></tr>
+<tr><td>M4 · Privacy and usability</td><td>5–10 days</td><td>Verify reporting, blocking, erasure, notification privacy, keyboard use and VoiceOver across supported environments.</td></tr>
+<tr><td>M5 · Beta readiness</td><td>5–10 days</td><td>Repeat the journey on a clean install and upgrade. Produce separate web and iPhone decisions with unresolved risks and rollback instructions.</td></tr>
+</tbody></table>
+<p class="hint caption">The first investment decision comes after 8–15 engineering days for M0 and M1. A failed proof, linked devices or a custom native bridge can materially change later estimates.</p>
+</section>
+<section id="backlog"><h2><span class="num">03</span>Proposed GitHub backlog</h2>
+<p class="summary">The IDs below are planning references. P0 work is essential to the proposed beta. P1 work is included in the estimate and can be deferred through an explicit scope decision. Complete earlier milestones before starting the next one.</p>
+<div class="flex"><label for="filter">Show milestone</label><select id="filter"><option value="all">All milestones</option><option value="M0">M0 · Foundation</option><option value="M1">M1 · Interoperability</option><option value="M2">M2 · Identity</option><option value="M3">M3 · Delivery</option><option value="M4">M4 · Privacy and usability</option><option value="M5">M5 · Beta readiness</option></select><span id="count" role="status" class="hint">17 of 17 issues</span></div>
+<table id="issues"><thead><tr><th>Proposed issue</th><th>Lead and dependency</th><th>Acceptance test</th></tr></thead><tbody>
+<tr data-stage="M0"><td><span class="label">M0 · 01 · P0</span><br>Map scope and trust</td><td>Lead<em>No dependency</em></td><td>Confirm active-installation policy, protected data and what the relay can see. Mark all proposed choices.</td></tr>
+<tr data-stage="M0"><td><span class="label">M0 · 02 · P0</span><br>Seed the existing remote</td><td>GitHub<em>After 01</em></td><td>Verify the remote and empty history. Validate the small baseline locally and once on main. Preserve any prior work.</td></tr>
+<tr data-stage="M0"><td><span class="label">M0 · 03 · P0</span><br>Establish project tracking</td><td>GitHub<em>After 02</em></td><td>Create one private board if available. Add issues, milestones and dependencies once. Confirm privacy and counts.</td></tr>
+<tr data-stage="M0"><td><span class="label">M0 · 04 · P0</span><br>Open the foundation PR</td><td>Clients<em>After 02</em></td><td>A clean checkout runs the synthetic inbox on web. Record the iOS build separately. Prove CI fails and recovers on a test change.</td></tr>
+<tr data-stage="M1"><td><span class="label">M1 · 05 · P0</span><br>Compare encryption stacks</td><td>Security<em>After 04</em></td><td>Score maintenance, licensing, browser support, iOS bindings, costs, storage, trust and session guarantees. Record rejection reasons.</td></tr>
+<tr data-stage="M1"><td><span class="label">M1 · 06 · P0</span><br>Prove encrypted delivery</td><td>Web + iOS<em>After 05</em></td><td>Two accounts exchange long text in both directions on Safari and an iPhone. Disconnect, restart, tamper and retry. Capture sanitized evidence.</td></tr>
+<tr data-stage="M1"><td><span class="label">M1 · 07 · P0</span><br>Decide the architecture</td><td>Lead + QA<em>After 06</em></td><td>Select the transport, identity authority, persistence and client adapters. Revise effort and stop if the proof is incomplete.</td></tr>
+<tr data-stage="M2"><td><span class="label">M2 · 08 · P0</span><br>Create and replace an identity</td><td>Identity<em>After 07</em></td><td>Sign in, reset a password and replace an installation. Block the previous device from future messages. Explain any history loss.</td></tr>
+<tr data-stage="M2"><td><span class="label">M2 · 09 · P0</span><br>Introduce two contacts</td><td>Product<em>After 08</em></td><td>An exact username finds the right person. Accept, decline, block and verify independently. A changed identity interrupts sending.</td></tr>
+<tr data-stage="M2"><td><span class="label">M2 · 10 · P1</span><br>Invite by QR</td><td>Clients<em>After 09</em></td><td>An invite opens the expected profile. Expired, reused or malformed invitations fail safely. Scanning never silently verifies a key.</td></tr>
+<tr data-stage="M3"><td><span class="label">M3 · 11 · P0</span><br>Authorize durable delivery</td><td>Backend<em>After 09</em></td><td>Check participant and device access on stored messages, live events and receipts. Reject a third account and revoked sessions.</td></tr>
+<tr data-stage="M3"><td><span class="label">M3 · 12 · P0</span><br>Connect inbox to outbox</td><td>Clients<em>After 11</em></td><td>Send offline, reconnect, lose an acknowledgement and retry. Render one copy, maintain order and expose an actionable failure state.</td></tr>
+<tr data-stage="M3"><td><span class="label">M3 · 13 · P1</span><br>Verify delivery indicators</td><td>QA<em>After 12</em></td><td>Only a recipient acknowledgement means delivered. Confirm read receipts remain optional, default off and resistant to forgery.</td></tr>
+<tr data-stage="M4"><td><span class="label">M4 · 14 · P0</span><br>Test erasure and safety</td><td>Privacy<em>After 12</em></td><td>Test logout, deletion, blocking, filtering, reporting consent and retention. Show what remains on another person’s device.</td></tr>
+<tr data-stage="M4"><td><span class="label">M4 · 15 · P0</span><br>Exercise the platform matrix</td><td>UX + QA<em>After 10, 13, 14</em></td><td>Check keyboard, VoiceOver, text scale, themes, narrow and wide layouts, denied push permission and redacted notifications.</td></tr>
+<tr data-stage="M5"><td><span class="label">M5 · 16 · P0</span><br>Run independent regressions</td><td>QA + security<em>After 15</em></td><td>Repeat the two-user journey on clean installs and upgrades. Reproduce earlier failures on the latest revision. Record open findings.</td></tr>
+<tr data-stage="M5"><td><span class="label">M5 · 17 · P0</span><br>Decide beta readiness</td><td>Release<em>After 16</em></td><td>Record a separate web and iPhone decision with evidence, rollback, security assessment status and Apple compliance tasks. Distribution needs separate approval.</td></tr>
+</tbody></table></section>
+<section id="github"><h2><span class="num">04</span>GitHub setup after authorization</h2>
+<ol>
+<li><strong>Establish a baseline.</strong> Verify the exact owner, privacy, empty history and budget. Seed <code>main</code> once with small, locally validated documentation and working checks. Put the scaffold, templates, test data and expanded workflows in the foundation PR. Preserve prior work on every rerun.</li>
+<li><strong>Organize the backlog.</strong> Use one private, owner-level Project with a board, priority and area fields, issue dependencies and six milestones. Enable <a href="https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/adding-items-automatically">built-in auto-add</a> before filing issues and backfill missed items. If unavailable, use repo milestones and labels. Never assume a paid upgrade.</li>
+<li><strong>Keep pull requests unprivileged.</strong> Follow <a href="https://docs.github.com/en/actions/reference/security/secure-use">GitHub’s secure-use guidance</a>. Pin actions to verified commit SHAs, minimize token permissions, avoid secrets in PR jobs, use frozen installs, limit runtime and expire sanitized artifacts. Review Dependabot updates for packages and Actions.</li>
+<li><strong>Require checks that really run.</strong> On PRs and pushes to main, validate workflows, lint, types, unit tests, browser smoke tests, web export and local access policies as they become available. Test <a href="https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks">ci-gate</a> on the latest PR revision. A missing, skipped, cancelled or failed mandatory job must block success. Keep scheduled simulator builds separate.</li>
+<li><strong>Apply supported protections.</strong> Only after checks run, require PRs, passing CI and resolved discussions where <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets">the plan allows private rulesets</a>. Block force pushes and deletion of main. Document manual controls when unavailable. A <a href="https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews">solo author cannot self-approve</a>. Keep publishing and signing separate from CI.</li>
+</ol></section>
+<section id="review"><h2><span class="num">05</span>Review record</h2>
+<p class="summary">Five agents examined security, GitHub operations, product scope, delivery and review design. Three additional agents reviewed the resulting prompt, then checked the revised text. These passes cover the plan only. No application, security implementation or CI workflow has been tested.</p>
+<table><thead><tr><th>Review area</th><th>Finding</th><th>Change verified on the second pass</th></tr></thead><tbody>
+<tr><td>Scope and permissions</td><td>Several modes could confuse a new run.</td><td>Read-only is the default for every agent. Only the lead can write remotely after explicit mode selection. Each milestone stops at a PR.</td></tr>
+<tr><td>GitHub and CI</td><td>A missing check or unmerged foundation could block later work.</td><td>Verify merged prerequisites, run the check before requiring it, use a unique check name and keep Project access separate.</td></tr>
+<tr><td>Security and delivery</td><td>An old socket or queued ciphertext may survive replacement.</td><td>Test active revocation and hold sends for reverification. Simulate crashes, then repeat the proof with the integrated SDK and storage adapters.</td></tr>
+<tr><td>Platform evidence</td><td>Signing and physical hardware may be unavailable.</td><td>Use authorized development signing only. Record physical tests as unverified until completed. Distribution remains separate.</td></tr>
+</tbody></table>
+<div class="call notice caption"><h3>For each future pull request</h3><p>Record the revision, reproducer, severity and owner. Fix the defect, add a regression test and have a different reviewer rerun it against the revised commit. After three unsuccessful rounds, report the blocker. A skipped critical test or unresolved high-severity finding prevents a readiness claim.</p></div>
+<p class="refs">Implementation references include <a href="https://github.com/matrix-org/matrix-js-sdk#end-to-end-encryption">Matrix web encryption</a>, <a href="https://github.com/matrix-org/matrix-rust-sdk#readme">native bindings</a>, <a href="https://docs.expo.dev/versions/latest/sdk/securestore/">Expo SecureStore</a>, <a href="https://supabase.com/docs/guides/realtime/authorization">Supabase live access policies</a>, <a href="https://supabase.com/docs/guides/local-development/testing/overview">database tests</a>, <a href="https://developer.apple.com/app-store/review/guidelines/#user-generated-content">Apple’s content rules</a>, <a href="https://developer.apple.com/help/app-review/guideline-reference/5-1-1-account-deletion">account deletion</a> and <a href="https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/">export compliance</a>.</p>
+</section>
+<footer>Local planning document · No GitHub changes are made by this page. The attached prompt can be copied and used on its own.</footer>
+</article>
+<script>
+const filter = document.getElementById('filter')
+const rows = Array.from(document.querySelectorAll('#issues tbody tr'))
+filter.addEventListener('change', () => {
+  let visible = 0
+  for (const row of rows) {
+    row.hidden = filter.value !== 'all' && filter.value !== row.dataset.stage
+    if (!row.hidden) visible++
+  }
+  document.getElementById('count').textContent = visible + ' of ' + rows.length + ' issues'
+})
+const field = document.getElementById('prompttext')
+document.getElementById('copy').addEventListener('click', async () => {
+  const status = document.getElementById('status')
+  try {
+    await navigator.clipboard.writeText(field.value)
+    status.textContent = 'Read-only prompt copied.'
+  } catch {
+    document.getElementById('source').open = true
+    field.focus()
+    field.select()
+    status.textContent = 'Text selected. Press ⌘C or Ctrl+C to copy.'
+  }
+})
+</script></body></html>

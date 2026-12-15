@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "CryptoChat",
+    "slug": "cryptochat-next",
+    "version": "0.0.0",
+    "scheme": "cryptochat-demo",
+    "platforms": ["web", "ios"],
+    "plugins": ["expo-router"],
+    "userInterfaceStyle": "light",
+    "ios": { "supportsTablet": false },
+    "web": { "output": "single", "bundler": "metro" }
+  }
+}

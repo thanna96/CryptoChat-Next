@@ -1,0 +1,10 @@
+{
+  "name": "@cryptochat/fixtures",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@cryptochat/contracts": "0.0.0"
+  }
+}

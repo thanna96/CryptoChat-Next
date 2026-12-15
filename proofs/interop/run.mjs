@@ -20,8 +20,8 @@ if (
   throw Error('Use webkit, chromium or simulator-safari on an Apple silicon Mac with Xcode.');
 }
 
-const execute = (tool, args) =>
-  execFileSync(tool, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+const execute = (tool, args, env = process.env) =>
+  execFileSync(tool, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const simctl = (...args) => execute('xcrun', ['simctl', ...args]);
 
 async function native(device, folder, step) {
@@ -78,11 +78,15 @@ async function browser(bridge, device, work, step) {
 
 async function run() {
   const work = await mkdtemp(join(tmpdir(), 'cryptochat-roundtrip-'));
-  const stage = (flavor) => execute('sh', [join(here, '../bindings/prepare.sh'), flavor]);
-  let device, web, swift, bridge;
+  const stage = (flavor) =>
+    execute('sh', [join(here, '../bindings/prepare.sh'), flavor], {
+      ...process.env,
+      TMPDIR: work,
+    });
+  let device, bridge;
   try {
-    web = stage('browser');
-    swift = stage('simulator');
+    const web = stage('browser');
+    const swift = stage('simulator');
     const assets = join(web, 'web');
     await cp(join(here, 'browser'), assets, { recursive: true });
     await cp(join(here, 'ios'), swift, { recursive: true });
@@ -138,16 +142,17 @@ async function run() {
     await native(device, join(fresh, 'Documents'), 'reinstall');
     console.log('Synthetic SDK exchange complete. Identity verification remains unproven.');
   } finally {
-    bridge?.close();
-    if (device) {
-      try {
-        simctl('shutdown', device);
-      } finally {
-        simctl('delete', device);
+    try {
+      bridge?.close();
+      if (device) {
+        try {
+          simctl('shutdown', device);
+        } finally {
+          simctl('delete', device);
+        }
       }
-    }
-    for (const dir of [work, web, swift]) {
-      if (dir) await rm(dir, { recursive: true, force: true });
+    } finally {
+      await rm(work, { recursive: true, force: true });
     }
   }
 }

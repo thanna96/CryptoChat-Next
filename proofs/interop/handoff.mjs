@@ -16,6 +16,11 @@ const files = new Map([
   ['wire/core_crypto_ffi.wasm', 'application/wasm'],
 ]);
 const outputs = ['web-0', 'web-1', 'welcome', 'retry'];
+const inputs = new Map([
+  ['send', ['key-package']],
+  ['receive', ['ios-0', 'ios-1']],
+  ['replay', ['ios-0']],
+]);
 
 export async function handoff(assets, folder) {
   const prefix = '/' + randomUUID() + '/';
@@ -36,8 +41,11 @@ export async function handoff(assets, folder) {
           const content = await readFile(join(assets, file || 'index.html'));
           return response.writeHead(200, { 'Content-Type': asset }).end(content);
         }
-        if (!['key-package', 'ios-0', 'ios-1'].includes(file)) return deny();
+        const pending = current;
+        if (!pending?.unread.has(file)) return deny();
         const bytes = await readFile(join(folder, file));
+        if (!bytes.length || current !== pending) return deny();
+        pending.unread.delete(file);
         return response.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(bytes);
       }
       const pending = current;
@@ -52,7 +60,8 @@ export async function handoff(assets, folder) {
       if (file === pending.step + '-ok' || file === pending.step + '-failed') {
         response.writeHead(204).end();
         current = null;
-        if (file.endsWith('-ok') && !pending.remaining.size) pending.resolve();
+        if (file.endsWith('-ok') && !pending.remaining.size && !pending.unread.size)
+          pending.resolve();
         else pending.reject(Error('Browser failed at ' + pending.step));
         return;
       }
@@ -89,7 +98,12 @@ export async function handoff(assets, folder) {
     origin,
     async step(step, navigate) {
       const result = Promise.withResolvers();
-      current = { ...result, step, remaining: new Set(step === 'send' ? outputs : []) };
+      current = {
+        ...result,
+        step,
+        unread: new Set(inputs.get(step)),
+        remaining: new Set(step === 'send' ? outputs : []),
+      };
       const timer = setTimeout(() => result.reject(Error('Browser timed out at ' + step)), 30000);
       try {
         await Promise.all([result.promise, navigate(origin + prefix + '?step=' + step)]);

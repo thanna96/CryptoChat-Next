@@ -39,7 +39,7 @@ On the web, use <kbd>⌘</kbd> or <kbd>Ctrl</kbd> + <kbd>K</kbd> to search chats
 
 The goal is private chat with automatic encryption. Two people will find each other by exact username, accept a contact request and verify each other before messaging. One iPhone and one browser profile can then work together, with approval from the first installation.
 
-The next milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [device linking and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full 24 hours for both people. The demo illustrates the rule without deleting messages on a timer.
+The [messaging stack evaluation](docs/messaging-stacks.md) records what works locally and where the candidates fall short. The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [device linking and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full 24 hours for both people. The demo illustrates the rule without deleting messages on a timer.
 
 The [issue tracker](https://github.com/thanna96/CryptoChat-Next/issues/27) lists the six milestones, dependencies and acceptance criteria. The [decision record](docs/decisions.md) explains changes to the [original plan](CryptoChat-Next-Plan.html) and [brief](CryptoChat-Next.prompt.txt).
 

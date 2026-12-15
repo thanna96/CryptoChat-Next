@@ -31,7 +31,7 @@
     "@expo/fingerprint": "0.22.0",
     "@guidepup/virtual-screen-reader": "0.33.0",
     "@playwright/test": "1.66.0",
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.0",

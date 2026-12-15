@@ -1,0 +1,66 @@
+name: Foundation CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_NO_DOTENV: '1'
+
+jobs:
+  quality:
+    name: Source, workflows and dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --engine-strict --no-audit --no-fund
+      - name: Validate workflow syntax with actionlint
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+      - run: npm run check
+      - run: npm ls --all > /dev/null
+      - run: npm audit --audit-level=high
+
+  ci-gate:
+    needs: [quality]
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require success from every mandatory job
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: node {0}
+        run: |
+          const results = JSON.parse(process.env.RESULTS);
+          const required = ['quality'];
+          for (const name of required) {
+            const result = results[name]?.result;
+            console.log(name, result ?? 'missing');
+            if (result !== 'success') process.exitCode = 1;
+          }
+          if (Object.keys(results).length !== required.length) process.exitCode = 1;

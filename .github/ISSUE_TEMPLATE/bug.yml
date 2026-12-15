@@ -1,0 +1,41 @@
+name: Bug report
+description: Describe a reproducible problem with the client, tooling or documentation.
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic accounts and messages only. Omit credentials, device IDs and personal data.
+        For a suspected vulnerability or privacy leak, stop here and use the
+        [private reporting form](https://github.com/thanna96/CryptoChat-Next/security/advisories/new)
+        or [security guide](https://github.com/thanna96/CryptoChat-Next/blob/main/SECURITY.md).
+  - type: input
+    id: environment
+    validations:
+      required: true
+    attributes:
+      label: Revision and environment
+      description: Include the commit, OS and browser or app version. Distinguish a simulator from a physical iPhone.
+  - type: textarea
+    id: steps
+    validations:
+      required: true
+    attributes:
+      label: How to reproduce
+      description: Start from a known state. Include relevant connectivity, input method or accessibility settings.
+      placeholder: |
+        1. Open the sample inbox at a narrow width.
+        2. Use the keyboard to open a conversation.
+        3. Return to the inbox.
+  - type: textarea
+    id: outcome
+    validations:
+      required: true
+    attributes:
+      label: Expected and observed behavior
+      description: Explain what should happen, what actually happened and how often it occurs.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Supporting evidence
+      description: Optionally link a failing check or attach a cropped screenshot with sample data only.

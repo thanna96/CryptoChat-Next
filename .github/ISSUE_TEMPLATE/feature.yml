@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a user-facing change or an improvement to the development workflow.
+labels: ['enhancement']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [beta tracker](https://github.com/thanna96/CryptoChat-Next/issues/27) for related work.
+        Use synthetic examples only. Report sensitive findings through the
+        [private reporting form](https://github.com/thanna96/CryptoChat-Next/security/advisories/new)
+        or [security guide](https://github.com/thanna96/CryptoChat-Next/blob/main/SECURITY.md).
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: Who needs this change?
+      description: Describe the task they are trying to complete, where they get stuck and which platforms are affected.
+  - type: textarea
+    id: behavior
+    validations:
+      required: true
+    attributes:
+      label: Proposed behavior
+      description: Walk through the intended experience. Include any privacy, safety or accessibility trade-offs.
+  - type: textarea
+    id: acceptance
+    validations:
+      required: true
+    attributes:
+      label: How can we verify it?
+      description: Give a concrete success case and one failure or cancellation case. Link any prerequisite issues.

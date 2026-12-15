@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { existsSync, globSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { parse } from 'yaml';
+
+const read = (path) => readFileSync(path, 'utf8');
+
+test('setup instructions, source links and screenshots resolve from a clean checkout', () => {
+  for (const file of globSync(['*.md', 'docs/**/*.md'])) {
+    for (const [, target] of read(file).matchAll(/\]\(([^)]+)\)/g)) {
+      const [path] = target.split('#');
+      if (!path || /^(https:|mailto:)/.test(path)) continue;
+      assert.ok(existsSync(join(dirname(file), path)), file + ' links to missing ' + path);
+    }
+  }
+  const { engines, packageManager } = JSON.parse(read('package.json'));
+  assert.equal(read('.nvmrc').trim(), engines.node);
+  assert.equal(packageManager, 'npm@' + engines.npm);
+  assert.ok(read('README.md').includes('Node.js ' + engines.node));
+  assert.ok(read('README.md').includes('npm ' + engines.npm));
+});
+
+test('public forms lead with the private reporting route and request synthetic evidence', () => {
+  const dir = '.github/ISSUE_TEMPLATE/';
+  const settings = parse(read(dir + 'config.yml'));
+  const report = settings.contact_links[0].url;
+  assert.equal(report, 'https://github.com/thanna96/CryptoChat-Next/security/advisories/new');
+  assert.equal(settings.blank_issues_enabled, false);
+  for (const form of ['bug.yml', 'feature.yml']) {
+    const { body } = parse(read(dir + form));
+    const notice = body[0].attributes.value;
+    assert.ok(notice.includes(report));
+    assert.match(notice, /synthetic/i);
+    const fields = body.slice(1);
+    assert.equal(new Set(fields.map(({ id }) => id)).size, fields.length);
+    assert.ok(fields.every(({ attributes }) => attributes.label));
+  }
+  const { updates } = parse(read('.github/dependabot.yml'));
+  assert.deepEqual(updates.map((entry) => entry['package-ecosystem']).sort(), [
+    'github-actions',
+    'npm',
+  ]);
+});

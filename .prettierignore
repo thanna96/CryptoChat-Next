@@ -1,0 +1,10 @@
+CryptoChat-Next-Plan.html
+CryptoChat-Next.prompt.txt
+package-lock.json
+**/dist/
+**/node_modules/
+**/.expo/
+apps/client/ios/
+apps/client/android/
+test-results/
+playwright-report/

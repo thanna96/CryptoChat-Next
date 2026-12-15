@@ -36,10 +36,7 @@ If Bob first reads offline at day six, hour 23, his phone gets a full 24 hours. 
 
 ## M1 decision
 
-Compare maintenance, licensing, audits, platform support, storage, forward secrecy, verification, metadata and operating cost in [#5](https://github.com/thanna96/CryptoChat-Next/issues/5). Neither approach is selected.
-
-- **Complete messaging stack.** Evaluate the [Matrix web SDK](https://github.com/matrix-org/matrix-js-sdk#end-to-end-encryption-support) and [native Swift bindings](https://github.com/matrix-org/matrix-rust-sdk#bindings) with native sync. Prove safe access from two tabs. [Synapse's retention policy](https://element-hq.github.io/synapse/latest/message_retention_policies) alone leaves the last message in a room stored indefinitely.
-- **Maintained SDK and one relay.** [Wire CoreCrypto](https://github.com/wireapp/core-crypto#bindings) documents iOS and WebAssembly builds. Check licensing, supported integration and actual interoperability before adoption. If evaluating Supabase, test database access and [cached Realtime permissions](https://supabase.com/docs/guides/realtime/authorization#updating-rls-policies) separately on a live connection.
+The [candidate evaluation](messaging-stacks.md) records the releases, local storage tests, potential hosts and remaining risks for [#5](https://github.com/thanna96/CryptoChat-Next/issues/5). Synapse's built-in retention failed the quiet-room test. Wire CoreCrypto remains an isolated experiment. Neither approach is selected.
 
 Require three independent proofs with synthetic accounts before the [architecture decision](https://github.com/thanna96/CryptoChat-Next/issues/7).
 

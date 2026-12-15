@@ -8,7 +8,7 @@ Start with the [README](README.md) and [beta roadmap](https://github.com/thanna9
 2. Preserve the original plan and brief. Keep one root npm lockfile. Explain dependency changes, including the need, license, platform support and audit results.
 3. Use invented accounts, texts and screenshots only. Never include credentials, private reports or personal test data in public work.
 4. Add regression coverage for defects and run the [verification sequence](docs/verification.md). Use `npm run format` to fix formatting.
-5. Write change-focused commit messages without tool attribution or generated credit trailers. In the PR, link the issue and record test evidence, open risks and rollback steps.
+5. Write concise commits describing the change and its purpose. In the PR, link the issue and record test evidence, open risks and rollback steps.
 
 Review the latest revision and confirm `ci-gate` succeeded after all required jobs ran. A skipped or cancelled required job blocks review. Verify the base branch and retest after integrating a prerequisite. No merge, publishing or distribution is automatic.
 

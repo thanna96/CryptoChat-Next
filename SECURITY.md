@@ -1,6 +1,6 @@
 # Security and privacy
 
-**This is a synthetic demonstration. Do not use real messages, contacts or credentials.** The interface does not protect or transmit chat content. There is no production release and no assurance of end-to-end encryption.
+**Use invented messages, contacts and credentials only.** The M0 demo is for synthetic data. This project has no production messaging service or assurance of end-to-end encryption.
 
 ## Report a suspected vulnerability privately
 

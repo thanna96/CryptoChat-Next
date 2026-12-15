@@ -10,6 +10,18 @@ const ci = load('ci.yml');
 const gate = ci.jobs['ci-gate'];
 const required = ['quality'];
 
+// The absence of a condition matters. A literal YAML false would silently skip the step.
+function mandatory(entry) {
+  return !Object.hasOwn(entry, 'if') && !entry['continue-on-error'];
+}
+
+test('mandatory jobs and steps cannot opt out of gate enforcement', () => {
+  assert.equal(mandatory({}), true);
+  assert.equal(mandatory({ if: false }), false);
+  assert.equal(mandatory({ if: 'success()' }), false);
+  assert.equal(mandatory({ 'continue-on-error': true }), false);
+});
+
 test('all pull requests and main pushes run one unprivileged ci-gate', () => {
   assert.deepEqual(ci.on, { pull_request: null, push: { branches: ['main'] } });
   assert.deepEqual(ci.permissions, { contents: 'read' });
@@ -31,7 +43,7 @@ test('untrusted jobs have bounded time, pinned actions, no saved credentials or 
     const job = ci.jobs[id];
     assert.equal(job['runs-on'], 'ubuntu-24.04');
     assert.ok(job['timeout-minutes'] > 0 && job['timeout-minutes'] <= 15);
-    assert.ok(!job.permissions && !job.if && !job['continue-on-error']);
+    assert.ok(!job.permissions && mandatory(job));
     const actions = job.steps.filter((step) => step.uses);
     assert.equal(actions.length, 2);
     assert.match(actions[0].uses, /^actions\/checkout@[a-f0-9]{40}$/);
@@ -41,7 +53,7 @@ test('untrusted jobs have bounded time, pinned actions, no saved credentials or 
     assert.equal(actions[1].with['node-version-file'], '.nvmrc');
     assert.equal(actions[1].with.cache, undefined);
     assert.ok(job.steps.some((step) => /^npm ci .*--ignore-scripts\b/.test(step.run)));
-    assert.ok(job.steps.every((step) => !step.if && !step['continue-on-error']));
+    assert.ok(job.steps.every(mandatory));
   }
 });
 
@@ -57,7 +69,7 @@ test('required checks include source and dependency validation', () => {
 function runGate(results) {
   assert.equal(gate.steps.length, 1);
   const [step] = gate.steps;
-  assert.ok(!step.if && !step['continue-on-error']);
+  assert.ok(mandatory(step));
   assert.equal(step.shell, 'node {0}');
   assert.equal(step.env.RESULTS, '${{ toJSON(needs) }}');
   const processResult = spawnSync(process.execPath, ['--eval', step.run], {

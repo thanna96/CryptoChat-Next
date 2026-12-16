@@ -219,21 +219,23 @@ async function exercise(client) {
   // A new delivery on reconnect must not consume an earlier thread's pending report.
   const next = thread('next', accepted);
   const retiredRead = { id: 'early', at: accepted + hour };
-  for (const view of ['sender', 'recipient']) {
-    const readNow = view === 'recipient';
-    const status = readNow ? 26 * hour : unread;
-    await next(26 * hour, status, {
-      ...reopen(retired),
-      grant: true,
-      view,
-      indicators: false,
-      retiredRead,
-      expiry: readNow ? 26 * hour : undefined,
-    });
-    assert.deepEqual(disk.guard.retired, { early: { until } });
-    await next(26 * hour + 1, status, { view });
+  for (const previous of [retired, firstReader]) {
+    for (const view of ['sender', 'recipient']) {
+      const readNow = view === 'recipient';
+      const status = readNow ? 26 * hour : unread;
+      await next(26 * hour, status, {
+        ...reopen(previous),
+        grant: true,
+        view,
+        indicators: false,
+        retiredRead,
+        expiry: readNow ? 26 * hour : undefined,
+      });
+      assert.deepEqual(disk.guard.retired, { early: { until } });
+      await next(26 * hour + 1, status, { view });
+    }
   }
-  console.log('Passed a new grant and pending offline report in one cold reconnect');
+  console.log('Passed a new grant before and after retiring the old copy on cold reconnect');
 
   // The first check after a long absence can also be the reconnect itself.
   await early(26 * hour, gone, { ...reopen(firstReader), expiry: hour, view: 'recipient' });

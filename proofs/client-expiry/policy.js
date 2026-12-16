@@ -30,12 +30,19 @@ globalThis.advance = function (records, input, phase) {
   const valid = (at) =>
     Number.isSafeInteger(at) && at >= copy.accepted && at < copy.accepted + 7 * day && at <= now;
 
-  // A grant is scoped to this installation. A new grant cannot refresh a
-  // surviving copy or bring back a record we already retired.
-  if (!copy && input.grant?.epoch === epoch) copy = { ...input.grant };
-  if (copy && (copy.epoch !== epoch || guard.retired[copy.id])) copy = null;
-  if (copy && (copy.accepted > now || (copy.read != null && !valid(copy.read)))) copy = null;
-  if (copy && now >= deadline(copy)) retire();
+  const checkCopy = () => {
+    if (copy && (copy.epoch !== epoch || guard.retired[copy.id])) copy = null;
+    if (copy && (copy.accepted > now || (copy.read != null && !valid(copy.read)))) copy = null;
+    if (copy && now >= deadline(copy)) retire();
+  };
+
+  // A cold reconnect can both retire the old copy and bring a new one.
+  // Admit grants before rendering only, so the report always refers to that view.
+  checkCopy();
+  if (phase === 'prepare' && !copy && input.grant?.epoch === epoch) {
+    copy = { ...input.grant };
+    checkCopy();
+  }
 
   const other = input.sync?.read;
   if (

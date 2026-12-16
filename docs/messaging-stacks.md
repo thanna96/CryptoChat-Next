@@ -4,6 +4,8 @@
 
 **No stack has passed M1.** Synapse’s built-in retention failed a storage test with an explicit seven-day policy. Wire CoreCrypto can open local stores in a browser and an iOS simulator. Advance it only to isolated experiments. The existing messenger stays synthetic. No accounts, hosting, distribution license or production protocol have been selected.
 
+The [M1 review](m1-review.md) covers the subsequent verification, interruption, linking, expiry and restore experiments. No combination of isolated successes establishes a supported stack.
+
 ## The decision that rules out stock retention
 
 In two local rooms, send one synthetic encrypted-event envelope each. Give only the second room another event on day four. On day eight the first payload in the busy room was gone. In the quiet room, the client filter hid the event while its full marker remained in the database. All twelve upstream tests and the [new storage check](../proofs/synapse/README.md) reproduced the expected behavior on Synapse 1.167.0, Python 3.13.15 and SQLite 3.53.4.

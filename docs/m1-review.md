@@ -1,0 +1,71 @@
+# M1 review of the private chat beta
+
+**Stop before M2.** Keep the [synthetic demo](architecture.md#m0-boundary) isolated. No candidate has demonstrated verified chat, linking and expiry together. This interim review tracks [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27). Keep #6, #18, #19 and #7 open pending an independently reviewed retest. No production platform, service or distribution license has been selected.
+
+## Evidence and accountable retests
+
+### Verified chat · [#6](https://github.com/thanna96/CryptoChat-Next/issues/6)
+
+[The exchange](../proofs/interop/README.md) moved synthetic Unicode text in both directions between a browser and Swift on a simulator. With Wire CoreCrypto 12.0.0, the [interruption experiment](../proofs/interop/interruptions/README.md) reproduced two reasons to stop in both Chromium and WebKit. After a delivery callback accepted a membership change, a forced exit left the sender at the previous epoch. Restoring an older closed reader profile accepted a duplicate that the current profile had rejected. Safe recovery and non-reuse of message material remain unverified.
+
+The [contact experiment](../proofs/verification/README.md) required two confirmations and held queued messages on a trust change with Matrix Rust crypto WASM 18.9.2. QR payloads and matching codes worked in memory. Wire's tested release offered no supported equivalent. A successful comparison with Matrix provides no identity binding for the Wire exchange. [Stock Synapse retention](messaging-stacks.md#the-decision-that-rules-out-stock-retention) kept the only payload in an idle room.
+
+**Web, iOS and protocol engineering** must repeat the entire journey on one supported path in desktop Safari and a signed physical iPhone build. Include actual QR capture and a trusted matching-code channel, changed identities, the queued send, two-way exchange, interruption at each persistence boundary, stale state, concurrent tabs, reinstall and missing keys. Require a supported recovery path that holds grants, retries and display until the client and service agree.
+
+### Linked installations · [#18](https://github.com/thanna96/CryptoChat-Next/issues/18)
+
+The [database race](../proofs/postgres/README.md) admitted one winner. [Four profiles](../proofs/linked/README.md) held 16 copies across four sends, including each sender’s local copy. Both sponsors transferred two eligible messages from six, preserved their deadlines and recovered from a rejected batch. Removing one installation blocked future access in the test. A packet already copied to that installation stayed readable. Test roles supplied identity and consent. Application copies were held in memory.
+
+In the separate [same-account comparison](../proofs/verification/same-account.md), a waiting installation stayed excluded, but two simultaneous requests cancelled both. After approval the companion reported all three private cross-signing keys available locally. The experiment did not exercise subsequent approvals by that companion.
+
+**Protocol and platform engineering** must bind human approval to the exact installation and the single available slot. Repeat both link directions, replacement, live revocation, lost replies, removal during transfer, duplicate tabs and recovery with authenticated clients. Recheck eligibility at import, exclude previously cleared content and old key grants, and verify durable protected transfer. Test same-origin profile isolation and recovery through interrupted membership changes before granting any history. **The owner** needs to decide whether the companion may hold all three signing keys and whether one-at-a-time approvals meet the intended experience. Neither decision alone permits adoption.
+
+### Expiry and deletion · [#19](https://github.com/thanna96/CryptoChat-Next/issues/19)
+
+The [database](../proofs/postgres/expiry.md) and [client](../proofs/client-expiry/README.md) distinguish an unread deadline from a read deadline. A read at hour 167 reported in time moved the deadline to 191. After the service purged at 168, two offline readers reporting 166 and 167 converged to 190. A deleted copy must stay gone. Chromium showed trusted tab transitions and cache suspension. WebKit reloaded on navigation and passed a separate forced pause. The iOS simulator showed OS suspension and same-process return. Preserved WebKit sleep and physical devices are unverified.
+
+The [combined handoff](../proofs/client-expiry/postgres.md) lost a report on dispatch, displayed expired text with a slow clock and changed whole-second timestamps when converting fractional hours. After the fixes, both browser engines kept the original time through missing calls and responses, applied the service time before display and enforced the original deadline to the second. A local driver connected IndexedDB and PostgreSQL. The service still depends on truthful first-display reports and an operator-supplied clock.
+
+The [recovery test](../proofs/postgres/recovery.md) restored a committed deadline of 84 and no payload when the required log was available. An incomplete archive failed to reach that target. An untargeted restart served the old envelope. Removing the payload from that stale snapshot still left an offline client with deadline 168. Logical deletion also left bytes in table files, logs or backups at different stages.
+
+**Privacy, storage and QA** must prove how to identify the last required commit after an outage and prevent serving an incomplete restore. Test clock rollback, missed reads, background return and lost local data on both target platforms. Measure retention in live files, replicas, logs, archives and backups. Markers become eligible for removal 192 hours after acceptance. The database removes them on purge and each client on its next check. A proposed backup limit measured from backup creation is a separate, unapproved decision. Resolve the service retry cutoff of 23 h 55 min against the client's 24-hour window, including clock skew. A disconnected endpoint can retain stale content until it reconnects, and a recipient can keep a separate copy.
+
+## Trust and operating decisions
+
+Keep the [product decisions](decisions.md) and [threat model](threat-model.md) as requirements. A future proposal needs one authority for acceptance, current installations, message delivery and deadlines. The provider and client adapters remain undecided. An email code grants account access. An existing installation must approve a companion, and contacts separately verify identity. Loss of all trusted installations creates a fresh identity with no prior history.
+
+| Boundary                  | What it could learn or control                                                                                             | What still needs review                                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account and mail          | Private address, account identifier, code delivery and timing                                                              | Keep addresses out of username search and mail delivery separate from message transport.                                                                         |
+| Directory and delivery    | Public username, relationship, device membership, routing, encrypted envelope sizes, acceptance and expiry times           | Validate every grant and removal. An exact read-based deadline discloses the recorded read time by subtracting 24 hours, even when a public indicator is hidden. |
+| Website and endpoints     | The host observes visits and delivers executable code. Authorized clients hold plaintext, drafts and local identity state. | Browser origin integrity, platform storage, version rollback and supported recovery remain necessary. A service cannot force an endpoint to forget a copy.       |
+| Network and notifications | Network peers see addresses, timing and volume. Push delivery could associate a routing token with a generic alert.        | Verify that notifications, previews and diagnostics disclose no message content or contact identity.                                                             |
+| Support                   | A reported account and a fixed reason, after explicit consent                                                              | Check access controls and retention without collecting transcripts.                                                                                              |
+| Storage and operations    | Envelopes, identifiers and times can persist in older files and recovery archives.                                         | Require measured retention and a recovery test before reopening. Keep content, credentials and private reports out of diagnostics.                               |
+
+The [candidate review](messaging-stacks.md) identifies the package versions and license questions. Before distribution, review the actual Matrix client dependencies, the server's licensing options and the Wire release's compatibility with the chosen distribution channel. No permission to ship is assumed. The experiments run locally. Any hosted path needs a separate budget for web delivery, mail, database compute, storage, transfer, recovery, monitoring, patching, signing, distribution and independent assessment. No paid service or hosted capacity is assumed.
+
+## Planning ranges
+
+These are provisional engineering days for one experienced developer using maintained components. The [original estimates](https://github.com/thanna96/CryptoChat-Next/blob/33c7c451fb99834a47f7d59496fae6021bd974df/CryptoChat-Next-Plan.html#L116-L126) assumed a smaller scope. The ranges below assume a supported candidate, available hardware and a reviewer. They exclude calendar waits, finding an alternative SDK, upstream repairs, an extra native bridge, legal or vendor review and external assessment.
+
+| Work                             |      Days | Basis                                                                                          |
+| -------------------------------- | --------: | ---------------------------------------------------------------------------------------------- |
+| Another M1 assessment            |     17–34 | 5–10 for each of three proofs plus 2–4 for review, reproduction and the decision               |
+| M2, conditional on a go decision |     10–20 | 5–10 for accounts and contacts plus 5–10 for enrollment and recovery                           |
+| M3                               |     20–35 | 10–15 for delivery plus 5–10 each for selective transfer and offline expiry                    |
+| M4                               |     10–20 | 5–10 for privacy and accessibility plus 5–10 for cross-installation erasure and missed changes |
+| M5                               |      5–10 | Repeat clean installs, upgrades, independent regression checks and platform decisions          |
+| **After a go decision**          | **45–85** | M2–M5 only, up from 25–45 in the original plan. Estimate again with measured integration work. |
+
+## Independent review
+
+The [installation tests](https://github.com/thanna96/CryptoChat-Next/pull/34) and [history recheck](https://github.com/thanna96/CryptoChat-Next/pull/44) covered approval races and a failed batch followed by a successful retry. The [contact](https://github.com/thanna96/CryptoChat-Next/pull/46), [companion](https://github.com/thanna96/CryptoChat-Next/pull/57) and [interruption](https://github.com/thanna96/CryptoChat-Next/pull/51) reviews checked specific outcomes and distinguished the two reproduced failures from recovery. The [service](https://github.com/thanna96/CryptoChat-Next/pull/50), [client](https://github.com/thanna96/CryptoChat-Next/pull/47), [restore](https://github.com/thanna96/CryptoChat-Next/pull/56) and [combined expiry](https://github.com/thanna96/CryptoChat-Next/pull/58) reviews identified and retested incorrect deadlines, missing reports and an imprecise timestamp conversion. These are local engineering reviews. An independent assessment of any integrated product is still required.
+
+## Scope choices for the owner
+
+1. **Keep both installations.** Continue isolated evaluation only when there is a supported way to address the failures. Require all three proofs and independent review of the same candidate before M2.
+2. **Choose a smaller beta explicitly.** One installation per account would defer simultaneous linking and protected transfer. Verified chat, safe replacement and expiry would still have to pass. Revisit the affected issues and estimates before proceeding.
+3. **Pause at the local demo.** Keep the evidence reproducible without adding accounts, delivery or external testers.
+
+The current two-installation scope remains in effect. This review authorizes no service, credentials, signing, deployment, distribution or outreach.

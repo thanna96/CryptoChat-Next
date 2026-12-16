@@ -104,38 +104,44 @@ test('physical recovery needs the committed read and purge before clients can sy
   const backup = join(source.root, 'backup');
   const archive = join(source.root, 'archive');
   mkdirSync(archive);
+  assert.equal(source.sql("SELECT link('b_web')"), '0');
   assert.equal(
     source.sql(`SELECT submit('${id}', 'ab', convert_to('${marker}', 'UTF8'))`, 'a_phone'),
     't',
   );
+  // The phone fetches at hour 1 and reads offline at hour 2. The browser reads online at 30.
   source.sql('UPDATE clock SET now = t(1)');
+  for (const device of ['b_phone', 'b_web']) fetchCopy(source, device);
+  source.sql('UPDATE clock SET now = t(30)');
+  assert.equal(source.sql(`SELECT report_read('${id}', t(30), 'thread')`, 'b_web'), 'recorded');
+  source.sql('UPDATE clock SET now = t(31)');
   const offlineCopy = fetchCopy(source, 'a_web');
-  assert.equal(offlineCopy, `${id}|168|${marker}`);
+  assert.equal(offlineCopy, `${id}|198|${marker}`);
   const offline = Number(offlineCopy.split('|')[1]);
   for (const device of ['a_phone', 'b_phone']) assert.equal(fetchCopy(source, device), offlineCopy);
 
   source.sql('UPDATE clock SET now = t(50)');
-  assert.equal(stored(source), `${id}|50|168|f|f|3`);
+  assert.equal(stored(source), `${id}|50|198|t|f|4`);
   const table = source.sql("SELECT pg_relation_filepath('messages')");
   source.tool('pg_basebackup', '-w', '-D', backup, '--checkpoint=fast', '--wal-method=fetch');
   source.verifyBackup(backup);
 
-  // Preserve a valid prefix beyond the backup but before the read.
+  // Preserve a valid prefix beyond the backup but before the earlier read is reported.
   source.sql('UPDATE clock SET now = t(55)');
   archiveSegment(source, archive);
   source.sql('UPDATE clock SET now = t(60)');
-  assert.equal(source.sql(`SELECT report_read('${id}', t(60), 'thread')`, 'b_phone'), 'recorded');
-  const informed = sync(source, 'a_phone', '84|t|f');
+  assert.equal(source.sql(`SELECT report_read('${id}', t(2), 'thread')`, 'b_phone'), 'recorded');
+  const informed = sync(source, 'a_phone', '170|t|f');
   assert.equal(
-    source.sql('BEGIN; UPDATE clock SET now = t(90); SELECT * FROM purge(); COMMIT;'),
+    source.sql('BEGIN; UPDATE clock SET now = t(175); SELECT * FROM purge(); COMMIT;'),
     '1|0',
   );
-  assert.equal(stored(source), `${id}|90|84|t|t|0`);
+  assert.equal(stored(source), `${id}|175|170|t|t|0`);
   const committed = source.sql('SELECT pg_current_wal_flush_lsn()');
   const target = source.sql(`SELECT pg_create_restore_point('${point}')`);
   t.diagnostic(`WAL flushed through ${committed} after purge, restore point at ${target}`);
   // A later commit in the same segment must not be replayed at the named point.
-  source.sql('UPDATE clock SET now = t(91)');
+  source.sql('UPDATE clock SET now = t(176)');
   const required = archiveSegment(source, archive);
   assert.equal(source.sql(`SELECT pg_walfile_name('${target}')`), required);
 
@@ -155,14 +161,14 @@ test('physical recovery needs the committed read and purge before clients can sy
         pg_last_wal_replay_lsn() = '${target}'`),
       't|t',
     );
-    assert.equal(stored(db), `${id}|90|84|t|t|0`);
-    db.sql('UPDATE clock SET now = t(100)');
-    assert.equal(stored(db), `${id}|100|84|t|t|0`);
+    assert.equal(stored(db), `${id}|175|170|t|t|0`);
+    db.sql('UPDATE clock SET now = t(180)');
+    assert.equal(stored(db), `${id}|180|170|t|t|0`);
     assert.equal(fetchCopy(db, 'a_web'), '');
     assert.equal(db.sql('SELECT * FROM status()', 'a_phone'), '');
-    const learned = sync(db, 'a_web', '84|t|t');
+    const learned = sync(db, 'a_web', '170|t|t');
     assert.equal(Math.min(offline, learned), informed);
-    assert.ok(learned <= 100);
+    assert.ok(learned <= 180);
   });
 
   rmSync(join(archive, required));
@@ -195,20 +201,20 @@ test('physical recovery needs the committed read and purge before clients can sy
     async (t) => {
       const db = await restore(t, recovery(backup, archive));
       assert.equal(db.sql(`SELECT pg_last_wal_replay_lsn() < '${committed}'`), 't');
-      assert.equal(stored(db), `${id}|55|168|f|f|3`);
-      db.sql('UPDATE clock SET now = t(100)');
-      assert.equal(stored(db), `${id}|100|168|f|f|3`);
+      assert.equal(stored(db), `${id}|55|198|t|f|4`);
+      db.sql('UPDATE clock SET now = t(180)');
+      assert.equal(stored(db), `${id}|180|198|t|f|4`);
       // Isolated negative control only. Serving this database would revive the payload.
       assert.equal(fetchCopy(db, 'a_web'), offlineCopy);
-      assert.equal(sync(db, 'a_web', '168|f|f'), offline);
-      assert.equal(db.sql('SELECT reopen_after_restore(t(100))'), '1');
-      assert.equal(stored(db), `${id}|100|168|f|t|0`);
+      assert.equal(sync(db, 'a_web', '198|t|f'), offline);
+      assert.equal(db.sql('SELECT reopen_after_restore(t(180))'), '1');
+      assert.equal(stored(db), `${id}|180|198|t|t|0`);
       assert.equal(fetchCopy(db, 'a_web'), '');
       assert.equal(db.sql('SELECT * FROM status()', 'a_phone'), '');
-      const stale = sync(db, 'a_web', '168|f|t');
-      assert.equal(Math.min(informed, sync(db, 'a_phone', '168|f|t')), 84);
-      assert.equal(Math.min(offline, stale) - informed, 84);
-      assert.ok(Math.min(offline, stale) > 100);
+      const stale = sync(db, 'a_web', '198|t|t');
+      assert.equal(Math.min(informed, sync(db, 'a_phone', '198|t|t')), 170);
+      assert.equal(Math.min(offline, stale) - informed, 28);
+      assert.ok(Math.min(offline, stale) > 180);
     },
   );
 

@@ -223,12 +223,12 @@ export function Dialogs({ sheet, person, demo, dispatch, open, show, reset }: Pr
               <>
                 <View style={styles.codeBox}>
                   <Icon name="timer-outline" size={32} color={colors.accent} />
-                  <Text style={shared.title}>24 hours after reading</Text>
-                  <Text style={shared.sub}>Sample message · 23h 55m remaining</Text>
+                  <Text style={shared.title}>7 days after reading</Text>
+                  <Text style={shared.sub}>Sample message · 6d 23h remaining</Text>
                 </View>
                 <Text style={styles.copy}>
                   In the planned beta, an unread message expires after seven days. When the
-                  recipient first sees it in the chat, the 24-hour timer starts for both people.
+                  recipient first sees it in the chat, a new seven-day timer starts for both people.
                 </Text>
                 <Text style={styles.copy}>
                   Offline reads sync when a device reconnects. A read can arrive late, but deleted

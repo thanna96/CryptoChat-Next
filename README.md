@@ -24,7 +24,7 @@ The goal is private chat with automatic encryption. Two people will find each ot
 
 **Live messaging is on hold.** The [M1 review](docs/m1-review.md) records the failed and incomplete checks, what needs retesting and the scope choices. The [candidate comparison](docs/messaging-stacks.md) covers the assessed SDKs and services.
 
-The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [installation replacement and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full 24 hours for both people. The demo illustrates the rule without deleting messages on a timer.
+The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [installation replacement and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full seven days for both people, so a read message lasts seven days after it was first seen. The demo illustrates the rule without deleting messages on a timer.
 
 The [issue tracker](https://github.com/thanna96/CryptoChat-Next/issues/27) lists the six milestones, dependencies and acceptance criteria. The [decision record](docs/decisions.md) explains changes to the [original plan](CryptoChat-Next-Plan.html) and [brief](CryptoChat-Next.prompt.txt).
 

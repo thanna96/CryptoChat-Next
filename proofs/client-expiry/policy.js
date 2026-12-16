@@ -1,8 +1,9 @@
 // One synthetic message per thread. This same function runs in the browser
 // and JavaScriptCore in the Swift app. Times are integer seconds.
 globalThis.advance = function (records, input, phase) {
-  const day = 86400;
-  const deadline = (copy) => (copy.read == null ? copy.accepted + 7 * day : copy.read + day);
+  const week = 7 * 86400;
+  // Unread copies end a week after acceptance. The earliest valid read gives a week from then.
+  const deadline = (copy) => (copy.read == null ? copy.accepted + week : copy.read + week);
   const epoch = input.epoch;
   let { guard, copy } = records;
   if (guard?.epoch !== epoch) {
@@ -50,7 +51,7 @@ globalThis.advance = function (records, input, phase) {
     return input.sync.assumeDelivered === true;
   };
   const retire = () => {
-    const until = copy.accepted + 8 * day;
+    const until = copy.accepted + 2 * week;
     if (until > now) {
       const marker = { until };
       if (copy.pending) marker.pendingAt = copy.read;
@@ -59,7 +60,7 @@ globalThis.advance = function (records, input, phase) {
     copy = null;
   };
   const valid = (at) =>
-    Number.isSafeInteger(at) && at >= copy.accepted && at < copy.accepted + 7 * day && at <= now;
+    Number.isSafeInteger(at) && at >= copy.accepted && at < copy.accepted + week && at <= now;
 
   const checkCopy = () => {
     if (copy && (copy.epoch !== epoch || guard.retired[copy.id])) copy = null;

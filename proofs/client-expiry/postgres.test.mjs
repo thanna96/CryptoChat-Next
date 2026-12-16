@@ -80,6 +80,7 @@ async function installation(t, engine, db, role) {
       input.sync = {
         indicators: db.sql(`SELECT receipts FROM accounts WHERE person = '${role[0]}'`) === 't',
         read: skipPull ? undefined : db.pull(role),
+        asOf: Number(db.sql('SELECT hours(service_now()) * 3600', role)),
         ack,
       };
     }
@@ -180,6 +181,27 @@ for (const engine of ['chromium', 'webkit']) {
     assert.equal(db.status(), 'sent');
     await reader.step(25, null, { offline: true });
     assert.deepEqual(reader.disk().guard.retired[id], { until: 192 * hour });
+  });
+
+  test(engine + ' honors a cleared deadline despite a slow local clock', async (t) => {
+    const db = service(t);
+    const sender = await installation(t, engine, db, 'a_web');
+    const reader = await installation(t, engine, db, 'b_phone');
+    await sender.step(0, 168, { grant: db.grant('a_web') });
+    await reader.step(0, 168, { grant: db.grant('b_phone') });
+    await reader.step(167, 191, { offline: true, read: true });
+    db.at(168);
+    db.sql('SELECT * FROM purge()');
+    const report = await reader.step(168, 191, { report: 167 });
+    const ack = reader.send(report, 'recorded');
+    assert.equal(db.state(), '191|t|t||f');
+    // The sender lags the service by 90 seconds. Its unread copy has already
+    // expired. The reader alone has a remaining, locally established window.
+    await sender.step(167.975, null, { restart: true });
+    assert.equal(sender.disk().guard.now, 168 * hour);
+    await sender.step(167.975, null, { offline: true });
+    await reader.step(168, 191, { ack });
+    await reader.step(191, null, { offline: true });
   });
 
   for (const order of [

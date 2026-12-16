@@ -9,7 +9,11 @@ globalThis.advance = function (records, input, phase) {
     guard = { epoch, now: input.now, indicators: true, retired: {} };
     copy = null;
   }
-  const now = Math.max(input.now, guard.now);
+  // A slower clock cannot extend a copy that had expired by the last sync.
+  // This fixture trusts the service timestamp supplied by the operator.
+  const asOf = input.sync?.asOf ?? guard.now;
+  if (!Number.isSafeInteger(asOf)) throw new Error('Invalid service time');
+  const now = Math.max(input.now, guard.now, asOf);
   guard.now = now;
   if (input.sync) guard.indicators = input.sync.indicators;
 

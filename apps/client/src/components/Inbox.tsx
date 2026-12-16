@@ -1,5 +1,5 @@
 import type { Conversation } from '@cryptochat/contracts';
-import type { Ref } from 'react';
+import type { RefObject } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -19,7 +19,7 @@ type Props = {
   compact: boolean;
   query: string;
   filter: Filter;
-  searchRef: Ref<TextInputInstance>;
+  searchRef: RefObject<TextInputInstance | null>;
   rowRef: (id: string, element: ViewInstance | null) => void;
   open: (thread: Conversation) => void;
   onSearch: (text: string) => void;
@@ -46,7 +46,7 @@ export function Inbox({
   const unread = demo.conversations.filter((thread) => thread.unread > 0).length;
   const now = Date.now();
   return (
-    <View style={[shared.flex, styles.panel]}>
+    <View id="chat-list" style={[shared.flex, styles.panel]}>
       <View style={styles.controls}>
         <View style={shared.row}>
           <Text role="heading" aria-level={1} style={[shared.flex, styles.heading]}>
@@ -90,6 +90,7 @@ export function Inbox({
         </View>
       </View>
       <ScrollView
+        id="chat-list-rows"
         style={shared.flex}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.rows}

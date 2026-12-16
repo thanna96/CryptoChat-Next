@@ -131,6 +131,11 @@ function MessageStatus({
         </Pressable>
       ) : delivery === 'queued' ? (
         <Text style={styles.stamp}>· Queued</Text>
+      ) : delivery === 'sent' ? (
+        <View accessible style={shared.row}>
+          <Icon name="checkmark" size={16} color={colors.muted} />
+          <Text style={styles.stamp}> Sent</Text>
+        </View>
       ) : (
         delivery && (
           <View accessible style={shared.row}>

@@ -26,6 +26,8 @@ type Props = {
   onFilter: (value: Filter) => void;
   onNewChat: () => void;
   onSettings: () => void;
+  /** Shown instead of the favorites hint when there are no chats at all. */
+  emptyText?: string;
 };
 
 export function Inbox({
@@ -41,6 +43,7 @@ export function Inbox({
   onFilter,
   onNewChat,
   onSettings,
+  emptyText,
 }: Props) {
   const threads = filteredThreads(demo.conversations, filter, query);
   const unread = demo.conversations.filter((thread) => thread.unread > 0).length;
@@ -151,7 +154,9 @@ export function Inbox({
               ? 'No chats found. Try another name or message.'
               : filter === 'Unread'
                 ? 'You’re all caught up.'
-                : 'No favorites yet. Open a chat’s details to add one.'}
+                : filter === 'All' && emptyText
+                  ? emptyText
+                  : 'No favorites yet. Open a chat’s details to add one.'}
           </Text>
         )}
       </ScrollView>

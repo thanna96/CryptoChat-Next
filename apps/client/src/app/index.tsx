@@ -21,7 +21,7 @@ import { colors, Icon, shared } from '../components/ui';
 import { createDemo, reduceDemo, type Filter } from '../features/demo';
 import { focusThread, restoreFocus, useFocusOnRemoval, useShortcuts } from '../platform/keyboard';
 
-export default function Home() {
+function DemoHome() {
   const { width, height, fontScale } = useWindowDimensions();
   const compact = width < 820 || width / fontScale < 720;
   const [demo, dispatch] = useReducer(reduceDemo, undefined, () => createDemo(Date.now()));
@@ -221,6 +221,17 @@ export default function Home() {
     </SafeAreaView>
   );
 }
+
+/**
+ * `EXPO_PUBLIC_CRYPTOCHAT_MODE` is inlined at build time. The default build keeps the synthetic
+ * demo and never loads the live client.
+ */
+const Home: () => React.JSX.Element =
+  process.env.EXPO_PUBLIC_CRYPTOCHAT_MODE === 'live'
+    ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+      (require('../live/LiveApp') as typeof import('../live/LiveApp')).LiveApp
+    : DemoHome;
+export default Home;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.white },

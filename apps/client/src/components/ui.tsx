@@ -48,6 +48,23 @@ export function Icon({
 }
 
 export function Avatar({ index, size = 46 }: { index: number; size?: number }) {
+  // The live build shows no portraits for real accounts: a negative index is a plain symbol.
+  if (index < 0)
+    return (
+      <View
+        aria-hidden
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: colors.mint,
+        }}
+      >
+        <Icon name="person" size={Math.round(size * 0.5)} color={colors.accent} />
+      </View>
+    );
   // One local contact sheet, with no external avatar requests or user identifiers.
   return (
     <View
@@ -122,13 +139,25 @@ export function Button({
   children,
   onPress,
   quiet = false,
-}: { onPress: () => void; quiet?: boolean } & PropsWithChildren) {
+  disabled,
+  label,
+}: {
+  onPress: () => void;
+  quiet?: boolean;
+  disabled?: boolean;
+  /** An accessible name when the visible text alone is not enough. */
+  label?: string;
+} & PropsWithChildren) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={disabled === undefined ? undefined : { disabled }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed, hovered }) => [
         styles.button,
+        disabled && { opacity: 0.55 },
         {
           backgroundColor: quiet
             ? colors.pale

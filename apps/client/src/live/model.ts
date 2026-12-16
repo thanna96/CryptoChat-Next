@@ -1,0 +1,354 @@
+import type { Conversation, Delivery, SampleMessage } from '@cryptochat/contracts';
+import {
+  limits,
+  type Accepted,
+  type Contact,
+  type Envelope,
+  type MessageUpdate,
+  type ReadResult,
+} from '@cryptochat/contracts/live';
+
+/**
+ * Pure rules for the live client. Times named `…At`, `deadline` and `until` are whole Unix
+ * seconds. Times named `…Ms` are milliseconds. Nothing here performs I/O.
+ */
+
+export type OwnStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+
+export type LocalMessage = {
+  id: string;
+  conversationId: string;
+  from: 'me' | 'contact';
+  /** Readable text. Null when a received message could not be decrypted. */
+  text: string | null;
+  /** Display time in milliseconds: the attempt time for mine, acceptance for theirs. */
+  timeMs: number;
+  acceptedAt?: number;
+  /** The service deadline as last learned. It only moves earlier. */
+  deadline?: number;
+
+  // Sent messages
+  status?: OwnStatus;
+  /** Opaque ciphertext kept for identical retries. Never re-encrypted for the same ID. */
+  ciphertext?: unknown;
+  attempts?: number;
+  nextAttemptMs?: number;
+  /** Automatic retries stopped. A person has to confirm another attempt. */
+  needsConfirmation?: boolean;
+  /** The stored ciphertext can no longer be accepted. A confirmed retry encrypts again. */
+  stale?: boolean;
+
+  // Received messages
+  /** Device time of the first display in the active, visible thread. */
+  readAt?: number;
+  /** `readAt` has not been answered by the service yet. */
+  readPending?: boolean;
+  /** The delivery receipt was answered by the service. */
+  receipted?: boolean;
+};
+
+/** Left behind when a copy is removed so a repeated envelope is never restored. */
+export type Marker = { until: number; pendingAt?: number };
+
+export const day = 86_400;
+
+export function earlier(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.min(a, b);
+}
+
+/** Device seconds, never behind the highest time already observed. */
+export function clockNow(nowMs: number, highWater: number): number {
+  return Math.max(Math.floor(nowMs / 1000), highWater);
+}
+
+/** The time this copy must be gone, combining the service deadline with the local rules. */
+export function deadlineOf(message: LocalMessage): number | undefined {
+  let result = message.deadline;
+  if (message.from === 'contact' && message.acceptedAt !== undefined) {
+    result = earlier(result, message.acceptedAt + limits.unreadSeconds);
+    if (message.readAt !== undefined) result = earlier(result, message.readAt + limits.readSeconds);
+  }
+  return result;
+}
+
+export function isExpired(message: LocalMessage, now: number): boolean {
+  const deadline = deadlineOf(message);
+  return deadline !== undefined && now >= deadline;
+}
+
+/**
+ * A marker outlives every possible copy of the message: the latest deadline the service can
+ * set is the last valid read plus the read lifetime. One extra day covers clock differences.
+ * It is the replay guard, because the SDK does not reject a repeated envelope by itself.
+ */
+export function markerFor(message: LocalMessage, now: number): Marker | null {
+  const accepted = message.acceptedAt ?? Math.floor(message.timeMs / 1000);
+  const until = accepted + limits.unreadSeconds + limits.readSeconds + day;
+  if (until <= now) return null;
+  const marker: Marker = { until };
+  if (message.readPending && message.readAt !== undefined) marker.pendingAt = message.readAt;
+  return marker;
+}
+
+export type Records = { messages: Record<string, LocalMessage>; markers: Record<string, Marker> };
+
+/**
+ * Removes every copy at or past its deadline, keeping a marker with any unsent read time, and
+ * drops markers that are no longer needed. Returns null when nothing changed.
+ */
+export function sweep(records: Records, now: number): (Records & { removed: string[] }) | null {
+  const removed: string[] = [];
+  const messages = { ...records.messages };
+  const markers = { ...records.markers };
+  let changed = false;
+  for (const message of Object.values(records.messages)) {
+    if (!isExpired(message, now)) continue;
+    delete messages[message.id];
+    removed.push(message.id);
+    const marker = markerFor(message, now);
+    if (marker) markers[message.id] = marker;
+    changed = true;
+  }
+  for (const [id, marker] of Object.entries(records.markers)) {
+    if (now >= marker.until) {
+      delete markers[id];
+      changed = true;
+    }
+  }
+  return changed ? { messages, markers, removed } : null;
+}
+
+export type Admission = 'new' | 'decrypt-again' | 'repeat' | 'refuse';
+
+/** One copy per message ID. Retired, expired and foreign envelopes are refused. */
+export function admit(
+  existing: LocalMessage | undefined,
+  marker: Marker | undefined,
+  envelope: Envelope,
+  now: number,
+): Admission {
+  if (marker) return 'refuse';
+  if (existing) {
+    if (existing.from !== 'contact' || existing.conversationId !== envelope.conversationId)
+      return 'refuse';
+    return existing.text === null ? 'decrypt-again' : 'repeat';
+  }
+  if (!Number.isSafeInteger(envelope.acceptedAt) || !Number.isSafeInteger(envelope.deadline))
+    return 'refuse';
+  if (now >= envelope.deadline || now >= envelope.acceptedAt + limits.unreadSeconds)
+    return 'refuse';
+  return 'new';
+}
+
+export function received(envelope: Envelope, text: string | null): LocalMessage {
+  return {
+    id: envelope.messageId,
+    conversationId: envelope.conversationId,
+    from: 'contact',
+    text,
+    timeMs: envelope.acceptedAt * 1000,
+    acceptedAt: envelope.acceptedAt,
+    deadline: envelope.deadline,
+  };
+}
+
+const rank: Record<OwnStatus, number> = { failed: 0, queued: 0, sent: 1, delivered: 2, read: 3 };
+
+/** Applies a later status without ever moving backwards. */
+export function advanceStatus(current: OwnStatus | undefined, next: OwnStatus): OwnStatus {
+  if (!current) return next;
+  return rank[next] > rank[current] ? next : current;
+}
+
+export function applyAccepted(message: LocalMessage, accepted: Accepted): LocalMessage {
+  return {
+    ...message,
+    status: advanceStatus(message.status === 'failed' ? 'queued' : message.status, 'sent'),
+    acceptedAt: accepted.acceptedAt,
+    deadline: earlier(message.deadline, accepted.deadline),
+    needsConfirmation: false,
+    nextAttemptMs: undefined,
+  };
+}
+
+/** Returns the updated copy, or null when it must be removed now. */
+export function applyUpdate(
+  message: LocalMessage,
+  update: MessageUpdate,
+  now: number,
+): LocalMessage | null {
+  if (update.cleared || now >= update.deadline) return null;
+  const next: LocalMessage = { ...message, deadline: earlier(message.deadline, update.deadline) };
+  if (message.from === 'me' && update.status)
+    next.status = advanceStatus(message.status, update.status);
+  return isExpired(next, now) ? null : next;
+}
+
+/** A read only counts for a received copy, once, inside its unread window. */
+export function canRecordRead(message: LocalMessage, now: number): boolean {
+  if (message.from !== 'contact' || message.readAt !== undefined || message.text === null)
+    return false;
+  if (message.acceptedAt === undefined) return false;
+  if (now < message.acceptedAt || now >= message.acceptedAt + limits.unreadSeconds) return false;
+  return !isExpired(message, now);
+}
+
+export function recordRead(message: LocalMessage, deviceNow: number): LocalMessage {
+  // A device clock behind the acceptance time still records a valid read at acceptance.
+  const readAt = Math.max(deviceNow, message.acceptedAt ?? deviceNow);
+  return { ...message, readAt, readPending: true };
+}
+
+export function applyReadResult(message: LocalMessage, result: ReadResult): LocalMessage {
+  return { ...message, readPending: false, deadline: earlier(message.deadline, result.deadline) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outbox timing
+// ---------------------------------------------------------------------------------------------
+
+/** Backoff between automatic attempts: 1, 2, 4 … seconds, at most one minute. */
+export function retryDelayMs(attempts: number, retryAfter?: number): number {
+  const backoff = Math.min(60_000, 1000 * 2 ** Math.max(0, attempts - 1));
+  return retryAfter ? Math.max(backoff, retryAfter * 1000) : backoff;
+}
+
+/** Automatic retries stop `limits.retrySeconds` after the original attempt. */
+export function retryWindowOpen(firstAttemptMs: number, nowMs: number): boolean {
+  return nowMs - firstAttemptMs < limits.retrySeconds * 1000;
+}
+
+/**
+ * The service accepts an ID only inside its window from the attempt time. A confirmed retry
+ * outside it needs a new ID and fresh encryption.
+ */
+export function idStillAcceptable(firstAttemptMs: number, nowMs: number): boolean {
+  return nowMs - firstAttemptMs < limits.acceptSeconds * 1000;
+}
+
+/** Schedules the next automatic attempt, or marks the message for confirmation. */
+export function afterTransientFailure(
+  message: LocalMessage,
+  nowMs: number,
+  retryAfter?: number,
+): LocalMessage {
+  const attempts = (message.attempts ?? 0) + 1;
+  const first = message.timeMs;
+  const next = nowMs + retryDelayMs(attempts, retryAfter);
+  if (!retryWindowOpen(first, nowMs) || !retryWindowOpen(first, next)) {
+    return {
+      ...message,
+      attempts,
+      status: 'failed',
+      needsConfirmation: true,
+      nextAttemptMs: undefined,
+    };
+  }
+  return { ...message, attempts, status: 'queued', nextAttemptMs: next };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sync cursor
+// ---------------------------------------------------------------------------------------------
+
+/** Backoff for the sync loop after consecutive failures: 1, 2, 4 … seconds, at most 30. */
+export function syncBackoffMs(failures: number): number {
+  return failures <= 0 ? 0 : Math.min(30_000, 1000 * 2 ** (failures - 1));
+}
+
+/** The query for the next long-poll. A missing cursor asks for the full state. */
+export function syncQuery(cursor: string | null): { since: string | null; wait: number } {
+  return cursor ? { since: cursor, wait: limits.syncWaitSeconds } : { since: null, wait: 0 };
+}
+
+/** A full response replaces the contact list; an incremental one merges by conversation. */
+export function mergeContacts(current: Contact[], incoming: Contact[], full: boolean): Contact[] {
+  if (full) return [...incoming];
+  const byId = new Map(current.map((c) => [c.conversationId, c]));
+  for (const contact of incoming) {
+    const known = byId.get(contact.conversationId);
+    if (!known || contact.updatedAt >= known.updatedAt) byId.set(contact.conversationId, contact);
+  }
+  return [...byId.values()];
+}
+
+// ---------------------------------------------------------------------------------------------
+// View model: the shape the existing messenger components already render.
+// ---------------------------------------------------------------------------------------------
+
+export type ViewInput = {
+  contacts: Contact[];
+  messages: Record<string, LocalMessage>;
+  drafts: Record<string, string>;
+  favorites: Record<string, boolean>;
+  /** Conversations whose sends are held until a fresh verification. */
+  held: Record<string, boolean>;
+  offline: boolean;
+  readIndicators: boolean;
+  now: number;
+};
+
+export type LiveView = {
+  conversations: Conversation[];
+  drafts: Record<string, string>;
+  offline: boolean;
+  readIndicators: boolean;
+  nextId: number;
+};
+
+export const undecryptable = 'This message could not be decrypted.';
+
+/** A stable, neutral placeholder index: the live build shows no portraits. */
+export const noPortrait = -1;
+
+function delivery(message: LocalMessage): Delivery | undefined {
+  if (message.from !== 'me') return undefined;
+  return message.status;
+}
+
+export function chatReady(contact: Contact, held: Record<string, boolean>): boolean {
+  return contact.state === 'accepted' && contact.canMessage && !held[contact.conversationId];
+}
+
+export function toView(input: ViewInput): LiveView {
+  const byConversation = new Map<string, LocalMessage[]>();
+  for (const message of Object.values(input.messages)) {
+    if (isExpired(message, input.now)) continue;
+    const list = byConversation.get(message.conversationId) ?? [];
+    list.push(message);
+    byConversation.set(message.conversationId, list);
+  }
+  const conversations = input.contacts
+    .filter((c) => c.state === 'accepted' || c.state === 'blocked')
+    .map((contact): Conversation => {
+      const list = (byConversation.get(contact.conversationId) ?? []).sort(
+        (a, b) => a.timeMs - b.timeMs || a.id.localeCompare(b.id),
+      );
+      return {
+        id: contact.conversationId,
+        name: contact.username,
+        username: contact.username,
+        portrait: noPortrait,
+        checked: chatReady(contact, input.held),
+        favorite: !!input.favorites[contact.conversationId],
+        unread: list.filter((m) => m.from === 'contact' && m.readAt === undefined).length,
+        messages: list.map((m): SampleMessage => ({
+          id: m.id,
+          text: m.text ?? undecryptable,
+          time: m.timeMs,
+          from: m.from,
+          delivery: delivery(m),
+        })),
+      };
+    })
+    .sort((a, b) => (b.messages.at(-1)?.time ?? 0) - (a.messages.at(-1)?.time ?? 0));
+  return {
+    conversations,
+    drafts: input.drafts,
+    offline: input.offline,
+    readIndicators: input.readIndicators,
+    nextId: 0,
+  };
+}

@@ -1,0 +1,634 @@
+import { limits, type Contact, type ReportReason } from '@cryptochat/contracts/live';
+import { useEffect, useRef, useState, type PropsWithChildren } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+  type ViewInstance,
+} from 'react-native';
+import type { Sheet } from '../components/Dialogs';
+import { Avatar, Button, colors, Icon, shared, Tool } from '../components/ui';
+import { restoreFocus } from '../platform/keyboard';
+import type { EngineState, LiveEngine } from './engine';
+import { describeInstallation } from './SignIn';
+
+export type LiveSheet = Sheet;
+
+type Props = {
+  sheet: LiveSheet;
+  engine: LiveEngine;
+  state: EngineState;
+  contact: Contact | null;
+  open: (conversationId: string) => void;
+  show: (sheet: LiveSheet | null) => void;
+};
+
+const titles: Record<LiveSheet, string> = {
+  settings: 'Settings',
+  contacts: 'Contacts',
+  details: 'Chat details',
+  expiry: 'Message lifetime',
+  check: 'Verify contact',
+};
+
+const days = (seconds: number) => {
+  const count = Math.round(seconds / 86_400);
+  const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+  return (words[count] ?? String(count)) + (count === 1 ? ' day' : ' days');
+};
+
+export const lifetimeLabel = `${Math.round(limits.readSeconds / 86_400)}d after read`;
+
+export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props) {
+  const close = () => show(null);
+  const closeButton = useRef<ViewInstance>(null);
+  useEffect(() => {
+    restoreFocus(closeButton.current);
+  }, [sheet]);
+  return (
+    <Modal
+      accessibilityLabel={titles[sheet]}
+      transparent
+      visible
+      animationType="none"
+      onRequestClose={close}
+    >
+      <View style={styles.overlay}>
+        <Pressable
+          accessible={false}
+          tabIndex={-1}
+          onPress={close}
+          style={StyleSheet.absoluteFill}
+        />
+        <View accessibilityViewIsModal style={styles.card}>
+          <View style={[shared.row, styles.top]}>
+            <Text role="heading" aria-level={2} style={[shared.title, shared.flex]}>
+              {titles[sheet]}
+            </Text>
+            <Tool label="Close dialog" icon="close" onPress={close} buttonRef={closeButton} />
+          </View>
+          <ScrollView
+            key={sheet}
+            tabIndex={0}
+            contentContainerStyle={styles.body}
+            keyboardShouldPersistTaps="handled"
+          >
+            {sheet === 'contacts' && <Contacts engine={engine} state={state} open={open} />}
+            {sheet === 'settings' && <Settings engine={engine} state={state} show={show} />}
+            {sheet === 'details' && contact && (
+              <Details engine={engine} contact={contact} show={show} />
+            )}
+            {sheet === 'check' && contact && (
+              <Check engine={engine} state={state} contact={contact} close={close} />
+            )}
+            {sheet === 'expiry' && (
+              <>
+                <View style={styles.codeBox}>
+                  <Icon name="timer-outline" size={32} color={colors.accent} />
+                  <Text style={shared.title}>{days(limits.readSeconds)} after first read</Text>
+                </View>
+                <Text style={styles.copy}>
+                  A message that nobody reads disappears {days(limits.unreadSeconds)} after the
+                  service accepts it. When the recipient first sees it in the open chat, it
+                  disappears for both people {days(limits.readSeconds)} later, if that is sooner.
+                </Text>
+                <Text style={styles.copy}>
+                  Turning off read indicators hides the read label. It does not change when a
+                  message disappears.
+                </Text>
+                <Button onPress={close}>Got it</Button>
+              </>
+            )}
+          </ScrollView>
+          <Text style={styles.notice}>
+            Local development build · Security unproven · Use invented text.
+          </Text>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function Feedback({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <Text accessibilityLiveRegion="polite" style={styles.feedback}>
+      {text}
+    </Text>
+  );
+}
+
+function Section({ title, children }: { title: string } & PropsWithChildren) {
+  return (
+    <View style={styles.section}>
+      <Text role="heading" aria-level={3} style={styles.sectionTitle}>
+        {title}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function Row({ contact, children }: { contact: Contact } & PropsWithChildren) {
+  return (
+    <View style={[shared.row, styles.contact]}>
+      <Avatar index={-1} size={36} />
+      <Text style={[styles.name, shared.flex]} numberOfLines={1}>
+        @{contact.username}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function Small({
+  label,
+  onPress,
+  children,
+  danger,
+}: { label: string; onPress: () => void; danger?: boolean } & PropsWithChildren) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ hovered, pressed }) => [
+        styles.small,
+        (hovered || pressed) && { backgroundColor: colors.mint },
+      ]}
+    >
+      <Text style={[styles.smallText, danger && { color: colors.warning }]}>{children}</Text>
+    </Pressable>
+  );
+}
+
+function Contacts({
+  engine,
+  state,
+  open,
+}: {
+  engine: LiveEngine;
+  state: EngineState;
+  open: (id: string) => void;
+}) {
+  const [username, setUsername] = useState('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+  useEffect(() => {
+    void engine.refreshContacts();
+  }, [engine]);
+  const by = (kind: Contact['state']) => state.contacts.filter((c) => c.state === kind);
+  const run = async (work: Promise<string | null>, done: string) =>
+    setFeedback((await work) ?? done);
+  const add = () => {
+    const name = username.trim().toLowerCase();
+    if (!name) return;
+    void run(engine.addContact(name), `Request sent to @${name}.`).then(() => setUsername(''));
+  };
+  return (
+    <>
+      <Text style={shared.sub}>
+        Add someone by their exact username. There is no directory, and a request carries no
+        message.
+      </Text>
+      <View style={[shared.row, styles.addRow]}>
+        <TextInput
+          accessibilityLabel="Username to add"
+          placeholder="Exact username"
+          placeholderTextColor={colors.subtle}
+          value={username}
+          onChangeText={setUsername}
+          autoCapitalize="none"
+          autoCorrect={false}
+          onSubmitEditing={add}
+          style={[styles.input, shared.flex]}
+        />
+        <Small label="Send contact request" onPress={add}>
+          Send request
+        </Small>
+      </View>
+      <Feedback text={feedback} />
+      {by('incoming').length > 0 && (
+        <Section title="Requests for you">
+          {by('incoming').map((contact) => (
+            <Row key={contact.conversationId} contact={contact}>
+              <Small
+                label={`Accept @${contact.username}`}
+                onPress={() =>
+                  void run(
+                    engine.contactAction(contact.conversationId, 'accept'),
+                    `You accepted @${contact.username}. Verify each other to start chatting.`,
+                  )
+                }
+              >
+                Accept
+              </Small>
+              <Small
+                label={`Decline @${contact.username}`}
+                onPress={() =>
+                  void run(engine.contactAction(contact.conversationId, 'decline'), 'Declined.')
+                }
+              >
+                Decline
+              </Small>
+            </Row>
+          ))}
+        </Section>
+      )}
+      {by('outgoing').length > 0 && (
+        <Section title="Waiting for an answer">
+          {by('outgoing').map((contact) => (
+            <Row key={contact.conversationId} contact={contact}>
+              <Small
+                label={`Cancel request to @${contact.username}`}
+                onPress={() =>
+                  void run(
+                    engine.contactAction(contact.conversationId, 'cancel'),
+                    'Request cancelled.',
+                  )
+                }
+              >
+                Cancel
+              </Small>
+            </Row>
+          ))}
+        </Section>
+      )}
+      <Section title="Contacts">
+        {by('accepted').map((contact) => (
+          <Row key={contact.conversationId} contact={contact}>
+            <Small
+              label={`Open chat with @${contact.username}`}
+              onPress={() => open(contact.conversationId)}
+            >
+              Open
+            </Small>
+          </Row>
+        ))}
+        {by('accepted').length === 0 && <Text style={shared.sub}>No contacts yet.</Text>}
+      </Section>
+      {by('blocked').length > 0 && (
+        <Section title="Blocked">
+          {by('blocked').map((contact) => (
+            <Row key={contact.conversationId} contact={contact}>
+              <Small
+                label={`Unblock @${contact.username}`}
+                onPress={() =>
+                  void run(engine.contactAction(contact.conversationId, 'unblock'), 'Unblocked.')
+                }
+              >
+                Unblock
+              </Small>
+            </Row>
+          ))}
+        </Section>
+      )}
+    </>
+  );
+}
+
+const reasons: [ReportReason, string][] = [
+  ['spam', 'Spam'],
+  ['harassment', 'Harassment'],
+  ['impersonation', 'Impersonation'],
+  ['other', 'Something else'],
+];
+
+function Details({
+  engine,
+  contact,
+  show,
+}: {
+  engine: LiveEngine;
+  contact: Contact;
+  show: (sheet: LiveSheet | null) => void;
+}) {
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [reporting, setReporting] = useState(false);
+  const blocked = contact.state === 'blocked';
+  const favorite = !!engine.getState().favorites[contact.conversationId];
+  return (
+    <>
+      <View style={styles.profile}>
+        <Avatar index={-1} size={76} />
+        <Text style={shared.title}>@{contact.username}</Text>
+        <Text style={shared.sub}>
+          {contact.canMessage
+            ? 'Verified both ways'
+            : contact.iVerified
+              ? 'Waiting for them to verify you'
+              : 'Not verified yet'}
+        </Text>
+      </View>
+      {!blocked && (
+        <Button onPress={() => show('check')}>
+          {contact.iVerified ? 'Verify again' : 'Verify contact'}
+        </Button>
+      )}
+      <Button
+        quiet
+        onPress={() => {
+          engine.toggleFavorite(contact.conversationId);
+          show(null);
+        }}
+      >
+        {favorite ? 'Remove from favorites' : 'Add to favorites'}
+      </Button>
+      <Button quiet onPress={() => show('expiry')}>
+        Message lifetime
+      </Button>
+      <Button
+        quiet
+        label={`${blocked ? 'Unblock' : 'Block'} @${contact.username}`}
+        onPress={async () =>
+          setFeedback(
+            (await engine.contactAction(contact.conversationId, blocked ? 'unblock' : 'block')) ??
+              (blocked ? 'Unblocked.' : 'Blocked. They are not told.'),
+          )
+        }
+      >
+        {blocked ? 'Unblock' : 'Block'}
+      </Button>
+      {!reporting ? (
+        <Button quiet onPress={() => setReporting(true)} label={`Report @${contact.username}`}>
+          Report
+        </Button>
+      ) : (
+        <Section title="Why are you reporting them?">
+          {reasons.map(([reason, text]) => (
+            <Small
+              key={reason}
+              label={`Report for ${text.toLowerCase()}`}
+              onPress={async () => {
+                setReporting(false);
+                setFeedback(
+                  (await engine.report(contact.conversationId, reason)) ?? 'Report sent.',
+                );
+              }}
+            >
+              {text}
+            </Small>
+          ))}
+        </Section>
+      )}
+      <Feedback text={feedback} />
+    </>
+  );
+}
+
+function Check({
+  engine,
+  state,
+  contact,
+  close,
+}: {
+  engine: LiveEngine;
+  state: EngineState;
+  contact: Contact;
+  close: () => void;
+}) {
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const verification = state.verifications[contact.cryptoUserId];
+  const note = state.verifyNotes[contact.conversationId];
+  const who = '@' + contact.username;
+  const act = (work: () => Promise<unknown>) => {
+    setFeedback(null);
+    work().catch(() => setFeedback('That did not work. Try again.'));
+  };
+  const start = () =>
+    act(async () => setFeedback(await engine.startVerification(contact.conversationId)));
+  if (state.crypto !== 'ready')
+    return (
+      <Text style={styles.copy}>
+        Encrypted chat is unavailable in this browser, so verification cannot start.
+      </Text>
+    );
+  const status = contact.canMessage
+    ? 'You have verified each other.'
+    : contact.iVerified
+      ? `You verified ${who}. Waiting for them to verify you.`
+      : contact.theyVerified
+        ? `${who} verified you. Compare the code to finish.`
+        : 'Chatting starts after you both verify each other.';
+  const v = verification;
+  return (
+    <>
+      <Text style={styles.copy}>
+        Compare the emoji with {who} in person or on a call you trust. Both of you must confirm a
+        match.
+      </Text>
+      <Text accessibilityLiveRegion="polite" style={shared.sub}>
+        {status}
+      </Text>
+      {note && <Feedback text={note} />}
+      {(!v || v.state === 'done' || v.state === 'cancelled') && (
+        <>
+          {v?.state === 'done' && <Text style={styles.copy}>The emoji matched.</Text>}
+          {v?.state === 'cancelled' && (
+            <Text style={styles.copy}>
+              {v.cancelCode === 'm.mismatched_sas'
+                ? 'The emoji did not match. Chat stays locked. Try again only when you can compare directly.'
+                : 'Verification was cancelled.'}
+            </Text>
+          )}
+          {!contact.canMessage || v?.state === 'cancelled' ? (
+            <Button onPress={start} label={`Start verification with ${who}`}>
+              {v ? 'Start again' : 'Start verification'}
+            </Button>
+          ) : (
+            <Button onPress={close}>Done</Button>
+          )}
+        </>
+      )}
+      {v?.state === 'requested' && v.incoming && (
+        <>
+          <Text style={styles.copy}>{who} wants to verify with you.</Text>
+          <Button onPress={() => act(() => v.accept())} label={`Accept verification from ${who}`}>
+            Accept verification
+          </Button>
+          <Button quiet onPress={() => act(() => v.cancel())}>
+            Decline
+          </Button>
+        </>
+      )}
+      {v?.state === 'requested' && !v.incoming && (
+        <>
+          <Text style={styles.copy}>Waiting for {who} to accept. Ask them to open this chat.</Text>
+          <Button quiet onPress={() => act(() => v.cancel())}>
+            Cancel verification
+          </Button>
+        </>
+      )}
+      {v?.state === 'ready' && <Text style={styles.copy}>Preparing the comparison…</Text>}
+      {(v?.state === 'comparing' || v?.state === 'waiting') && (
+        <>
+          <View style={styles.codeBox} accessibilityLabel="Emoji to compare" accessible>
+            <View style={[shared.row, styles.emojiRow]}>
+              {(v.emoji ?? []).map((item, i) => (
+                <View key={i} style={styles.emoji}>
+                  <Text style={styles.symbol}>{item.symbol}</Text>
+                  <Text style={styles.description}>{item.description}</Text>
+                </View>
+              ))}
+            </View>
+            {v.decimals && <Text style={styles.code}>{v.decimals.join(' ')}</Text>}
+          </View>
+          {v.state === 'comparing' ? (
+            <>
+              <Button onPress={() => act(() => v.confirmMatch())}>They match</Button>
+              <Button quiet onPress={() => act(() => v.reportMismatch())}>
+                They don’t match
+              </Button>
+            </>
+          ) : (
+            <Text accessibilityLiveRegion="polite" style={styles.copy}>
+              Waiting for {who} to confirm…
+            </Text>
+          )}
+        </>
+      )}
+      <Feedback text={feedback} />
+    </>
+  );
+}
+
+function Settings({
+  engine,
+  state,
+  show,
+}: {
+  engine: LiveEngine;
+  state: EngineState;
+  show: (sheet: LiveSheet | null) => void;
+}) {
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const account = state.account;
+  if (!account) return null;
+  return (
+    <>
+      <View style={[shared.row, styles.owner]}>
+        <Avatar index={-1} size={50} />
+        <View style={shared.flex}>
+          <Text style={styles.name}>@{account.username}</Text>
+          <Text style={shared.sub}>This is {describeInstallation(account.installation)}.</Text>
+        </View>
+      </View>
+      <View style={[shared.row, styles.toggle]}>
+        <View style={shared.flex}>
+          <Text style={styles.name}>Read indicators</Text>
+          <Text style={shared.sub}>Hide read labels without changing when a message expires.</Text>
+        </View>
+        <Switch
+          accessibilityLabel="Read indicators"
+          value={state.readIndicators}
+          onValueChange={async (value) => setFeedback(await engine.setReadIndicators(value))}
+          trackColor={{ true: colors.accent, false: '#A6B8B4' }}
+        />
+      </View>
+      <Button quiet onPress={() => show('expiry')}>
+        How expiry works
+      </Button>
+      <Button onPress={async () => setFeedback(await engine.signOut())}>Sign out</Button>
+      <Text style={shared.sub}>
+        Signing out ends this installation and removes messages stored in this browser.
+      </Text>
+      {!confirmDelete ? (
+        <Button quiet onPress={() => setConfirmDelete(true)}>
+          Delete account
+        </Button>
+      ) : (
+        <>
+          <Text style={styles.copy}>
+            Delete @{account.username}? Your contacts and messages are removed and the username
+            stops working. This cannot be undone.
+          </Text>
+          <Button onPress={async () => setFeedback(await engine.deleteAccount())}>
+            Delete account permanently
+          </Button>
+          <Button quiet onPress={() => setConfirmDelete(false)}>
+            Keep account
+          </Button>
+        </>
+      )}
+      <Feedback text={feedback} />
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(9,31,27,0.38)',
+    padding: 18,
+  },
+  card: {
+    maxWidth: 440,
+    width: '100%',
+    maxHeight: '90%',
+    backgroundColor: colors.white,
+    borderRadius: 23,
+    overflow: 'hidden',
+    boxShadow: '0 20px 76px rgba(25,45,40,0.16)',
+  },
+  top: {
+    minHeight: 64,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+  },
+  body: { padding: 20, gap: 13 },
+  profile: { alignItems: 'center', gap: 5, paddingBottom: 8 },
+  copy: { fontSize: 15, lineHeight: 22, color: colors.ink },
+  toggle: { gap: 14, paddingVertical: 7 },
+  name: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 3 },
+  owner: { gap: 12, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 18 },
+  notice: {
+    fontSize: 12,
+    textAlign: 'center',
+    color: colors.muted,
+    backgroundColor: colors.canvas,
+    padding: 13,
+  },
+  contact: { gap: 8, paddingVertical: 4 },
+  section: { gap: 6, paddingTop: 6 },
+  sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.muted },
+  addRow: { gap: 8 },
+  input: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#D6E2DE',
+    paddingHorizontal: 12,
+    fontSize: 15,
+    color: colors.ink,
+  },
+  small: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    justifyContent: 'center',
+    backgroundColor: colors.pale,
+  },
+  smallText: { fontSize: 14, fontWeight: '600', color: colors.accent },
+  feedback: { fontSize: 14, lineHeight: 20, color: colors.ink },
+  codeBox: {
+    alignItems: 'center',
+    gap: 8,
+    padding: 17,
+    backgroundColor: colors.pale,
+    borderRadius: 16,
+  },
+  emojiRow: { flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  emoji: { alignItems: 'center', width: 64 },
+  symbol: { fontSize: 30 },
+  description: { fontSize: 11, color: colors.muted, textAlign: 'center' },
+  code: { fontSize: 22, fontWeight: '600', letterSpacing: 3, color: colors.ink },
+});

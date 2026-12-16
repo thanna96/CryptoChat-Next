@@ -18,8 +18,8 @@ export const limits = {
   codeSeconds: 600,
   /** Unread lifetime from service acceptance. */
   unreadSeconds: 7 * 24 * 3600,
-  /** Lifetime after the earliest valid read. */
-  readSeconds: 24 * 3600,
+  /** Lifetime after the earliest valid read. No copy outlives 14 days after acceptance. */
+  readSeconds: 7 * 24 * 3600,
   /** Automatic retries stop this long after the original attempt. */
   retrySeconds: 24 * 3600,
   /** The service accepts a message ID from five minutes before its attempt time until this long after. */

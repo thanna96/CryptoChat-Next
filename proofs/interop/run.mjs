@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from '@playwright/test';
 import { handoff } from './handoff.mjs';
+import { launchProfile } from './profile.mjs';
 
 const app = 'org.example.cryptochat.syntheticinterop';
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -52,7 +53,7 @@ async function browser(bridge, device, work, step) {
   if (mobile) {
     await bridge.step(step, (url) => simctl('openurl', device, url + '&discard'));
   } else {
-    const context = await engines[which].launchPersistentContext(join(work, 'profile'));
+    const context = await launchProfile(engines[which], join(work, 'profile'));
     try {
       await context.route('**/*', (route) =>
         route

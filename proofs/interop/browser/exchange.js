@@ -3,11 +3,11 @@ import * as sdk from './wire/corecrypto.js';
 import { openStoreKey, takeWriter } from './store.js';
 
 const encode = (string) => new TextEncoder().encode(string);
-const text = (from, index) =>
+export const text = (from, index) =>
   encode(from + '/' + index + '\n' + '🌒 e\u{301} · 東京 · مرحبا · 👩🏽‍💻\n'.repeat(256));
-const equal = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+export const equal = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 
-async function id(index) {
+export async function id(index) {
   return sdk.ClientId.create(
     await sdk.Uuid.create('00000000-0000-4000-8000-00000000000' + index),
     await sdk.DeviceId.create(BigInt(index)),
@@ -19,26 +19,31 @@ function requireResult(ok, step) {
   if (!ok) throw Error(step);
 }
 
-async function session(create, location = 'probe') {
+export async function session(create, { location = 'probe', client = 1, commit } = {}) {
   requireResult(await takeWriter(), 'Writer busy');
   const bytes = await openStoreKey(create);
   if (!bytes) return { held: 'key' };
-  await sdk.initWasmModule({
-    onFatal: async () => {
-      throw Error('Worker stopped');
-    },
-  });
-  requireResult((await sdk.version()) === '12.0.0', 'Wrong release');
-  const key = await sdk.DatabaseKey.create(bytes);
-  bytes.fill(0);
+  let key;
+  try {
+    await sdk.initWasmModule({
+      onFatal: async () => {
+        throw Error('Worker stopped');
+      },
+    });
+    requireResult((await sdk.version()) === '12.0.0', 'Wrong release');
+    key = await sdk.DatabaseKey.create(bytes);
+  } finally {
+    bytes.fill(0);
+  }
   const db = await sdk.Database.open(location, key);
   const cc = await sdk.CoreCrypto.new(db);
-  const self = await id(1);
+  const self = await id(client);
   const group = await sdk.ConversationId.create(encode('synthetic-room'));
   const suite = sdk.CipherSuite.Mls128Dhkemx25519Aes128gcmSha256Ed25519;
   let welcome;
   const transport = {
     async sendCommitBundle(bundle) {
+      if (commit) await commit(bundle);
       if (bundle.welcome) welcome = bundle.welcome;
     },
     async prepareForTransport() {
@@ -81,7 +86,7 @@ export async function send(packageBytes) {
   return files;
 }
 
-async function reject(cc, group, payload, tag) {
+export async function reject(cc, group, payload, tag) {
   try {
     await cc.transaction((ctx) => ctx.decryptMessage(group, payload));
   } catch (error) {
@@ -117,6 +122,6 @@ export async function replay(reply) {
 
 export async function missingStore(missingKey) {
   // A new filename exercises an empty store with the original wrapping key.
-  const result = await session(false, missingKey ? 'probe' : 'empty');
+  const result = await session(false, { location: missingKey ? 'probe' : 'empty' });
   requireResult(result.held === (missingKey ? 'key' : 'credentials'), 'Unexpected recovery');
 }

@@ -1,6 +1,6 @@
 // Snapshot of a trusted operator's eligible IDs and original times, in milliseconds.
 // A missing row means "do not transfer". A changed row needs a fresh export.
-const day = 24 * 60 * 60 * 1000;
+const week = 7 * 24 * 60 * 60 * 1000;
 
 export function selectHistory(copies, eligible, now) {
   if (!Number.isSafeInteger(now) || now < 0) throw Error('Invalid clock');
@@ -14,7 +14,7 @@ export function selectHistory(copies, eligible, now) {
     const grant = current.get(id);
     if (!grant || grant.accepted !== accepted || grant.read !== read) return false;
     if (!Number.isSafeInteger(accepted) || accepted < 0 || accepted > now) return false;
-    const cutoff = accepted + 7 * day;
+    const cutoff = accepted + week;
     if (!Number.isSafeInteger(cutoff)) return false;
     if (read === null) return now < cutoff;
     return (
@@ -22,8 +22,8 @@ export function selectHistory(copies, eligible, now) {
       accepted <= read &&
       read <= now &&
       read < cutoff &&
-      Number.isSafeInteger(read + day) &&
-      now < read + day
+      Number.isSafeInteger(read + week) &&
+      now < read + week
     );
   });
 }

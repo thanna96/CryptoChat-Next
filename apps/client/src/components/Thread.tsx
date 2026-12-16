@@ -84,7 +84,7 @@ export function Thread({
         {!iconTimer && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="24h after read, message lifetime"
+            accessibilityLabel="7d after read, message lifetime"
             onPress={() => show('expiry')}
             style={({ hovered, pressed }) => [
               shared.row,
@@ -93,7 +93,7 @@ export function Thread({
             ]}
           >
             <Icon name="timer-outline" size={17} />
-            <Text style={styles.timerText}>24h after read</Text>
+            <Text style={styles.timerText}>7d after read</Text>
           </Pressable>
         )}
         {iconTimer && (

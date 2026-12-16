@@ -30,7 +30,7 @@ Both runs passed on macOS 27.3 with Node 24.18.1, npm 11.16.0, PostgreSQL 16.16,
 | Original copy                  | Export at hour 168 | Import 1 ms later                                   |
 | ------------------------------ | ------------------ | --------------------------------------------------- |
 | Unread since hour 1            | Eligible           | Unread until hour 169                               |
-| First read at hour 167         | Eligible           | Original read time preserved, expires at hour 191   |
+| First read at hour 167         | Eligible           | Original read time preserved, expires at hour 335   |
 | Accepted at 1 ms               | Eligible           | At its seven-day cutoff                             |
 | Cleared during transfer        | Eligible           | Absent from current grants                          |
 | Earlier read learned in flight | Eligible           | Hour 144 replaces hour 150, hold the changed record |

@@ -33,15 +33,24 @@ const known = {
   body: 'Synthetic text',
   preview: 'First',
 };
-const next = { epoch: 1, id: 'other', accepted: 86400, body: 'Another sample', preview: 'Second' };
+// A later local read, then an earlier companion read that ends it on return.
+const week = 7 * 86400;
+const next = {
+  epoch: 1,
+  id: 'other',
+  accepted: week,
+  read: week + 1,
+  body: 'Another sample',
+  preview: 'Second',
+};
 const steps = [
   { now: 1, grant: known },
-  { now: 86399 },
-  { now: 86400 },
-  { now: 86401, grant: next },
+  { now: week - 1 },
+  { now: week },
+  { now: week + 1, grant: next },
   {
-    now: 172800,
-    sync: { indicators: false, read: { id: next.id, source: 'companion', at: 86400 } },
+    now: 2 * week,
+    sync: { indicators: false, read: { id: next.id, source: 'companion', at: week } },
   },
 ];
 const expected = [known, known, null, next, null];
@@ -200,7 +209,7 @@ async function check(device, server) {
       frame,
       previous: expected[i - 1] ?? null,
       copy,
-      deadline: [86400, 86400, undefined, 691200, undefined][i],
+      deadline: [week, week, undefined, 2 * week + 1, undefined][i],
     });
     console.log(
       'Verified',

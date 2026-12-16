@@ -29,11 +29,34 @@ SET search_path = pg_catalog, public, pg_temp AS $$
     SELECT extract(epoch FROM ts - t(0))::float8 / 3600;
 $$;
 
+-- The operator sets `now`. Service time is the latest value ever set, so a clock
+-- stepped back cannot reopen access, undo a purge or reopen an acceptance window.
+-- `latest - now` shows how far the operator clock lags after a backward step.
 CREATE TABLE public.clock (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    now timestamptz NOT NULL
+    now timestamptz NOT NULL,
+    latest timestamptz NOT NULL DEFAULT '-infinity'
 );
+CREATE FUNCTION public.hold_latest() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+    NEW.latest := greatest(NEW.now, CASE WHEN TG_OP = 'UPDATE' THEN OLD.latest END);
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER monotonic BEFORE INSERT OR UPDATE ON clock FOR EACH ROW EXECUTE FUNCTION hold_latest();
 INSERT INTO clock (now) VALUES (t(0));
+
+-- Retry window options for the owner. 'current' is the agreed rule. 'client-cutoff'
+-- changes only the client. 'service-window' accepts an ID until 24 hours 5 minutes
+-- after its attempt time and keeps a retry proof so that a retry after the earliest
+-- clear is acknowledged instead of refused.
+CREATE TABLE public.retry_policy (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    choice text NOT NULL DEFAULT 'current'
+        CHECK (choice IN ('current', 'client-cutoff', 'service-window'))
+);
+INSERT INTO retry_policy DEFAULT VALUES;
 
 CREATE TABLE public.accounts (
     person text PRIMARY KEY,
@@ -81,6 +104,15 @@ CREATE TABLE public.messages (
     CHECK ((envelope IS NULL) = cleared AND (sender IS NULL) = cleared),
     CHECK (NOT cleared OR receipt IS NULL)
 );
+-- Only under 'service-window': who sent an ID and a digest of its envelope, until the
+-- acceptance window ends. A retry after the earliest clear is acknowledged from this
+-- record instead of being refused, so the client never asks to send it again.
+CREATE TABLE public.retry_proofs (
+    message uuid PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+    sender text NOT NULL REFERENCES accounts,
+    digest bytea NOT NULL,
+    until timestamptz NOT NULL
+);
 CREATE TABLE public.copies (
     message uuid REFERENCES messages ON DELETE CASCADE,
     device name REFERENCES installations,
@@ -90,7 +122,13 @@ CREATE TABLE public.copies (
 
 CREATE FUNCTION public.service_now() RETURNS timestamptz LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp AS $$
-    SELECT now FROM clock;
+    SELECT latest FROM clock;
+$$;
+
+CREATE FUNCTION public.retry_cutoff() RETURNS interval LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp AS $$
+    SELECT CASE WHEN choice = 'service-window' THEN interval '24 hours 5 minutes'
+        ELSE interval '24 hours' - interval '5 minutes' END FROM retry_policy;
 $$;
 
 -- The account of the calling installation, if it is active. Only fresh statement
@@ -122,7 +160,7 @@ BEGIN
     IF author IS NULL OR payload IS NULL OR sent IS NULL
         OR NOT EXISTS (SELECT FROM threads WHERE id = thread_id AND author IN (first, second))
         OR now_ts < sent - interval '5 minutes'
-        OR now_ts >= sent + interval '24 hours' - interval '5 minutes' THEN
+        OR now_ts >= sent + retry_cutoff() THEN
         RETURN false;
     END IF;
     INSERT INTO messages (id, thread, accepted, deadline, sender, envelope)
@@ -131,7 +169,13 @@ BEGIN
     IF NOT FOUND THEN
         -- Acknowledge a retry of identical bytes without replacing the stored envelope.
         RETURN EXISTS (SELECT FROM messages WHERE id = message_id AND thread = thread_id
-            AND sender = author AND envelope = payload AND NOT cleared AND now_ts < deadline);
+            AND sender = author AND envelope = payload AND NOT cleared AND now_ts < deadline)
+            OR EXISTS (SELECT FROM retry_proofs p JOIN messages m ON m.id = p.message
+                WHERE p.message = message_id AND m.thread = thread_id AND p.sender = author
+                AND p.digest = sha256(payload) AND now_ts < p.until);
+    END IF;
+    IF retry_cutoff() > interval '24 hours' - interval '5 minutes' THEN
+        INSERT INTO retry_proofs VALUES (message_id, author, sha256(payload), sent + retry_cutoff());
     END IF;
     INSERT INTO copies (message, device)
     SELECT message_id, i.device FROM installations i JOIN threads th ON i.person IN (th.first, th.second)
@@ -284,6 +328,7 @@ DECLARE
 BEGIN
     PERFORM FROM messages WHERE deadline <= now_ts ORDER BY id FOR UPDATE;
     payloads := clear(now_ts);
+    DELETE FROM retry_proofs WHERE until <= now_ts;
     DELETE FROM messages WHERE accepted + interval '192 hours' <= now_ts;
     GET DIAGNOSTICS records = ROW_COUNT;
 END

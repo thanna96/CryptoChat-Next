@@ -4,6 +4,7 @@
 // The output is generated and git-ignored. Run it before web:live and export:live:
 //   node scripts/vendor-crypto.mjs            (from apps/client)
 //   node apps/client/scripts/vendor-crypto.mjs (from the repository root)
+// `--clean` removes the copy, so a demo export carries no SDK files.
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -29,7 +30,7 @@ export async function vendorCrypto({ quiet = false } = {}) {
   if (manifest.name !== name || manifest.version !== version) {
     throw new Error(`Expected ${name}@${version}, found ${manifest.name}@${manifest.version}`);
   }
-  await rm(join(client, 'public', 'vendor'), { recursive: true, force: true });
+  await cleanVendor();
   await mkdir(join(vendorDir, 'pkg'), { recursive: true });
   for (const file of [
     'index.mjs',
@@ -44,6 +45,11 @@ export async function vendorCrypto({ quiet = false } = {}) {
   return vendorDir;
 }
 
+export async function cleanVendor() {
+  await rm(join(client, 'public', 'vendor'), { recursive: true, force: true });
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  await vendorCrypto();
+  if (process.argv.includes('--clean')) await cleanVendor();
+  else await vendorCrypto();
 }

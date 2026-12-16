@@ -26,6 +26,12 @@ Read indicators start on. An account-wide switch hides them without changing the
 
 Blocking clears the blocker’s history and prevents new and queued contact. A suspended tab must apply missed deletions even after an unblock. Unblocking restores an unchanged verified contact without old messages. Identity changes require fresh verification. The other person’s copies still follow their own known deadlines. Reporting requires consent to disclose only the account and a selected reason.
 
+## A functioning local build · 16 December 2026 UTC
+
+The owner asked for a working app before the remaining M1 proofs finish. Build sign-in, contacts, verification, automatic encryption, delivery and expiry against one local service with PostgreSQL as the single authority. Start with the web client. The crypto SDK stays behind a client adapter and the service stores only what the SDK produces.
+
+This is a development build for one machine. Sign-in codes go to a local mail sink. The [M1 findings](m1-review.md) stay open, so use invented people and text. Hosting, real mail, signing, distribution and outreach still need separate approval. The default build remains the synthetic demo.
+
 ## Architecture remains provisional
 
 Expo Router and strict TypeScript let the team test one interface on two platforms. Platform support, privacy and reliability determine the final stack. [M1](architecture.md#m1-decision) must establish verified chat, safe replacement and expiry before committing to a service or protocol. Keep the app synthetic if any proof fails or is incomplete.

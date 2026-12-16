@@ -71,3 +71,15 @@ The owner selected one active installation per account and continued local evalu
 For planning, keep 17–34 engineering days for another M1 assessment. Replacement still needs a complete lifecycle proof. Allow 10–20 for M2, 15–25 for M3 (delivery and offline expiry without transfer), 10–20 for M4 and 5–10 for M5. That gives **40–75 engineering days after a go decision** under the earlier assumptions. Re-estimate after the first integrated test. Hosted rollout, external assessment and upstream repairs are outside these ranges.
 
 Removing companions does not resolve the verification gap, interrupted writes, stale state or unsafe restores. First check a single supported candidate for mutual verification, two-way text and restart on two synthetic identities. Stop if it needs a custom protocol or cannot enforce expiry. Keep M2 blocked pending independent review of all three proofs. No service, credentials, signing, deployment, distribution or outreach is authorized.
+
+## Revised plan · 16 December 2026 UTC
+
+The owner asked for a [functioning local build](decisions.md#a-functioning-local-build--16-december-2026-utc) in the current working session and for a shorter plan. The ranges above assumed one developer working through each milestone in turn and proving every criterion before the next. Several agents now build in parallel against one shared contract, so those ranges no longer describe the work.
+
+| Work                                                                                   |           Revised | Basis                                                                                     |
+| -------------------------------------------------------------------------------------- | ----------------: | ----------------------------------------------------------------------------------------- |
+| First working local build on the web: sign-in, contacts, verification, chat and expiry |      This session | Service, crypto adapter and client built in parallel, then integrated with a browser test |
+| Remaining required criteria in M2 to M4, with tests                                    | 5–10 working days | Parallel work on the integrated build. Provisional until the first build is measured      |
+| M5 regressions and readiness                                                           |  2–4 working days | After the above                                                                           |
+
+These replace the 40–75 day range for planning. A connected iPhone with signing, hosting and mail accounts, and an independent assessment depend on people and approvals, so they are outside the ranges. The M1 proofs continue alongside the build and their findings stay open.

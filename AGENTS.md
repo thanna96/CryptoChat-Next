@@ -2,7 +2,8 @@
 
 Read [README.md](README.md), [the decisions](docs/decisions.md) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27) before changing behavior. The original planning files are historical. The owner’s latest instructions and confirmed issue criteria take precedence.
 
-- Keep M0 local and synthetic. Preserve the visible demo notice and keep the client free of real accounts, secrets, messaging services and encryption claims.
+- Keep the default M0 build local and synthetic. Preserve the visible demo notice and keep that build free of real accounts, secrets, messaging services and encryption claims.
+- The owner asked for a functioning local build on 16 December 2026. The live build is separate from the demo and runs only against the local service on one machine, with a development mail sink and invented test people. It uses the SDK behind the client crypto adapter. Never invent a protocol or fall back to readable text. Its security properties stay unproven until the [M1 review](docs/m1-review.md) says otherwise.
 - When adding the client, use shared workspace contracts and synthetic fixtures. Keep platform-specific integrations behind client adapters. Work from the root with the pinned runtime, npm and one lockfile.
 - Run the [verification sequence](docs/verification.md) before handoff. Report what ran on actual hardware separately. Use synthetic content in every artifact.
 - Use a separate branch, focused commits, push and PR for each implementation issue. Reference the issue, name the base branch and document merge order for dependent PRs. Confirm prerequisite milestones have merged before starting the next milestone. Keep all public text focused on the work. Omit attribution and automatic trailers.

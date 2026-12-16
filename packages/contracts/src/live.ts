@@ -1,0 +1,307 @@
+/**
+ * Wire contract between the live client and the local service.
+ *
+ * Every path is relative to `/api`. Bodies are JSON. Times are whole Unix seconds on the
+ * service clock unless a field says otherwise. The service is the single authority for
+ * accounts, the active installation, contacts, delivery and deadlines. It never sees
+ * readable message text: `ciphertext` and every `/crypto` body are opaque to it.
+ */
+
+export const apiVersion = 1;
+
+export const limits = {
+  /** Characters accepted by the composer. */
+  text: 2000,
+  /** Serialized ciphertext bytes the service accepts for one message. */
+  ciphertextBytes: 65_536,
+  /** A sign-in code and the grant it yields stay valid for this long. */
+  codeSeconds: 600,
+  /** Unread lifetime from service acceptance. */
+  unreadSeconds: 7 * 24 * 3600,
+  /** Lifetime after the earliest valid read. */
+  readSeconds: 24 * 3600,
+  /** Automatic retries stop this long after the original attempt. */
+  retrySeconds: 24 * 3600,
+  /** The service accepts a message ID from five minutes before its attempt time until this long after. */
+  acceptSeconds: 24 * 3600 - 300,
+  /** Device clocks up to this far ahead are clamped to service time. Further ahead is rejected. */
+  skewSeconds: 300,
+  /** Longest long-poll the client may ask for. */
+  syncWaitSeconds: 25,
+} as const;
+
+/** Lowercase letters, digits and underscores, 3 to 20 characters, starting with a letter. */
+export const usernamePattern = /^[a-z][a-z0-9_]{2,19}$/;
+
+export type Seconds = number;
+/** UUID. */
+export type AccountId = string;
+/** UUID. A new one is issued for every enrollment, including each replacement. */
+export type InstallationId = string;
+/** UUID. One per pair of accounts. */
+export type ConversationId = string;
+/** UUID version 7 chosen by the sender. Its timestamp is the original attempt time. */
+export type MessageId = string;
+
+export type ErrorCode =
+  | 'invalid_request'
+  | 'unauthenticated'
+  /** The session belongs to an installation that was replaced, signed out or deleted. */
+  | 'installation_retired'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'rate_limited'
+  | 'code_invalid'
+  | 'grant_expired'
+  | 'username_invalid'
+  | 'username_taken'
+  /** Enrollment needs an explicit replacement. `installation` describes the current one. */
+  | 'installation_active'
+  /** The named installation or generation is no longer the current one. */
+  | 'replacement_stale'
+  /** The conversation is not accepted and mutually verified for the current identities. */
+  | 'not_verified'
+  | 'blocked'
+  /** The message is outside its acceptance window or past its deadline. */
+  | 'expired'
+  | 'too_large';
+
+export type ApiError = {
+  error: {
+    code: ErrorCode;
+    message: string;
+    retryAfter?: Seconds;
+    installation?: InstallationSummary;
+  };
+};
+
+// ---------------------------------------------------------------------------------------------
+// Sign-in, account and installation. No session is needed for these four calls.
+// ---------------------------------------------------------------------------------------------
+
+/** `POST /auth/code` → 202 `{}` whether or not the address has an account. */
+export type CodeRequest = { email: string };
+
+/** `POST /auth/verify` → 200 `SignInGrant`. The code is single use. */
+export type VerifyRequest = { email: string; code: string };
+
+/**
+ * Proof of control of the email address. It can create the account and enroll or replace an
+ * installation. It cannot read anything and it never changes the active installation by itself.
+ */
+export type SignInGrant = {
+  grant: string;
+  expiresAt: Seconds;
+  /** Null until the person picks a username. */
+  account: { username: string } | null;
+  /** The currently active installation, if any. */
+  installation: InstallationSummary | null;
+};
+
+/** `POST /account` → 201 `{ username }`. Creates the account for a grant that has none. */
+export type CreateAccountRequest = { grant: string; username: string };
+
+export type InstallationKind = 'browser' | 'iphone';
+
+export type InstallationSummary = {
+  installationId: InstallationId;
+  kind: InstallationKind;
+  /** Starts at 1 and advances by one on every enrollment for the account. */
+  generation: number;
+  enrolledAt: Seconds;
+};
+
+/**
+ * `POST /installations` → 201 `Enrollment`.
+ *
+ * With no active installation this enrolls the caller. With one, the service answers 409
+ * `installation_active` and changes nothing unless `replace` names the exact current
+ * installation and generation and acknowledges the reset. A replacement retires the old
+ * installation first, then enrolls the caller with a fresh identity, no history and no
+ * contact trust. Repeating a call with the same `requestId` returns the original outcome.
+ */
+export type EnrollRequest = {
+  grant: string;
+  /** Client-chosen UUID. Makes a retry after a lost reply safe. */
+  requestId: string;
+  kind: InstallationKind;
+  replace?: { installationId: InstallationId; generation: number; acknowledgeReset: true };
+};
+
+export type Enrollment = {
+  /** Bearer token for every other call. Bound to this installation only. */
+  session: string;
+  accountId: AccountId;
+  username: string;
+  installation: InstallationSummary;
+  /** Matrix-format identifiers for the crypto SDK. The client never derives them. */
+  cryptoUserId: string;
+  cryptoDeviceId: string;
+  replaced: boolean;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Everything below needs `Authorization: Bearer <session>`. A retired installation gets 401
+// `installation_retired` on every call, including an open long-poll.
+// ---------------------------------------------------------------------------------------------
+
+/** `GET /me` → `Me`. `PUT /me/preferences` with `Preferences` → `Me`. */
+export type Me = {
+  accountId: AccountId;
+  username: string;
+  readIndicators: boolean;
+  installation: InstallationSummary;
+  cryptoUserId: string;
+  cryptoDeviceId: string;
+  serverTime: Seconds;
+};
+
+export type Preferences = { readIndicators: boolean };
+
+/** `POST /logout` → 204. Retires this installation. `DELETE /account` → 204. */
+
+/**
+ * `GET /users/:username` → 200 `{ username }` or 404. Exact match only. There is no search,
+ * directory or email lookup.
+ */
+export type UserLookup = { username: string };
+
+export type ContactState =
+  /** They asked. I can accept or decline. */
+  | 'incoming'
+  /** I asked. I can cancel. */
+  | 'outgoing'
+  | 'accepted'
+  /** I blocked them. They are not told. */
+  | 'blocked';
+
+export type Contact = {
+  conversationId: ConversationId;
+  /** Matrix-format room identifier for the crypto SDK. */
+  roomId: string;
+  username: string;
+  cryptoUserId: string;
+  state: ContactState;
+  /** The peer's current installation generation, or 0 when they have none. */
+  peerGeneration: number;
+  /** I confirmed the peer's identity at `peerGeneration` and my current generation. */
+  iVerified: boolean;
+  /** The peer confirmed my current identity. */
+  theyVerified: boolean;
+  /** Accepted, verified both ways for the current identities, and not blocked by either side. */
+  canMessage: boolean;
+  updatedAt: Seconds;
+};
+
+/**
+ * `GET /contacts` → `Contact[]`.
+ * `POST /contacts` with `ContactRequest` → 201 `Contact`. A request crossing one from the other
+ * person accepts it.
+ * `POST /contacts/:conversationId/accept | decline | cancel | block | unblock` → `Contact`
+ * (204 for decline and cancel).
+ * `POST /contacts/:conversationId/verified` with `VerifiedRequest` → `Contact`. Records that the
+ * caller compared identities with the peer. It is refused if `peerGeneration` is not current.
+ * `POST /contacts/:conversationId/report` with `ReportRequest` → 204.
+ */
+export type ContactRequest = { username: string };
+export type VerifiedRequest = { peerGeneration: number };
+export type ReportReason = 'spam' | 'harassment' | 'impersonation' | 'other';
+export type ReportRequest = { reason: ReportReason };
+
+// ---------------------------------------------------------------------------------------------
+// Crypto relay. The service stores and forwards what the SDK produces. It never signs, verifies
+// or decides trust. Recipients are limited to the caller's own account and accepted contacts.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * `POST /crypto/keys/upload`, `/crypto/keys/query`, `/crypto/keys/claim`,
+ * `/crypto/keys/signatures/upload` and `/crypto/keys/device_signing/upload` take
+ * `{ body }` holding the Matrix request body and answer with the Matrix response body.
+ * `PUT /crypto/sendToDevice/:eventType/:txnId` takes `{ body }` and answers `{}`.
+ */
+export type CryptoEnvelope = { body: unknown };
+
+export type CryptoRequestKind =
+  | 'keys_upload'
+  | 'keys_query'
+  | 'keys_claim'
+  | 'signatures_upload'
+  | 'signing_keys_upload'
+  | 'to_device';
+
+export type SyncCrypto = {
+  /** Matrix to-device events for this installation, oldest first. */
+  toDevice: unknown[];
+  /** Crypto user IDs whose device or identity keys changed. */
+  deviceListsChanged: string[];
+  oneTimeKeyCounts: Record<string, number>;
+  unusedFallbackKeyTypes: string[];
+};
+
+// ---------------------------------------------------------------------------------------------
+// Messages. The sender keeps its own copy. The service delivers each envelope to the
+// recipient's current installation only and never re-addresses it to a later one.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * `PUT /conversations/:conversationId/messages/:messageId` with `SendRequest` → `Accepted`.
+ * A retry with identical ciphertext returns the original acceptance. Different bytes for the
+ * same ID are a 409 `conflict`.
+ */
+export type SendRequest = { ciphertext: unknown };
+
+export type Accepted = { messageId: MessageId; acceptedAt: Seconds; deadline: Seconds };
+
+export type Envelope = {
+  messageId: MessageId;
+  conversationId: ConversationId;
+  ciphertext: unknown;
+  acceptedAt: Seconds;
+  /** The copy must be gone at this time. It can only move earlier. */
+  deadline: Seconds;
+};
+
+/** `POST /messages/:messageId/delivered` → 204. Sent by the recipient after decrypting. */
+
+/**
+ * `POST /messages/:messageId/read` with `ReadRequest` → `ReadResult`. `readAt` is the device
+ * time of the first display in the active conversation. The shared deadline becomes the
+ * earlier of the current one and `readAt + limits.readSeconds`.
+ */
+export type ReadRequest = { readAt: Seconds };
+export type ReadResult = {
+  outcome: 'recorded' | 'kept' | 'expired';
+  deadline: Seconds;
+};
+
+export type MessageStatus = 'sent' | 'delivered' | 'read';
+
+/** A change to a message the caller sent or received. */
+export type MessageUpdate = {
+  messageId: MessageId;
+  conversationId: ConversationId;
+  /** Only for messages the caller sent. `read` appears only while the reader shows indicators. */
+  status?: MessageStatus;
+  deadline: Seconds;
+  /** The service copy is gone. Delete the local copy at `deadline` or now, whichever is earlier. */
+  cleared: boolean;
+};
+
+/**
+ * `GET /sync?since=<cursor>&wait=<seconds>` → `SyncResponse`.
+ *
+ * Without `since` the response holds the full contact list and every undelivered envelope.
+ * With it the call waits up to `wait` seconds for something new. To-device events and envelopes
+ * are repeated until a later call presents a cursor at or past them.
+ */
+export type SyncResponse = {
+  next: string;
+  serverTime: Seconds;
+  crypto: SyncCrypto;
+  contacts: Contact[];
+  messages: Envelope[];
+  updates: MessageUpdate[];
+  /** Present when preferences or the installation changed. */
+  me?: Me;
+};

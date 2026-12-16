@@ -23,7 +23,12 @@
     "export:web": "npm run export:web --workspace @cryptochat/client",
     "export:ios": "npm run export:ios --workspace @cryptochat/client",
     "test:web": "playwright test",
-    "verify": "npm run check && npm run export:web && npm run test:web"
+    "verify": "npm run check && npm run export:web && npm run test:web",
+    "export:live": "npm run export:live --workspace @cryptochat/client",
+    "live": "node scripts/live.mjs",
+    "live:reset": "node scripts/live.mjs --reset",
+    "test:service": "node --test --test-concurrency=1 apps/service/test/",
+    "test:live": "playwright test -c playwright.live.config.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

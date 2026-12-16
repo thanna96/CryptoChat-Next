@@ -24,7 +24,7 @@ export default function Home() {
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 820 || width / fontScale < 720;
   const [demo, dispatch] = useReducer(reduceDemo, undefined, () => createDemo(Date.now()));
-  const [selected, select] = useState<{ id: string } | null>(null);
+  const [selected, select] = useState<{ id: string; preserveFocus?: boolean } | null>(null);
   const [query, search] = useState('');
   const [filter, setFilter] = useState<Filter>('All');
   const [sheet, show] = useState<Sheet | null>(null);
@@ -37,7 +37,7 @@ export default function Home() {
   const reconnectButton = useFocusOnRemoval(compact && !selected ? searchBox : threadHeader);
   const rows = useRef(new Map<string, ViewInstance>());
   const backTo = useRef<string | null>(null);
-  const previousCompact = useRef(compact);
+  const previousView = useRef({ selected, sheet });
 
   function open(person: Conversation) {
     setTool(null);
@@ -49,12 +49,20 @@ export default function Home() {
 
   // A closing dialog restores its trigger after layout. Move focus after its cleanup.
   useEffect(() => {
-    const resized = previousCompact.current !== compact;
-    previousCompact.current = compact;
-    if (!selected) return;
+    const last = previousView.current;
+    previousView.current = { selected, sheet };
+    if (sheet) return;
+    if (!selected) {
+      // A resize can remove the dialog trigger. Leave any restored focus alone.
+      if (last.sheet) focusThread(rows.current.get(current.id) ?? searchBox.current, true);
+      return;
+    }
     const draft = compact ? null : composer.current;
-    focusThread(draft ?? threadHeader.current, resized);
-  }, [selected, compact]);
+    focusThread(
+      draft ?? threadHeader.current,
+      last.selected === selected || selected.preserveFocus,
+    );
+  }, [selected, compact, sheet, current.id]);
 
   function back() {
     setTool(null);
@@ -170,19 +178,29 @@ export default function Home() {
               </View>
             )}
             {(!compact || selected) && (
-              <Thread
+              <View
                 key={current.id}
-                person={current}
-                compact={compact}
-                demo={demo}
-                dispatch={dispatch}
-                show={show}
-                back={back}
-                headerRef={threadHeader}
-                input={composer}
-                tool={tool}
-                setTool={setTool}
-              />
+                style={shared.flex}
+                // When narrowing, keep the default chat only if the user entered it.
+                onFocus={
+                  Platform.OS === 'web' && !selected
+                    ? () => select({ id: current.id, preserveFocus: true })
+                    : undefined
+                }
+              >
+                <Thread
+                  person={current}
+                  compact={compact}
+                  demo={demo}
+                  dispatch={dispatch}
+                  show={show}
+                  back={back}
+                  headerRef={threadHeader}
+                  input={composer}
+                  tool={tool}
+                  setTool={setTool}
+                />
+              </View>
             )}
           </View>
         </View>

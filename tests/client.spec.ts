@@ -127,6 +127,48 @@ test('a pending search focus cannot interrupt the next keyboard action', async (
 
 const compactViewport = { width: 390, height: 800 };
 
+test('shrinking the default split view follows a draft only after interaction', async ({
+  page,
+}) => {
+  await page.setViewportSize(compactViewport);
+  await expect(page.getByRole('textbox', { name: 'Search chats' })).toBeVisible();
+  await expect(composer(page)).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1366, height: 880 });
+  const draft = composer(page);
+  await draft.fill('Sample 41');
+  await draft.press('ArrowLeft');
+  await page.setViewportSize(compactViewport);
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(draft).toBeFocused();
+  await page.keyboard.type('2');
+  await expect(draft).toHaveValue('Sample 421');
+});
+
+test('the default conversation keeps its search across compact resize', async ({ page }) => {
+  await button(page, 'Search this chat').press('Enter');
+  const search = page.getByRole('textbox', { name: 'Search this conversation' });
+  await expect(search).toBeFocused();
+  await search.fill('coffee');
+  await page.setViewportSize(compactViewport);
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('coffee');
+  await page.keyboard.press('Escape');
+  await expect(composer(page)).toBeFocused();
+});
+
+test('closing settings after the rail disappears returns to the current row', async ({ page }) => {
+  await button(page, 'Open settings').press('Enter');
+  await expect(dialog(page)).toBeVisible();
+  await page.setViewportSize(compactViewport);
+  await expect(page.locator('[aria-label="Your demo profile"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  const maya = button(page, /^Maya Chen/);
+  await expect(maya).toBeFocused();
+  await expect(maya).toBeInViewport();
+});
+
 test('resizing keeps the draft cursor and replaces focus when Back disappears', async ({
   page,
 }) => {

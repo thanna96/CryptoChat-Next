@@ -1,5 +1,5 @@
 import type { Conversation } from '@cryptochat/contracts';
-import { useEffect, useRef, type Dispatch, type RefObject } from 'react';
+import { useRef, type Dispatch, type RefObject } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -8,10 +8,8 @@ import {
   type TextInputInstance,
   useWindowDimensions,
   View,
-  type ViewInstance,
 } from 'react-native';
 import type { Action, Demo } from '../features/demo';
-import { revealOnShortScreen } from '../platform/viewport';
 import { Composer } from './Composer';
 import type { Sheet } from './Dialogs';
 import { Messages } from './Messages';
@@ -48,11 +46,7 @@ export function Thread({
   const searching = tool?.type === 'search';
   const query = searching ? tool.query : '';
   const search = useRef<TextInputInstance>(null);
-  const searchBar = useRef<ViewInstance>(null);
   const { id } = person;
-  useEffect(() => {
-    if (searching) revealOnShortScreen(searchBar.current);
-  }, [searching]);
   return (
     <View id="chat-thread" style={[shared.flex, styles.panel]}>
       <View style={[shared.row, styles.header, compact && styles.smallHeader]}>
@@ -114,7 +108,7 @@ export function Thread({
         )}
       </View>
       {searching && (
-        <View ref={searchBar} style={styles.search}>
+        <View id="chat-thread-search" style={styles.search}>
           <Search
             inputRef={search}
             value={query}

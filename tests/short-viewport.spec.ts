@@ -226,3 +226,46 @@ for (const size of [
     await expectFullyVisible(composer(page), 'Composer');
   });
 }
+
+test('zooming keeps the focused inbox row and draft visible', async ({ page }) => {
+  const full = { width: 1280, height: 512 };
+  const zoomed = { width: 640, height: 256 };
+  await page.setViewportSize(full);
+  await simulateOffline(page);
+  const nora = page.locator('#chat-list-rows').getByRole('button', { name: /^Nora Ellis/ });
+  await nora.focus();
+  await page.setViewportSize(zoomed);
+  await expect(nora).toBeFocused();
+  await expectFullyVisible(nora, 'Focused inbox row after zoom');
+
+  await page.setViewportSize(full);
+  await expect(page.locator('#chat-thread')).toBeVisible();
+  await nora.press('Enter');
+  const draft = composer(page);
+  await draft.fill('Sample 42');
+  await expectFullyVisible(draft, 'Draft before zoom');
+  await page.setViewportSize(zoomed);
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(draft).toBeFocused();
+  await expectFullyVisible(draft, 'Draft after zoom');
+  await expectFullyVisible(notice(page), 'Demo notice');
+});
+
+test('zooming during a search keeps the match and search field together', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 512 });
+  await simulateOffline(page);
+  await mayaRow(page).press('Enter');
+  await button(page, 'Search this chat').press('Enter');
+  const search = page.getByRole('textbox', { name: 'Search this conversation' });
+  await search.fill('coffee');
+  const match = messages(page).getByText('Deal! Coffee before we head out?');
+  await expectFullyVisible(match, 'Search result before zoom');
+  await page.setViewportSize({ width: 640, height: 256 });
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(search).toBeFocused();
+  await expectFullyVisible(search, 'Search field after zoom');
+  await expectFullyVisible(match, 'Search result after zoom');
+  await page.keyboard.press('Escape');
+  await expect(composer(page)).toBeFocused();
+  await expectFullyVisible(composer(page), 'Draft after closing search');
+});

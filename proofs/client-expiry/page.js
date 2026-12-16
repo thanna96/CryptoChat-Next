@@ -19,16 +19,17 @@ async function pulse(activation) {
   const input = await (await fetch('/clock')).json();
   const active = () => current === generation && foreground();
   if (!active()) return;
-  const apply = (visible) => store((records) => advance(records, input, visible && active()));
-  let result = await apply(false);
+  const apply = (phase) =>
+    store((records) => advance(records, input, active() ? phase : 'prepare'));
+  const {
+    records: { copy },
+  } = await apply('prepare');
   if (!active()) return;
-  const { copy } = result.records;
   body.hidden = input.view === 'list' || input.obscured;
   body.textContent = body.hidden ? '' : (copy?.body ?? '');
   preview.textContent = copy?.preview ?? '';
-  if (copy && copy.read == null && body.innerText && body.getClientRects().length) {
-    result = await apply(true);
-  }
+  const visible = body.innerText && body.getClientRects().length;
+  const result = await apply(visible ? 'visible' : 'hidden');
   if (!active()) return;
   window.report = {
     seq: input.seq,

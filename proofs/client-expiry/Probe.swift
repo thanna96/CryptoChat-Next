@@ -96,11 +96,11 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
     tick()
   }
 
-  private func apply(_ input: Record, visible: Bool) throws -> Record {
+  private func apply(_ input: Record, phase: String) throws -> Record {
     var records: Record = [:]
     for key in ["guard", "copy"] { records[key] = try load(key) }
     let value = context.objectForKeyedSubscript("advance")!.call(withArguments: [
-      records, input, visible,
+      records, input, phase,
     ])
     let result = value!.toDictionary() as! Record
     let next = result["records"] as! Record
@@ -122,17 +122,15 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
       let input = try load("clock")!
       try files.removeItem(at: url("clock"))
       sequence = input["seq"] as! Int
-      var result = try apply(input, visible: false)
-      let copy = (result["records"] as! Record)["copy"] as? Record
+      let prepared = try apply(input, phase: "prepare")
+      let copy = (prepared["records"] as! Record)["copy"] as? Record
       body.isHidden = input["view"] as? String == "list" || input["obscured"] as? Bool == true
       body.text = body.isHidden ? nil : copy?["body"] as? String
       preview.text = copy?["preview"] as? String
       window!.layoutIfNeeded()
-      if copy?["read"] == nil, body.text != nil, !body.isHidden, body.window === window,
-        window!.bounds.intersects(body.convert(body.bounds, to: window))
-      {
-        result = try apply(input, visible: true)
-      }
+      let visible = body.text != nil && !body.isHidden && body.window === window
+        && window!.bounds.intersects(body.convert(body.bounds, to: window))
+      let result = try apply(input, phase: visible ? "visible" : "hidden")
       var report: Record = [
         "phase": "active", "seq": sequence, "signals": signals, "firstBlank": firstBlank,
         "body": body.text ?? "", "preview": preview.text ?? "", "events": result["events"]!,

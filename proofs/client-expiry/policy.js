@@ -1,6 +1,6 @@
 // One synthetic message per thread. This same function runs in the browser
 // and JavaScriptCore in the Swift app. Times are integer seconds.
-globalThis.advance = function (records, input, visible) {
+globalThis.advance = function (records, input, phase) {
   const day = 86400;
   const deadline = (copy) => (copy.read == null ? copy.accepted + 7 * day : copy.read + day);
   const epoch = input.epoch;
@@ -13,7 +13,11 @@ globalThis.advance = function (records, input, visible) {
   guard.now = now;
   if (input.sync) guard.indicators = input.sync.indicators;
 
+  // The first pass only filters the copy to render. It cannot consume reports.
+  // The second pass returns all pending expiry metadata, even for retired IDs.
+  const report = phase !== 'prepare' && input.sync;
   const events = {};
+  const expiry = [];
   const retire = () => {
     const until = copy.accepted + 8 * day;
     if (until > now) {
@@ -48,24 +52,25 @@ globalThis.advance = function (records, input, visible) {
 
   // The adapter first filters and renders. Only a visible recipient label
   // in an active thread can initiate a read. Never queue a public indicator.
-  if (copy && copy.read == null && visible && input.view === 'recipient') {
+  if (copy && copy.read == null && phase === 'visible' && input.view === 'recipient') {
     copy.read = now;
     copy.pending = true;
     if (input.sync && guard.indicators) events.indicator = now;
   }
-  if (copy?.pending && input.sync) {
-    events.expiry = { id: copy.id, at: copy.read };
+  if (copy?.pending && report) {
+    expiry.push({ id: copy.id, at: copy.read });
     delete copy.pending;
   }
   // A reconnect may itself retire the copy. Keep only the unsent read
   // time on its installation's marker, never the payload or an indicator.
   for (const [id, marker] of Object.entries(guard.retired)) {
     if (now >= marker.until) delete guard.retired[id];
-    else if (input.sync && marker.pendingAt != null && !events.expiry) {
-      events.expiry = { id, at: marker.pendingAt };
+    else if (report && marker.pendingAt != null) {
+      expiry.push({ id, at: marker.pendingAt });
       delete marker.pendingAt;
     }
   }
+  if (expiry.length) events.expiry = expiry;
   return copy
     ? { records: { guard, copy }, events, deadline: deadline(copy) }
     : { records: { guard }, events };

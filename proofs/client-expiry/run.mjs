@@ -20,9 +20,9 @@ async function exercise(client) {
 
   // Independent threads at nonzero acceptance times. All test timestamps
   // below are seconds relative to service acceptance, including expected reads.
-  function thread(id) {
-    base += 9 * day;
-    const accepted = base;
+  function thread(id, sharedAcceptance) {
+    if (sharedAcceptance == null) base += 9 * day;
+    const accepted = sharedAcceptance ?? base;
     const message = { epoch, id, accepted, body: 'Synthetic text ' + id, preview: 'Preview ' + id };
     return async (time, expected, options = {}) => {
       const {
@@ -55,7 +55,10 @@ async function exercise(client) {
       const label = id + ' at ' + time;
       const events = {};
       if (options.indicator) events.indicator = now;
-      if (options.expiry != null) events.expiry = { id, at: accepted + options.expiry };
+      const reports = [];
+      if (options.expiry != null) reports.push({ id, at: accepted + options.expiry });
+      if (options.retiredRead) reports.push(options.retiredRead);
+      if (reports.length) events.expiry = reports;
       assert.deepEqual(result.events, events, label);
       assert.equal(
         result.body,
@@ -79,7 +82,7 @@ async function exercise(client) {
           label,
         );
       }
-      return result.events.expiry;
+      return result.events.expiry?.[0];
     };
   }
 
@@ -212,6 +215,25 @@ async function exercise(client) {
   await early(26 * hour, gone, { received: relay, view: 'recipient' });
   await early(26 * hour + 1, gone, { grant: true, view: 'recipient' });
   console.log('Passed offline deletion at hour 25, cold restart and hour-1 relay to both stores');
+
+  // A new delivery on reconnect must not consume an earlier thread's pending report.
+  const next = thread('next', accepted);
+  const retiredRead = { id: 'early', at: accepted + hour };
+  for (const view of ['sender', 'recipient']) {
+    const readNow = view === 'recipient';
+    const status = readNow ? 26 * hour : unread;
+    await next(26 * hour, status, {
+      ...reopen(retired),
+      grant: true,
+      view,
+      indicators: false,
+      retiredRead,
+      expiry: readNow ? 26 * hour : undefined,
+    });
+    assert.deepEqual(disk.guard.retired, { early: { until } });
+    await next(26 * hour + 1, status, { view });
+  }
+  console.log('Passed a new grant and pending offline report in one cold reconnect');
 
   // The first check after a long absence can also be the reconnect itself.
   await early(26 * hour, gone, { ...reopen(firstReader), expiry: hour, view: 'recipient' });

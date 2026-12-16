@@ -108,6 +108,7 @@ export function Inbox({
               ref={(element) => rowRef(thread.id, element)}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
+              aria-current={active || undefined}
               onPress={() => open(thread)}
               style={({ hovered, pressed }) => [
                 styles.item,

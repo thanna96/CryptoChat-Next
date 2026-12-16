@@ -1,6 +1,6 @@
 # SDK identity verification
 
-[Issue #38](https://github.com/thanna96/CryptoChat-Next/issues/38) · [Issue #6](https://github.com/thanna96/CryptoChat-Next/issues/6) · [Candidate evaluation](../../docs/messaging-stacks.md) · [Storage check](../bindings/README.md)
+[Issue #38](https://github.com/thanna96/CryptoChat-Next/issues/38) · [Issue #6](https://github.com/thanna96/CryptoChat-Next/issues/6) · [Candidate evaluation](../../docs/messaging-stacks.md) · [Storage check](../bindings/README.md) · [Approving another installation](same-account.md)
 
 **Matrix: isolated pass. Wire: stop.** The released Matrix Rust crypto bindings completed QR and emoji or decimal comparison between two invented people. Both people had to confirm before a queued message was released. Cancellation, mismatches, substituted keys, a forged device endorsement and a replaced identity all kept the message held. Wire CoreCrypto 12.0.0 offers no QR or comparison flow, so this proof does not invent one.
 

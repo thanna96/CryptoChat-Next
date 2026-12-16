@@ -4,10 +4,10 @@ import { createOutbox } from './outbox.mjs';
 import { createRelay, qrFields, replaceBytes } from './relay.mjs';
 
 const ROOM = '!synthetic-room:example.invalid';
-const ALICE = '@alice:example.invalid';
-const BOB = '@bob:example.invalid';
+export const ALICE = '@alice:example.invalid';
+export const BOB = '@bob:example.invalid';
 const MALLORY = '@mallory:example.invalid';
-const TEXT = [
+export const TEXT = [
   'Synthetic note for the verification proof.',
   'Zoë · 東京 · مرحبا · 👩🏽‍💻 · é',
   'Second line with a tab\tand trailing space ',
@@ -45,7 +45,7 @@ function recipientsOf(shares) {
   return recipients.sort();
 }
 
-function world(sdk) {
+export function world(sdk) {
   const relay = createRelay();
   const people = [];
   const uid = (user) => new sdk.UserId(user);
@@ -274,8 +274,9 @@ function world(sdk) {
   };
 }
 
-const sameIndices = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);
-const code = (flow) => flow?.cancelInfo()?.cancelCode();
+export const sameIndices = (a, b) =>
+  a && b && a.length === b.length && a.every((v, i) => v === b[i]);
+export const code = (flow) => flow?.cancelInfo()?.cancelCode();
 // Require the specific cancellation on both sides of the exchange.
 const rejected = (expected, ...flows) =>
   flows.every((flow) => flow.isCancelled() && code(flow) === expected);
@@ -660,8 +661,8 @@ async function qrTampered(sdk, check, field) {
   await heldBothWays(ctx, check, 'after substituted QR');
 }
 
-export function completePass(results) {
-  const required = Object.keys(scenarios);
+export function completePass(results, set = scenarios) {
+  const required = Object.keys(set);
   return (
     required.length > 0 &&
     results.length === required.length &&
@@ -675,9 +676,10 @@ export function completePass(results) {
   );
 }
 
-export async function run(sdk, report = () => {}) {
+// The default set is the #38 contact suite. Other suites pass their own scenarios.
+export async function run(sdk, report = () => {}, set = scenarios) {
   const results = [];
-  for (const [name, scenario] of Object.entries(scenarios)) {
+  for (const [name, scenario] of Object.entries(set)) {
     const checks = [];
     const check = (label, ok, detail) => {
       checks.push({ label, ok: Boolean(ok), detail });

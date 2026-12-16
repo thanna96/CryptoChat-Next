@@ -9,6 +9,7 @@ const files = new Map([
   ['', ['verification/index.html', 'text/html']],
   ['page.mjs', ['verification/page.mjs', 'text/javascript']],
   ['scenarios.mjs', ['verification/scenarios.mjs', 'text/javascript']],
+  ['same-account.mjs', ['verification/same-account.mjs', 'text/javascript']],
   ['relay.mjs', ['verification/relay.mjs', 'text/javascript']],
   ['outbox.mjs', ['verification/outbox.mjs', 'text/javascript']],
   ['matrix/index.mjs', ['matrix/index.mjs', 'text/javascript']],

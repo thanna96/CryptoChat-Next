@@ -11,16 +11,16 @@ globalThis.advance = function (records, input, visible) {
   }
   const now = Math.max(input.now, guard.now);
   guard.now = now;
-  for (const [id, until] of Object.entries(guard.retired)) {
-    // Even a last-second read has expired by now.
-    if (now >= until) delete guard.retired[id];
-  }
   if (input.sync) guard.indicators = input.sync.indicators;
 
   const events = {};
   const retire = () => {
     const until = copy.accepted + 8 * day;
-    if (until > now) guard.retired[copy.id] = until;
+    if (until > now) {
+      const marker = { until };
+      if (copy.pending) marker.pendingAt = copy.read;
+      guard.retired[copy.id] = marker;
+    }
     copy = null;
   };
   const valid = (at) =>
@@ -56,6 +56,15 @@ globalThis.advance = function (records, input, visible) {
   if (copy?.pending && input.sync) {
     events.expiry = { id: copy.id, at: copy.read };
     delete copy.pending;
+  }
+  // A reconnect may itself retire the copy. Keep only the unsent read
+  // time on its installation's marker, never the payload or an indicator.
+  for (const [id, marker] of Object.entries(guard.retired)) {
+    if (now >= marker.until) delete guard.retired[id];
+    else if (input.sync && marker.pendingAt != null && !events.expiry) {
+      events.expiry = { id, at: marker.pendingAt };
+      delete marker.pendingAt;
+    }
   }
   return copy
     ? { records: { guard, copy }, events, deadline: deadline(copy) }

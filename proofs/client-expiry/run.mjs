@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { browser } from './browser.mjs';
 import { simulator } from './simulator.mjs';
 
-const day = 24 * 3600;
+const hour = 3600;
+const day = 24 * hour;
 const week = 7 * day;
-const finalHour = week - 3600;
+const finalHour = week - hour;
 const unread = 'unread';
 const gone = 'gone';
 
@@ -135,7 +136,7 @@ async function exercise(client) {
   await shorter(day + 24, unread, { grant: true });
   const snapshot = disk;
   await shorter(day + 25, gone, { mode: 'wake', other: { at: 25 }, view: 'recipient' });
-  assert.equal(disk.guard.retired.shorter, snapshot.copy.accepted + 8 * day);
+  assert.deepEqual(disk.guard.retired.shorter, { until: snapshot.copy.accepted + 8 * day });
   await shorter(day, gone, reopen({ guard: disk.guard, copy: snapshot.copy }));
   assert.equal(disk.guard.now, snapshot.copy.accepted + day + 25);
   epoch++; // A separately supplied installation generation survives a full rollback.
@@ -156,6 +157,61 @@ async function exercise(client) {
   await pause(day - 1, unread, { grant: true });
   await pause(day, gone, { mode: 'pause', other: { at: 0 }, view: 'recipient' });
   console.log('Passed forced pause with a shorter deadline');
+
+  // Keep separate snapshots for the service, an offline reader and a
+  // companion whose own later read would keep its copy until hour 28.
+  const early = thread('early');
+  await early(0, unread, { grant: true, view: 'list' });
+  const unreadService = disk;
+  const { accepted } = disk.copy;
+  const until = accepted + 8 * day;
+  await early(hour, hour, { offline: true, view: 'recipient', pending: true });
+  const firstReader = disk;
+  await early(4 * hour, 4 * hour, {
+    ...reopen(unreadService),
+    view: 'recipient',
+    offline: true,
+    pending: true,
+  });
+  const companion = disk;
+  await early(25 * hour - 1, hour, { ...reopen(firstReader), offline: true, pending: true });
+  await early(25 * hour, gone, { offline: true, view: 'recipient' });
+  const retired = disk;
+  assert.deepEqual(retired.guard, {
+    epoch,
+    now: accepted + 25 * hour,
+    indicators: true,
+    retired: { early: { until, pendingAt: accepted + hour } },
+  });
+  await early(25 * hour + 1, gone, { mode: 'restart', offline: true, grant: true });
+  assert.deepEqual(disk.guard.retired, retired.guard.retired);
+  const relay = await early(26 * hour, gone, {
+    indicators: false,
+    view: 'recipient',
+    expiry: hour,
+  });
+  assert.deepEqual(disk.guard.retired, { early: { until } });
+  await early(26 * hour + 1, gone, { mode: 'restart', grant: true, view: 'recipient' });
+  await early(26 * hour, unread, reopen(unreadService));
+  await early(26 * hour, gone, { received: relay });
+  await early(26 * hour + 1, gone, { grant: true, importedRead: 4 * hour });
+  await early(26 * hour, 4 * hour, { ...reopen(companion), offline: true, pending: true });
+  await early(26 * hour, gone, { received: relay, view: 'recipient' });
+  await early(26 * hour + 1, gone, { grant: true, view: 'recipient' });
+  console.log('Passed offline deletion at hour 25, cold restart and hour-1 relay to both stores');
+
+  // The first check after a long absence can also be the reconnect itself.
+  await early(26 * hour, gone, { ...reopen(firstReader), expiry: hour, view: 'recipient' });
+  await early(8 * day - 1, gone, { ...reopen(retired), offline: true });
+  assert.deepEqual(disk.guard.retired, retired.guard.retired);
+  await early(8 * day, gone);
+  assert.deepEqual(disk.guard.retired, {});
+  await early(8 * day + 1, gone, { ...reopen(retired), grant: true });
+  assert.deepEqual(disk.guard.retired, {});
+  epoch++;
+  await early(26 * hour, gone, { ...reopen(retired), grant: true, view: 'recipient' });
+  assert.deepEqual(disk.guard.retired, {});
+  console.log('Passed reconnect at retirement, eight-day cutoff and installation replacement');
 
   // Two snapshots in the local adapter stand in for the service and reader.
   const last = thread('last-hour');
@@ -186,7 +242,7 @@ async function exercise(client) {
   console.log('Passed last-hour read received before the unread cutoff');
 
   const linked = thread('linked');
-  const earlier = finalHour - 3600;
+  const earlier = finalHour - hour;
   await linked(earlier, earlier, { grant: true, view: 'recipient', offline: true, pending: true });
   const expiry = await linked(earlier + 1, earlier, { indicators: false, expiry: earlier });
   // Reuse the platform with an empty store to model a second installation.

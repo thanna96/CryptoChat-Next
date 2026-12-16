@@ -23,6 +23,18 @@ On Linux, install the browser libraries with Playwright's `--with-deps` option i
 
 The root pins the same fingerprint package as the client to keep npm’s dependency tree consistent. The dependency override limits the `minimatch` update to the Expo fingerprint tool. Recheck its upstream dependency, audit, both exports and the clean install before changing or removing the override. Track [the glob pattern advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [the escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4).
 
+## Isolated verification proof
+
+The [SDK verification proof](../proofs/verification/README.md) downloads checksum-verified releases into a temporary directory and runs synthetic QR and matching-code scenarios. It is a separate local check. From the repository root, run it in Node and each browser engine.
+
+```sh
+node proofs/verification/run.mjs node
+node proofs/verification/run.mjs chromium
+node proofs/verification/run.mjs webkit
+```
+
+Its unit tests run with `npm test` without the download. Report simulator Safari, desktop Safari and physical iPhone results separately.
+
 ## Test matrix
 
 | Environment                              | Checks                                                                                                                                                                   | Evidence and limits                                                                                                                       |

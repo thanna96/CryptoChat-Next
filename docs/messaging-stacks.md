@@ -43,6 +43,8 @@ In two local rooms, send one synthetic encrypted-event envelope each. Give only 
 | Desktop Safari 27.0.1                                | Unverified                                | Unverified. WebDriver automation disabled                                                        |
 | Physical iPhone                                      | Unverified                                | Unverified. Owner has hardware. No connected device or valid local signing identity at preflight |
 
+[The identity verification proof](../proofs/verification/README.md) ran the same Matrix WASM release with synthetic people in memory. QR and emoji comparison passed in Node, Chromium, Playwright WebKit and simulator Safari. Both people had to confirm before a queued message left. Cancellation, mismatch, substituted keys, a forged device endorsement and a replaced identity kept it held. Wire 12.0.0 has no supported QR or comparison flow, so its verification path stops. This is an SDK capability result only. It does not reopen Synapse retention or replace the physical-device and integrated checks.
+
 The tested Matrix WASM reported Rust crypto 0.19.1 and vodozemac 0.11.2. Test storage availability before granting a device slot. A failed open must lead to an explicit recovery or unsupported-environment state. An ephemeral Playwright context does not represent every private browsing mode. Keep physical testing open until the owner connects an iPhone and configures signing.
 
 ## Where the data could live

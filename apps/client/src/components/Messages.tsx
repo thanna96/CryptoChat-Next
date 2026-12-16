@@ -1,5 +1,5 @@
 import type { Conversation, SampleMessage } from '@cryptochat/contracts';
-import { useRef } from 'react';
+import { useRef, type RefObject } from 'react';
 import {
   Platform,
   Pressable,
@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { clockTime, dayLabel } from '../features/presentation';
+import { useFocusOnRemoval } from '../platform/keyboard';
 import { Avatar, colors, Icon, shared } from './ui';
 
 type Props = {
@@ -88,7 +89,7 @@ export function Messages({ person, receipts, query, retry, compact }: Props) {
                 {(lastOfGroup ||
                   message.delivery === 'failed' ||
                   message.delivery === 'queued') && (
-                  <MessageStatus message={message} receipts={receipts} retry={retry} />
+                  <MessageStatus message={message} receipts={receipts} retry={retry} log={scroll} />
                 )}
               </View>
             </View>
@@ -103,11 +104,14 @@ function MessageStatus({
   message,
   receipts,
   retry,
+  log,
 }: {
   message: SampleMessage;
   receipts: boolean;
   retry: (id: string) => void;
+  log: RefObject<ScrollViewInstance | null>;
 }) {
+  const retryButton = useFocusOnRemoval(log);
   const { delivery } = message;
   const read = delivery === 'read' && receipts;
   return (
@@ -115,6 +119,7 @@ function MessageStatus({
       <Text style={styles.stamp}>{clockTime(message.time)}</Text>
       {delivery === 'failed' ? (
         <Pressable
+          ref={retryButton}
           accessibilityRole="button"
           accessibilityLabel="Failed · Retry message"
           onPress={() => retry(message.id)}

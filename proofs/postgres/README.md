@@ -1,10 +1,10 @@
 # Installation access in a temporary PostgreSQL cluster
 
-[Issue #18](https://github.com/thanna96/CryptoChat-Next/issues/18) asks whether two people can each keep an iPhone and one browser profile in sync. This experiment isolates the database decisions. It uses six fictional login roles, including two prospective replacements, in one already verified conversation. No client, production schema, network service or cryptographic material participates.
+[Issue #18](https://github.com/thanna96/CryptoChat-Next/issues/18) asks whether two people can each keep an iPhone and one browser profile in sync. This experiment isolates the database decisions. It uses six fictional login roles, including two prospective replacements, in one already verified conversation. No client, production schema, network service or cryptographic material participates. The [expiry experiment](expiry.md) for [#19](https://github.com/thanna96/CryptoChat-Next/issues/19) uses the same harness.
 
 ## Reproduce
 
-From the root, use the pinned Node version and a non-root account with PostgreSQL 16 server and client binaries. Check that `pg_config --bindir` points to a directory containing `initdb`, `pg_ctl`, `postgres` and `psql`.
+From the root, use the pinned Node version and a non-root account with PostgreSQL 16 server and client binaries. Check that `pg_config --bindir` points to a directory containing `initdb`, `pg_ctl`, `postgres`, `psql` and `pg_dump`.
 
 ```sh
 node --test --test-concurrency=1 proofs/postgres/*.test.mjs

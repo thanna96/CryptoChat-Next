@@ -10,9 +10,11 @@ People type and read inside the app. The client will handle encryption and decry
 
 A private email code establishes account access. A unique public username lets someone request contact without personal text. Acceptance allows verification by a QR scan or a matching code over a trusted channel. Both people confirm before the first message. QR contact invitations are deferred.
 
-## Two installations with an explicit handoff
+## One active installation per account
 
-One account can use an iPhone and one browser profile concurrently. Tabs share the browser installation. The first installation confirms the second, which receives only unexpired history with its existing deadlines. Losing both installations means starting with a fresh identity, losing history and verifying again. The convenience of a browser companion adds device approval, protected transfer and revocation to the initial proof.
+For the first beta, choose one iPhone or one browser profile. Two people can chat across platforms. Tabs in the same profile share one installation. Concurrent companion access and selective history transfer are deferred to [#24](https://github.com/thanna96/CryptoChat-Next/issues/24).
+
+A sign-in elsewhere must never silently displace the current installation. For the first proof, treat switching as a reset. Explain the loss of history and trust before confirmation. Cancel leaves the original installation unchanged. A successful replacement retires the old installation, starts a fresh identity without history and requires both contacts to verify again. Losing the installation allows recovery of the account name under the same reset rules. The service cannot erase copies already held offline.
 
 ## A shared clock for each message
 
@@ -22,8 +24,8 @@ Read indicators start on. An account-wide switch hides them without changing the
 
 ## Blocking and reporting
 
-Blocking clears the blocker’s history and prevents new and queued contact. An offline companion must apply missed deletions even if the block was lifted. Unblocking restores an unchanged verified contact without old messages. Identity changes require fresh verification. The other person’s copies still follow their own known deadlines. Reporting requires consent to disclose only the account and a selected reason.
+Blocking clears the blocker’s history and prevents new and queued contact. A suspended tab must apply missed deletions even after an unblock. Unblocking restores an unchanged verified contact without old messages. Identity changes require fresh verification. The other person’s copies still follow their own known deadlines. Reporting requires consent to disclose only the account and a selected reason.
 
 ## Architecture remains provisional
 
-Expo Router and strict TypeScript let the team test one interface on two platforms. Platform support, privacy and reliability determine the final stack. [M1](architecture.md#m1-decision) must establish verified chat, linking and expiry before committing to a service or protocol. Keep the app synthetic if any proof fails or is incomplete.
+Expo Router and strict TypeScript let the team test one interface on two platforms. Platform support, privacy and reliability determine the final stack. [M1](architecture.md#m1-decision) must establish verified chat, safe replacement and expiry before committing to a service or protocol. Keep the app synthetic if any proof fails or is incomplete.

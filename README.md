@@ -20,9 +20,11 @@ Open the local URL printed by Expo. You can start exploring immediately without 
 
 ## What the beta must prove
 
-The goal is private chat with automatic encryption. Two people will find each other by exact username, accept a contact request and verify each other before messaging. One iPhone and one browser profile can then work together, with approval from the first installation.
+The goal is private chat with automatic encryption. Two people will find each other by exact username, accept a contact request and verify each other before messaging. Each account uses either one iPhone or one browser profile at a time. Switching requires explicit replacement and fresh verification. History stays behind.
 
-The [messaging stack evaluation](docs/messaging-stacks.md) records what works locally and where the candidates fall short. The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [device linking and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full 24 hours for both people. The demo illustrates the rule without deleting messages on a timer.
+**Live messaging is on hold.** The [M1 review](docs/m1-review.md) records the failed and incomplete checks, what needs retesting and the scope choices. The [candidate comparison](docs/messaging-stacks.md) covers the assessed SDKs and services.
+
+The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [installation replacement and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full 24 hours for both people. The demo illustrates the rule without deleting messages on a timer.
 
 The [issue tracker](https://github.com/thanna96/CryptoChat-Next/issues/27) lists the six milestones, dependencies and acceptance criteria. The [decision record](docs/decisions.md) explains changes to the [original plan](CryptoChat-Next-Plan.html) and [brief](CryptoChat-Next.prompt.txt).
 

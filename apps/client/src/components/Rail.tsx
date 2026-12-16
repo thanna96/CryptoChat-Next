@@ -4,7 +4,7 @@ import { Avatar, colors, Icon, Tool } from './ui';
 type Props = { settings: () => void; contacts: () => void; inbox: () => void };
 export function Rail({ settings, contacts, inbox }: Props) {
   return (
-    <View style={styles.rail}>
+    <View id="chat-rail" style={styles.rail}>
       <View accessibilityLabel="CryptoChat" accessibilityRole="image" style={styles.logo}>
         <Icon name="chatbubble-ellipses" size={32} color="#98F1CC" />
       </View>

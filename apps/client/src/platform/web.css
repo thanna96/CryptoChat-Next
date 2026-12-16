@@ -31,3 +31,24 @@ textarea {
   scrollbar-width: thin;
   scrollbar-color: #b5c7c3 transparent;
 }
+/*
+ * Short windows, such as 200% zoom on a laptop. Fixed headers and footers would leave no room
+ * for chats or messages, so each panel scrolls as a whole and the conversation keeps a readable
+ * height. The log leaves room for the header or search bar above it. The demo notice stays
+ * outside these panels. Keep the query in step with viewport.ts.
+ */
+@media (max-height: 439px) {
+  #chat-rail,
+  #chat-list,
+  #chat-thread {
+    overflow-y: auto;
+  }
+  #chat-list-rows {
+    flex: none;
+    overflow: visible;
+  }
+  #chat-thread [role='log'] {
+    flex: none;
+    height: max(120px, calc(100dvh - 136px));
+  }
+}

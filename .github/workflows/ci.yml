@@ -33,6 +33,8 @@ jobs:
           package-manager-cache: false
       - &install
         run: npm ci --ignore-scripts --engine-strict --no-audit --no-fund
+      - name: Check client dependencies against the Expo SDK
+        run: CI=1 npm exec --no --workspace @cryptochat/client -- expo install --check
       - name: Validate workflow syntax with actionlint
         shell: bash
         run: |
@@ -44,6 +46,8 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
       - run: npm run check
+      - name: Exercise the disposable PostgreSQL proofs
+        run: node --test --test-concurrency=1 proofs/postgres/*.test.mjs
       - run: npm ls --all > /dev/null
       - run: npm audit --audit-level=high
 

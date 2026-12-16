@@ -15,13 +15,25 @@ npm run verify
 npm run export:ios
 npm ls --all
 npm audit --audit-level=high
-npm exec --no --workspace @cryptochat/client -- expo install --check
+CI=1 npm exec --no --workspace @cryptochat/client -- expo install --check
 npm run dev
 ```
 
 On Linux, install the browser libraries with Playwright's `--with-deps` option if needed. Stop Expo with Ctrl+C after testing. A local development server may use a live reload connection. The browser tests use the static export to allow only local static assets and reject new requests or sockets throughout each interaction, including startup and reload.
 
+The source job runs [Expo version validation](https://docs.expo.dev/more/expo-cli/#version-validation) after the frozen install. `CI=1` makes an incompatible version fail the check without prompting for changes. For a dependency PR, run the same command on its branch and review any differences against the installed SDK. An export can succeed with a React or React Native version outside those recommendations. Review Node types and packages outside Expo's compatibility list separately.
+
 The root pins the same fingerprint package as the client to keep npm’s dependency tree consistent. The dependency override limits the `minimatch` update to the Expo fingerprint tool. Recheck its upstream dependency, audit, both exports and the clean install before changing or removing the override. Track [the glob pattern advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [the escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4).
+
+## Isolated database proofs
+
+The source job also runs the [PostgreSQL experiments](../proofs/postgres/README.md). With PostgreSQL 16 server binaries on the path and a non-root account, repeat them locally from the repository root.
+
+```sh
+node --test --test-concurrency=1 proofs/postgres/*.test.mjs
+```
+
+Each test uses its own disposable cluster with a private Unix socket. Leave any existing database untouched. The demo and its regular test commands do not require PostgreSQL.
 
 ## Test matrix
 
@@ -41,6 +53,18 @@ The root pins the same fingerprint package as the client to keep npm’s depende
 3. Cancel Kai's simulated verification. Confirm that composing stays unavailable until a simulated match. No real identity check takes place.
 4. Try Theo's failed message while simulating offline behavior. Reconnect and confirm a single copy. Hide read labels and inspect the expiry explanation. Sample messages have no running deletion timer.
 5. Walk through settings and confirmation dialogs with a screen reader. Check that sender, message, status, controls and the demo warning are understandable without relying on color. Repeat at large text sizes.
+
+## Isolated verification proof
+
+The [SDK verification proof](../proofs/verification/README.md) downloads checksum-verified releases into a temporary directory and runs synthetic QR and matching-code scenarios. It is a separate local check. From the repository root, run it in Node and each browser engine.
+
+```sh
+node proofs/verification/run.mjs node
+node proofs/verification/run.mjs chromium
+node proofs/verification/run.mjs webkit
+```
+
+Its unit tests run with `npm test` without the download. Report simulator Safari, desktop Safari and physical iPhone results separately.
 
 ## iOS preflight
 

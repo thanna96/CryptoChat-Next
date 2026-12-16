@@ -1,6 +1,6 @@
 # M1 review of the private chat beta
 
-**Stop before M2.** Keep the [synthetic demo](architecture.md#m0-boundary) isolated. No candidate has demonstrated verified chat, safe replacement and expiry together. This interim review tracks [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27). Keep #6, #18, #19 and #7 open pending an independently reviewed retest. No production platform, service or distribution license has been selected.
+**The proofs remain incomplete. A [local build](architecture.md#local-build) is proceeding at the owner's direction.** Keep the [synthetic demo](architecture.md#m0-boundary) isolated as the default build. No candidate has demonstrated verified chat, safe replacement and expiry together on desktop Safari and a physical iPhone. This interim review tracks [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27). Keep #6, #18, #19 and #7 open pending an independently reviewed retest. No production platform, service or distribution license has been selected.
 
 ## Evidence and accountable retests
 
@@ -12,6 +12,8 @@ The [contact experiment](../proofs/verification/README.md) required two confirma
 
 **Web, iOS and protocol engineering** must repeat the entire journey on one supported path in desktop Safari and a signed physical iPhone build. Include actual QR capture and a trusted matching-code channel, changed identities, the queued send, two-way exchange, interruption at each persistence boundary, stale state, concurrent tabs, reinstall and missing keys. Require a supported recovery path that holds grants, retries and display until the client and service agree.
 
+The [single-candidate proof](../proofs/candidate/README.md) ran Matrix Rust crypto WASM 18.9.2 with one persistent profile per person. Verification, held sends, two-way text, restarts and six forced-exit boundaries passed in Chromium and WebKit. Restoring an older profile reshowed a handled message and made the sender reuse a message index. No supported call deletes a received message key, so retained ciphertext stayed decryptable after deletion and restart. **Stop.** Expiry is only partly enforceable with this binding.
+
 ### Installation replacement · [#18](https://github.com/thanna96/CryptoChat-Next/issues/18)
 
 The [database race](../proofs/postgres/README.md) admitted one winner. [Four profiles](../proofs/linked/README.md) held 16 copies across four sends, including each sender’s local copy. Both sponsors transferred two eligible messages from six, preserved their deadlines and recovered from a rejected batch. Removing one installation blocked future access in the test. A packet already copied to that installation stayed readable. Test roles supplied identity and consent. Application copies were held in memory.
@@ -22,6 +24,8 @@ In the separate [same-account comparison](../proofs/verification/same-account.md
 
 After replacement, deny the old client new grants, sends, fetches, live updates and receipts. Hold pending sends across the identity change. Require a fresh identity, no transferred history and mutual reverification. Record limitations for already delivered copies. Repeat with authenticated clients on desktop Safari and a physical iPhone.
 
+The [single-installation database proof](../proofs/postgres/replacement.md) enforced one active installation per account in the schema. A sign-in only created a pending request. Of two racing confirmations, one won and the loser waited, then stayed superseded. Stale, substituted, replayed and expired requests failed. After a lost reply, a retry replaced once, and access opened only after the client read the outcome. Interrupted replacements left the prior state intact. Old access ended before the new identity could act. Undelivered envelopes were held, never re-addressed, and needed fresh mutual verification and a confirmed new send. The operator, identity and verification were simulated. No client or physical device took part.
+
 ### Expiry and deletion · [#19](https://github.com/thanna96/CryptoChat-Next/issues/19)
 
 The [database](../proofs/postgres/expiry.md) and [client](../proofs/client-expiry/README.md) distinguish an unread deadline from a read deadline. A read at hour 167 reported in time moved the deadline to 335. After the service purged at 168, two offline readers reporting 166 and 167 converged to 334. A deleted copy must stay gone. Chromium showed trusted tab transitions and cache suspension. WebKit reloaded on navigation and passed a separate forced pause. The Swift simulator app showed OS suspension and same-process return. [Simulator Safari](../proofs/client-expiry/README.md#a-preserved-document-in-ios-simulator-safari) preserved a document through four short switches to another app. WebKit process suspension, tab switching within Safari, desktop Safari and physical devices remain unverified.
@@ -31,6 +35,10 @@ The [combined handoff](../proofs/client-expiry/postgres.md) lost a report on dis
 The [recovery test](../proofs/postgres/recovery.md) restored a committed deadline of 84 and no payload when the required log was available. An incomplete archive failed to reach that target. An untargeted restart served the old envelope. Removing the payload from that stale snapshot still left an offline client with deadline 168. Logical deletion also left bytes in table files, logs or backups at different stages.
 
 **Privacy, storage and QA** must prove how to identify the last required commit after an outage and prevent serving an incomplete restore. Test clock rollback, missed reads, background return and lost local data on both target platforms. Measure retention in live files, replicas, logs, archives and backups. Markers become eligible for removal 336 hours after acceptance. The database removes them on purge and each client on its next check. A proposed backup limit measured from backup creation is a separate, unapproved decision. Resolve the service retry cutoff of 23 h 55 min against the client's 24-hour window, including clock skew. A disconnected endpoint can retain stale content until it reconnects, and a recipient can keep a separate copy.
+
+A synchronous WAL witness supplied the last required commit after an immediate stop, and a timeline-keyed fence kept an incomplete restore closed ([outage](../proofs/postgres/outage.md)). Acknowledgements without witness confirmation and plain reopening of an incomplete restore remain stops. Purged bytes stayed in live WAL for several switches, in archives written after the purge, and in logs of failed literal statements ([retention](../proofs/postgres/retention.md)).
+
+Clock steps on the service can no longer reopen access or accept a purged ID again, but a step still shifts real deadlines ([service rules](../proofs/postgres/expiry.md)). A device clock behind its trusted high-water mark holds content until it receives a service time ([browser and service](../proofs/client-expiry/postgres.md)). The owner still has to choose between stopping client retries at 23 h 50 min and accepting until 24 h 5 min. Both close the 5 to 10 minute retry gap with no added retention.
 
 ## Trust and operating decisions
 
@@ -83,3 +91,11 @@ The owner asked for a [functioning local build](decisions.md#a-functioning-local
 | M5 regressions and readiness                                                           |  2–4 working days | After the above                                                                           |
 
 These replace the 40–75 day range for planning. A connected iPhone with signing, hosting and mail accounts, and an independent assessment depend on people and approvals, so they are outside the ranges. The M1 proofs continue alongside the build and their findings stay open.
+
+## Local build · 16 December 2026 UTC
+
+The first build ran the same day. In two persistent browser profiles on one Mac, in Chromium and Playwright WebKit, two invented people signed in with codes from the local mail page, chose usernames, connected by exact username, compared emoji and exchanged encrypted messages in both directions. The sender saw the message marked read, a reload restored the conversation and a second tab was refused. A third profile cancelled a replacement, then replaced: the old profile was retired and wiped and the contact had to verify again. The readable test text did not appear in the database files.
+
+The [service tests](../apps/service/README.md) cover the access matrix, the replacement race and expiry boundaries with an injected clock. The [adapter check](../apps/client/src/platform/crypto.md#checks) covers verification, tampering, replay, reload and identity change. Sign-out, account deletion, blocking, reporting, a real deadline passing and a long offline outbox have unit or service tests only.
+
+Desktop Safari, a physical iPhone, a native binding, hosting and real mail are unverified. No independent review has assessed the build. Every finding above still applies to it.

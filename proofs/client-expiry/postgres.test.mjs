@@ -29,7 +29,7 @@ function service(t) {
   function grant(role) {
     const row = sql(
       `SELECT json_build_object('id', id, 'accepted', extract(epoch FROM (accepted - t(0))),
-       'read', CASE WHEN read_based THEN extract(epoch FROM (deadline - t(0) - interval '24 hours')) END,
+       'read', CASE WHEN read_based THEN extract(epoch FROM (deadline - t(0) - interval '168 hours')) END,
        'body', convert_from(envelope, 'UTF8')) FROM inbox()`,
       role,
     );
@@ -42,7 +42,7 @@ function service(t) {
   }
   function pull(role) {
     const row = sql(
-      `SELECT json_build_object('id', id, 'at', extract(epoch FROM (deadline - t(0) - interval '24 hours')), 'cleared', cleared)
+      `SELECT json_build_object('id', id, 'at', extract(epoch FROM (deadline - t(0) - interval '168 hours')), 'cleared', cleared)
        FROM sync(ARRAY['${id}']::uuid[]) WHERE read_based`,
       role,
     );
@@ -121,13 +121,13 @@ for (const engine of ['chromium', 'webkit']) {
     await reader.step(0, 168, { grant: db.grant('b_phone') });
     await sender.step(0, 168, { grant: db.grant('a_web') });
     db.sql('SELECT set_receipts(false)', 'b_phone');
-    await reader.step(1, 25, { offline: true, read: true });
-    await reader.step(25, null, { offline: true });
-    const pending = { until: 192 * hour, pendingAt: hour };
+    await reader.step(1, 169, { offline: true, read: true });
+    await reader.step(169, null, { offline: true });
+    const pending = { until: 336 * hour, pendingAt: hour };
     assert.deepEqual(reader.disk().guard.retired[id], pending);
 
-    db.at(30);
-    const dropped = await reader.step(30, null, {
+    db.at(170);
+    const dropped = await reader.step(170, null, {
       restart: true,
       grant: db.grant('b_phone'),
       report: 1,
@@ -135,25 +135,25 @@ for (const engine of ['chromium', 'webkit']) {
     // No call to report_read. A transport handoff cannot retire the pending time.
     assert.equal(db.state(), '168|f|f||t');
     assert.deepEqual(reader.disk().guard.retired[id], pending);
-    db.at(31);
-    const retry = await reader.step(31, null, { restart: true, report: 1 });
+    db.at(171);
+    const retry = await reader.step(171, null, { restart: true, report: 1 });
     assert.deepEqual(retry, dropped);
     reader.send(retry, 'recorded'); // Committed, reply lost.
-    assert.equal(db.state(), '25|t|t||f');
+    assert.equal(db.state(), '169|t|t||f');
     assert.equal(db.status(), '');
     assert.equal(db.grant('a_web'), undefined);
-    await sender.step(31, null, { restart: true });
+    await sender.step(171, null, { restart: true });
 
-    db.at(32);
-    const repeated = await reader.step(32, null, { restart: true, report: 1 });
+    db.at(172);
+    const repeated = await reader.step(172, null, { restart: true, report: 1 });
     const ack = reader.send(repeated, 'expired');
-    await reader.step(32, null, { ack });
-    assert.deepEqual(reader.disk().guard.retired[id], { until: 192 * hour });
-    await reader.step(33, null, { restart: true });
-    assert.equal(db.state(), '25|t|t||f');
-    db.at(192);
+    await reader.step(172, null, { ack });
+    assert.deepEqual(reader.disk().guard.retired[id], { until: 336 * hour });
+    await reader.step(173, null, { restart: true });
+    assert.equal(db.state(), '169|t|t||f');
+    db.at(336);
     db.sql('SELECT * FROM purge()');
-    await reader.step(192, null);
+    await reader.step(336, null);
     assert.deepEqual(reader.disk().guard.retired, {});
     assert.equal(db.state(), '');
   });
@@ -167,7 +167,7 @@ for (const engine of ['chromium', 'webkit']) {
     const first = 1 / hour;
     const later = 57 / hour;
     db.at(first);
-    const read = await reader.step(first, 24 + first, {
+    const read = await reader.step(first, 168 + first, {
       read: true,
       report: first,
       indicator: true,
@@ -177,18 +177,18 @@ for (const engine of ['chromium', 'webkit']) {
     // At second 56 the clock itself survives a floating-point conversion,
     // so an incorrect deadline reveals a separate loss of read precision.
     db.at(56 / hour);
-    await sender.step(56 / hour, 24 + first);
+    await sender.step(56 / hour, 168 + first);
     assert.equal(sender.disk().copy.read, 1);
     assert.equal(sender.disk().guard.now, 56);
     db.at(later);
-    await sender.step(later, 24 + first);
+    await sender.step(later, 168 + first);
     assert.equal(sender.disk().copy.read, 1);
     assert.equal(sender.disk().guard.now, 57);
-    await reader.step(later, 24 + first, { ack });
+    await reader.step(later, 168 + first, { ack });
     db.link();
     assert.equal(db.grant('b_web').read, 1);
-    db.at(24 + first);
-    await sender.step(24 + first, null);
+    db.at(168 + first);
+    await sender.step(168 + first, null);
     assert.equal(db.status(), '');
   });
 
@@ -197,27 +197,27 @@ for (const engine of ['chromium', 'webkit']) {
     const reader = await installation(t, engine, db, 'b_phone');
     await reader.step(0, 168, { grant: db.grant('b_phone') });
     db.sql('SELECT set_receipts(false)', 'b_phone');
-    await reader.step(1, 25, { read: true, offline: true });
+    await reader.step(1, 169, { read: true, offline: true });
     db.at(2);
     db.sql('SELECT set_receipts(true)', 'b_phone');
-    const event = await reader.step(2, 25, { report: 1 });
+    const event = await reader.step(2, 169, { report: 1 });
     const lost = reader.send(event, 'recorded');
-    assert.equal(db.state(), '25|t|f|f|t');
+    assert.equal(db.state(), '169|t|f|f|t');
     assert.equal(db.status(), 'sent');
     for (const change of [{ epoch: 2 }, { id: 'other' }, { at: hour + 1 }, { result: 'denied' }]) {
-      await reader.step(2, 25, { ack: { ...lost, ...change }, report: 1 });
+      await reader.step(2, 169, { ack: { ...lost, ...change }, report: 1 });
       assert.equal(reader.disk().copy.pending, true);
     }
     db.at(3);
-    const retry = await reader.step(3, 25, { restart: true, report: 1 });
+    const retry = await reader.step(3, 169, { restart: true, report: 1 });
     assert.deepEqual(retry, event);
     const ack = reader.send(retry, 'kept');
-    await reader.step(3, 25, { ack });
+    await reader.step(3, 169, { ack });
     assert.equal(reader.disk().copy.pending, undefined);
-    await reader.step(4, 25, { restart: true });
+    await reader.step(4, 169, { restart: true });
     assert.equal(db.status(), 'sent');
-    await reader.step(25, null, { offline: true });
-    assert.deepEqual(reader.disk().guard.retired[id], { until: 192 * hour });
+    await reader.step(169, null, { offline: true });
+    assert.deepEqual(reader.disk().guard.retired[id], { until: 336 * hour });
   });
 
   test(engine + ' honors a cleared deadline despite a slow local clock', async (t) => {
@@ -226,19 +226,19 @@ for (const engine of ['chromium', 'webkit']) {
     const reader = await installation(t, engine, db, 'b_phone');
     await sender.step(0, 168, { grant: db.grant('a_web') });
     await reader.step(0, 168, { grant: db.grant('b_phone') });
-    await reader.step(167, 191, { offline: true, read: true });
+    await reader.step(167, 335, { offline: true, read: true });
     db.at(168);
     db.sql('SELECT * FROM purge()');
-    const report = await reader.step(168, 191, { report: 167 });
+    const report = await reader.step(168, 335, { report: 167 });
     const ack = reader.send(report, 'recorded');
-    assert.equal(db.state(), '191|t|t||f');
+    assert.equal(db.state(), '335|t|t||f');
     // The sender lags the service by 90 seconds. Its unread copy has already
     // expired. The reader alone has a remaining, locally established window.
     await sender.step(167.975, null, { restart: true });
     assert.equal(sender.disk().guard.now, 168 * hour);
     await sender.step(167.975, null, { offline: true });
-    await reader.step(168, 191, { ack });
-    await reader.step(191, null, { offline: true });
+    await reader.step(168, 335, { ack });
+    await reader.step(335, null, { offline: true });
   });
 
   for (const order of [
@@ -260,7 +260,7 @@ for (const engine of ['chromium', 'webkit']) {
         ]) {
           const client = await installation(t, engine, db, role);
           await client.step(0, 168, { grant: db.grant(role) });
-          await client.step(time, time + 24, { offline: true, read: true });
+          await client.step(time, time + 168, { offline: true, read: true });
           readers.set(time, client);
         }
         db.at(168);
@@ -271,24 +271,24 @@ for (const engine of ['chromium', 'webkit']) {
         // Both upload queues are captured before either device learns the other read.
         const sent = new Map();
         for (const [time, client] of readers) {
-          sent.set(time, await client.step(169, time + 24, { report: time, skipPull: true }));
+          sent.set(time, await client.step(169, time + 168, { report: time, skipPull: true }));
         }
         const replies = new Map();
         for (const time of order) {
           const expected = time === 167 && time === order[1] ? 'kept' : 'recorded';
           replies.set(time, readers.get(time).send(sent.get(time), expected));
-          assert.equal(db.state(), Math.min(time, order[0]) + 24 + '|t|t||f');
+          assert.equal(db.state(), Math.min(time, order[0]) + 168 + '|t|t||f');
           assert.equal(db.status(), '');
           assert.equal(db.grant('b_phone'), undefined);
         }
         await sender.step(169, null, { restart: true, grant: original });
         for (const [time, client] of readers) {
-          await client.step(169, 190, { restart: true, ack: replies.get(time) });
+          await client.step(169, 334, { restart: true, ack: replies.get(time) });
           assert.equal(client.disk().copy.read, 166 * hour);
           assert.equal(client.disk().copy.pending, undefined);
-          await client.step(190, null, { offline: true });
+          await client.step(334, null, { offline: true });
         }
-        db.at(190);
+        db.at(334);
         db.sql('SELECT * FROM purge()');
         assert.equal(db.sql('SELECT count(*) FROM copies'), '0');
       },
@@ -303,23 +303,23 @@ for (const engine of ['chromium', 'webkit']) {
     await sender.step(0, 168, { grant: db.grant('a_web') });
     await reader.step(0, 168, { grant: db.grant('b_phone') });
     db.at(167);
-    const event = await reader.step(167, 191, { read: true, report: 167, indicator: true });
+    const event = await reader.step(167, 335, { read: true, report: 167, indicator: true });
     const ack = reader.send(event, 'recorded');
-    await reader.step(167, 191, { ack });
-    await sender.step(167, 191);
+    await reader.step(167, 335, { ack });
+    await sender.step(167, 335);
     assert.equal(db.status(), 'read');
-    assert.equal(db.state(), '191|t|f|t|t');
+    assert.equal(db.state(), '335|t|f|t|t');
     db.at(169);
     db.link();
     const grant = db.grant('b_web');
     assert.equal(grant.read, 167 * hour);
-    await linked.step(169, 191, { grant });
-    await linked.step(170, 191, { read: true, restart: true });
-    await sender.step(170, 191, { restart: true });
-    assert.equal(db.state(), '191|t|f|t|t');
-    db.at(191);
+    await linked.step(169, 335, { grant });
+    await linked.step(170, 335, { read: true, restart: true });
+    await sender.step(170, 335, { restart: true });
+    assert.equal(db.state(), '335|t|f|t|t');
+    db.at(335);
     assert.equal(db.grant('b_web'), undefined);
-    for (const client of [reader, sender, linked]) await client.step(191, null);
+    for (const client of [reader, sender, linked]) await client.step(335, null);
     assert.equal(db.status(), '');
   });
 }

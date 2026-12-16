@@ -52,13 +52,15 @@ export function database(t) {
       'statement_timeout = 10000',
       'idle_in_transaction_session_timeout = 15000',
       'max_connections = 20',
+      "timezone = 'UTC'",
+      "log_timezone = 'UTC'",
       '',
     ].join('\n'),
   );
   attemptedStart = true;
   control('start', '-l', join(root, 'server.log'));
 
-  const args = (user) => [
+  const args = (user, db) => [
     '-X',
     '-qAt',
     '-w',
@@ -71,19 +73,31 @@ export function database(t) {
     '-U',
     user,
     '-d',
-    'postgres',
+    db,
   ];
   const psql = join(bin, 'psql');
-  function sql(statement, user = 'operator') {
-    return execFileSync(psql, args(user), { ...options, input: statement + '\n' }).trim();
+  function sql(statement, user = 'operator', db = 'postgres') {
+    return execFileSync(psql, args(user, db), { ...options, input: statement + '\n' }).trim();
   }
-  function load(file) {
-    sql(readFileSync(new URL(file, import.meta.url), 'utf8'));
+  function load(file, db = 'postgres') {
+    sql(readFileSync(new URL(file, import.meta.url), 'utf8'), 'operator', db);
+  }
+  // Run another server tool, such as pg_dump, against the private socket only.
+  function tool(name, ...rest) {
+    return execFileSync(join(bin, name), ['-h', root, '-p', '5432', '-U', 'operator', ...rest], {
+      ...options,
+      input: '',
+    });
+  }
+  // Open connections end with the old server. An immediate stop simulates a crash.
+  function restart(mode = 'fast') {
+    control('stop', '-m', mode);
+    control('start', '-l', join(root, 'server.log'));
   }
 
   // Keep the same database connection throughout approval races and revocation.
-  function connect(user) {
-    const child = spawn(psql, args(user), { env, stdio: ['pipe', 'pipe', 'inherit'] });
+  function connect(user, db = 'postgres') {
+    const child = spawn(psql, args(user, db), { env, stdio: ['pipe', 'pipe', 'inherit'] });
     clients.add(child);
     child.on('exit', () => clients.delete(child));
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -106,5 +120,5 @@ export function database(t) {
     };
   }
   t.diagnostic('PostgreSQL ' + sql('show server_version'));
-  return { sql, load, connect };
+  return { sql, load, connect, tool, restart, root, data };
 }

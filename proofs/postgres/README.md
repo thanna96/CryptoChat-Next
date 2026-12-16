@@ -2,6 +2,8 @@
 
 [Issue #18](https://github.com/thanna96/CryptoChat-Next/issues/18) asks whether two people can each keep an iPhone and one browser profile in sync. This experiment isolates the database decisions. It uses six fictional login roles, including two prospective replacements, in one already verified conversation. No client, production schema, network service or cryptographic material participates. The [expiry experiment](expiry.md) for [#19](https://github.com/thanna96/CryptoChat-Next/issues/19) uses the same harness.
 
+The [browser handoff](../client-expiry/postgres.md) checks offline read reports and retries against the same expiry schema with actual IndexedDB stores. It runs separately from the database-only tests.
+
 ## Reproduce
 
 From the root, use the pinned Node version and a non-root account with PostgreSQL 16 server and client binaries. Check that `pg_config --bindir` points to a directory containing `initdb`, `pg_ctl`, `postgres`, `psql` and `pg_dump`. The [physical recovery check](recovery.md) also needs `pg_basebackup`, `pg_verifybackup`, `pg_waldump` and `pg_isready`.

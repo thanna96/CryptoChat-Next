@@ -9,6 +9,8 @@ const hour = 3600;
 const day = 24 * hour;
 const week = 7 * day;
 const finalHour = week - hour;
+// A first read keeps every copy for a week from that read.
+const life = week;
 const unread = 'unread';
 const gone = 'gone';
 
@@ -21,7 +23,7 @@ async function exercise(client) {
   // Independent threads at nonzero acceptance times. All test timestamps
   // below are seconds relative to service acceptance, including expected reads.
   function thread(id, sharedAcceptance) {
-    if (sharedAcceptance == null) base += 9 * day;
+    if (sharedAcceptance == null) base += 15 * day;
     const accepted = sharedAcceptance ?? base;
     const message = { epoch, id, accepted, body: 'Synthetic text ' + id, preview: 'Preview ' + id };
     return async (time, expected, options = {}) => {
@@ -78,7 +80,7 @@ async function exercise(client) {
         assert.deepEqual(disk.copy, copy, label);
         assert.equal(
           result.deadline,
-          accepted + (expected === unread ? week : expected + day),
+          accepted + (expected === unread ? week : expected + life),
           label,
         );
       }
@@ -114,9 +116,9 @@ async function exercise(client) {
   await read(7, 4, { other: { at: 1, source: 'unknown' } });
   await read(8, 4, { other: { at: 1, id: 'wrong' } });
   await read(9, 4, { other: { at: -1 } });
-  await read(day + 3, 4, { mode: 'restart' });
-  await read(day + 4, gone);
-  await read(day + 5, gone);
+  await read(life + 3, 4, { mode: 'restart' });
+  await read(life + 4, gone);
+  await read(life + 5, gone);
   console.log('Passed first visible read, simultaneous and invalid fixtures, idle read boundary');
 
   const active = thread('active');
@@ -124,26 +126,28 @@ async function exercise(client) {
   await active(20, 20, { mode: 'wake', view: 'recipient', indicators: false, expiry: 20 });
   await active(21, 20, { view: 'recipient', indicators: true });
   const beforeExpiry = disk;
-  await active(day + 20, gone);
-  await active(day + 21, gone, reopen(beforeExpiry));
+  await active(life + 20, gone);
+  await active(life + 21, gone, reopen(beforeExpiry));
   console.log('Passed first active display on resume with indicators disabled');
 
   const link = thread('link');
-  await link(day - 1, 0, { grant: true, importedRead: 0 });
-  await link(day, gone, { mode: 'wake', view: 'recipient' });
-  await link(day + 1, gone, { mode: 'restart' });
+  await link(life - 1, 0, { grant: true, importedRead: 0 });
+  await link(life, gone, { mode: 'wake', view: 'recipient' });
+  await link(life + 1, gone, { mode: 'restart' });
   await thread('late-link')(week, gone, { grant: true });
   console.log('Passed near-deadline import, expiry on return and expired import');
 
+  // A read can no longer end a copy before the unread limit. A companion's
+  // earlier read still shortens a copy that this installation read later.
   const shorter = thread('shorter');
-  await shorter(day + 24, unread, { grant: true });
+  await shorter(life + 24, 30, { grant: true, importedRead: 30 });
   const snapshot = disk;
-  await shorter(day + 25, gone, { mode: 'wake', other: { at: 25 }, view: 'recipient' });
-  assert.deepEqual(disk.guard.retired.shorter, { until: snapshot.copy.accepted + 8 * day });
-  await shorter(day, gone, reopen({ guard: disk.guard, copy: snapshot.copy }));
-  assert.equal(disk.guard.now, snapshot.copy.accepted + day + 25);
+  await shorter(life + 25, gone, { mode: 'wake', other: { at: 25 }, view: 'recipient' });
+  assert.deepEqual(disk.guard.retired.shorter, { until: snapshot.copy.accepted + 2 * week });
+  await shorter(life, gone, reopen({ guard: disk.guard, copy: snapshot.copy }));
+  assert.equal(disk.guard.now, snapshot.copy.accepted + life + 25);
   epoch++; // A separately supplied installation generation survives a full rollback.
-  await shorter(day + 26, gone, {
+  await shorter(life + 26, gone, {
     mode: 'restart',
     grant: true,
     whileAway: async () => {
@@ -151,14 +155,14 @@ async function exercise(client) {
       assert.deepEqual(await client.inspect(), {});
     },
   });
-  await shorter(day + 27, gone, reopen(snapshot));
+  await shorter(life + 27, gone, reopen(snapshot));
   console.log(
     'Passed shorter deadline on resume, stale payload, clock rollback, loss and stale installation',
   );
 
   const pause = thread('pause');
-  await pause(day - 1, unread, { grant: true });
-  await pause(day, gone, { mode: 'pause', other: { at: 0 }, view: 'recipient' });
+  await pause(life + 1, 10, { grant: true, importedRead: 10 });
+  await pause(life + 5, gone, { mode: 'pause', other: { at: 5 }, view: 'recipient' });
   console.log('Passed forced pause with a shorter deadline');
 
   if (name !== 'simulator') {
@@ -167,20 +171,25 @@ async function exercise(client) {
     await tab(2, 2, { mode: 'visible', view: 'recipient', indicators: false, expiry: 2 });
     await tab(3, 2, { mode: 'visibleThenFocus', view: 'recipient' });
     await tab(4, 2, { mode: 'focus', view: 'recipient' });
-    await tab(day + 2, gone, { mode: 'visible', view: 'recipient' });
+    await tab(life + 2, gone, { mode: 'visible', view: 'recipient' });
     const tabShorter = thread('tab-shorter');
-    await tabShorter(day - 1, unread, { grant: true });
-    await tabShorter(day, gone, { mode: 'visibleThenFocus', other: { at: 0 }, view: 'recipient' });
+    await tabShorter(life + 1, 10, { grant: true, importedRead: 10 });
+    await tabShorter(life + 5, gone, {
+      mode: 'visibleThenFocus',
+      other: { at: 5 },
+      view: 'recipient',
+    });
     console.log('Passed synthetic visibility and focus returns without pageshow');
   }
 
   // Keep separate snapshots for the service, an offline reader and a
-  // companion whose own later read would keep its copy until hour 28.
+  // companion whose own later read would keep its copy until hour 172.
   const early = thread('early');
   await early(0, unread, { grant: true, view: 'list' });
   const unreadService = disk;
   const { accepted } = disk.copy;
-  const until = accepted + 8 * day;
+  const until = accepted + 2 * week;
+  const expire = hour + life;
   await early(hour, hour, { offline: true, view: 'recipient', pending: true });
   const firstReader = disk;
   await early(4 * hour, 4 * hour, {
@@ -190,65 +199,69 @@ async function exercise(client) {
     pending: true,
   });
   const companion = disk;
-  await early(25 * hour - 1, hour, { ...reopen(firstReader), offline: true, pending: true });
-  await early(25 * hour, gone, { offline: true, view: 'recipient' });
+  await early(expire - 1, hour, { ...reopen(firstReader), offline: true, pending: true });
+  await early(expire, gone, { offline: true, view: 'recipient' });
   const retired = disk;
   assert.deepEqual(retired.guard, {
     epoch,
-    now: accepted + 25 * hour,
+    now: accepted + expire,
     indicators: true,
     retired: { early: { until, pendingAt: accepted + hour } },
   });
-  await early(25 * hour + 1, gone, { mode: 'restart', offline: true, grant: true });
+  await early(expire + 1, gone, { mode: 'restart', offline: true, grant: true });
   assert.deepEqual(disk.guard.retired, retired.guard.retired);
-  const relay = await early(26 * hour, gone, {
+  const relay = await early(expire + hour, gone, {
     indicators: false,
     view: 'recipient',
     expiry: hour,
   });
   assert.deepEqual(disk.guard.retired, { early: { until } });
-  await early(26 * hour + 1, gone, { mode: 'restart', grant: true, view: 'recipient' });
-  await early(26 * hour, unread, reopen(unreadService));
-  await early(26 * hour, gone, { received: relay });
-  await early(26 * hour + 1, gone, { grant: true, importedRead: 4 * hour });
-  await early(26 * hour, 4 * hour, { ...reopen(companion), offline: true, pending: true });
-  await early(26 * hour, gone, { received: relay, view: 'recipient' });
-  await early(26 * hour + 1, gone, { grant: true, view: 'recipient' });
-  console.log('Passed offline deletion at hour 25, cold restart and hour-1 relay to both stores');
+  await early(expire + hour + 1, gone, { mode: 'restart', grant: true, view: 'recipient' });
+  // The relayed read reaches the unread service copy before its unread limit
+  // and keeps it past hour 168 until hour 169.
+  await early(week - 1, unread, reopen(unreadService));
+  await early(week - 1, hour, { received: relay });
+  await early(week, hour);
+  await early(expire, gone);
+  await early(expire + 1, gone, { grant: true, importedRead: 4 * hour });
+  await early(expire + hour, 4 * hour, { ...reopen(companion), offline: true, pending: true });
+  await early(expire + hour, gone, { received: relay, view: 'recipient' });
+  await early(expire + hour + 1, gone, { grant: true, view: 'recipient' });
+  console.log('Passed offline deletion at hour 169, cold restart and hour-1 relay to both stores');
 
   // A new delivery on reconnect must not consume an earlier thread's pending report.
-  const next = thread('next', accepted);
+  const next = thread('next', accepted + life);
   const retiredRead = { id: 'early', at: accepted + hour };
   for (const previous of [retired, firstReader]) {
     for (const view of ['sender', 'recipient']) {
       const readNow = view === 'recipient';
-      const status = readNow ? 26 * hour : unread;
-      await next(26 * hour, status, {
+      const status = readNow ? 2 * hour : unread;
+      await next(2 * hour, status, {
         ...reopen(previous),
         grant: true,
         view,
         indicators: false,
         retiredRead,
-        expiry: readNow ? 26 * hour : undefined,
+        expiry: readNow ? 2 * hour : undefined,
       });
       assert.deepEqual(disk.guard.retired, { early: { until } });
-      await next(26 * hour + 1, status, { view });
+      await next(2 * hour + 1, status, { view });
     }
   }
   console.log('Passed a new grant before and after retiring the old copy on cold reconnect');
 
   // The first check after a long absence can also be the reconnect itself.
-  await early(26 * hour, gone, { ...reopen(firstReader), expiry: hour, view: 'recipient' });
-  await early(8 * day - 1, gone, { ...reopen(retired), offline: true });
+  await early(expire + hour, gone, { ...reopen(firstReader), expiry: hour, view: 'recipient' });
+  await early(2 * week - 1, gone, { ...reopen(retired), offline: true });
   assert.deepEqual(disk.guard.retired, retired.guard.retired);
-  await early(8 * day, gone);
+  await early(2 * week, gone);
   assert.deepEqual(disk.guard.retired, {});
-  await early(8 * day + 1, gone, { ...reopen(retired), grant: true });
+  await early(2 * week + 1, gone, { ...reopen(retired), grant: true });
   assert.deepEqual(disk.guard.retired, {});
   epoch++;
-  await early(26 * hour, gone, { ...reopen(retired), grant: true, view: 'recipient' });
+  await early(expire + hour, gone, { ...reopen(retired), grant: true, view: 'recipient' });
   assert.deepEqual(disk.guard.retired, {});
-  console.log('Passed reconnect at retirement, eight-day cutoff and installation replacement');
+  console.log('Passed reconnect at retirement, fourteen-day cutoff and installation replacement');
 
   // Two snapshots in the local adapter stand in for the service and reader.
   const last = thread('last-hour');
@@ -264,18 +277,19 @@ async function exercise(client) {
   assert.equal(disk.guard.indicators, false);
   const reader = disk;
   await last(week + 2, gone, { ...reopen(purged), received: delayed });
-  await last(finalHour + day - 1, finalHour, { ...reopen(reader), indicators: true });
-  await last(finalHour + day, gone);
-  await last(finalHour + day + 1, gone);
+  await last(finalHour + life - 1, finalHour, { ...reopen(reader), indicators: true });
+  await last(finalHour + life, gone);
+  await last(finalHour + life + 1, gone);
   console.log(
-    'Passed hour 167 → 191, service purge and stale preference without a public indicator',
+    'Passed hour 167 → 335, service purge and stale preference without a public indicator',
   );
 
   const informed = thread('informed');
   await informed(finalHour, unread, { grant: true });
   await informed(week - 1, finalHour, { other: { at: finalHour } });
   await informed(week, finalHour);
-  await informed(finalHour + day, gone);
+  await informed(finalHour + life - 1, finalHour);
+  await informed(finalHour + life, gone);
   console.log('Passed last-hour read received before the unread cutoff');
 
   const linked = thread('linked');
@@ -292,9 +306,9 @@ async function exercise(client) {
     pending: true,
   });
   await linked(week + 1, earlier, { received: expiry });
-  await linked(earlier + day - 1, earlier, { mode: 'restart', other: { at: finalHour } });
-  await linked(earlier + day, gone);
-  await linked(earlier + day + 1, gone, { mode: 'restart' });
+  await linked(earlier + life - 1, earlier, { mode: 'restart', other: { at: finalHour } });
+  await linked(earlier + life, gone);
+  await linked(earlier + life + 1, gone, { mode: 'restart' });
   console.log('Passed delayed earlier read, no re-extension and deletion on disk');
 }
 

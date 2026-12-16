@@ -18,7 +18,7 @@ A sign-in elsewhere must never silently displace the current installation. For t
 
 ## A shared clock for each message
 
-A queued send retries automatically for up to 24 hours, then requires confirmation. Service acceptance starts a seven-day unread window. The earliest valid read in the recipient’s active conversation gives everyone 24 hours from that read. Delayed offline reads reconcile on reconnect. If a late read happens just before the unread cutoff, the reading device keeps the remainder of its 24 hours even if another copy expired. No deleted copy comes back.
+A queued send retries automatically for up to 24 hours, then requires confirmation. Service acceptance starts a seven-day unread window. The earliest valid read in the recipient’s active conversation gives everyone seven days from that read. No message outlives 14 days after acceptance. Delayed offline reads reconcile on reconnect. If a late read happens just before the unread cutoff, the reading device keeps the remainder of its seven days even if another copy expired. No deleted copy comes back.
 
 Read indicators start on. An account-wide switch hides them without changing the lifetime. Someone observing expiry may still infer approximate reading time.
 

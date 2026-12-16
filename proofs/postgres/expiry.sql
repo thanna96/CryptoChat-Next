@@ -16,8 +16,9 @@ SET search_path = pg_catalog, public, pg_temp;
 
 -- Policy, in hours so that daylight saving time cannot change a deadline:
 --   168  unread limit from service acceptance
---    24  lifetime after the earliest valid read, and the automatic retry window
---   192  longest local window (a read just before 168 keeps 24 more hours)
+--   168  lifetime after the earliest valid read
+--    24  automatic retry window
+--   336  longest local window (a read just before 168 keeps 168 more hours)
 --   5 minutes of tolerated clock skew.
 CREATE FUNCTION public.t(hours numeric) RETURNS timestamptz LANGUAGE sql STABLE
 SET search_path = pg_catalog, public, pg_temp AS $$
@@ -64,10 +65,10 @@ CREATE TABLE public.threads (
 INSERT INTO threads VALUES ('ab', 'a', 'b'), ('ac', 'a', 'c');
 
 -- While a payload exists the row holds the sender, indicator and envelope. A read-based
--- deadline is the earliest read plus 24 hours, so no separate read time is stored.
+-- deadline is the earliest read plus 168 hours, so no separate read time is stored.
 -- Clearing ends service access for good and leaves only the ID, thread, acceptance time,
 -- deadline, whether a read set it and the cleared flag, until no installation can hold a
--- copy (acceptance plus 192 hours).
+-- copy (acceptance plus 336 hours).
 CREATE TABLE public.messages (
     id uuid PRIMARY KEY,
     thread text NOT NULL REFERENCES threads,
@@ -118,7 +119,7 @@ DECLARE
     now_ts timestamptz := service_now();
 BEGIN
     -- Acceptance ends 5 minutes before 24 hours after the attempt. Any copy lives at least
-    -- 24 hours after acceptance, so a retry or replay can never arrive after a purge.
+    -- 168 hours after acceptance, so a retry or replay can never arrive after a purge.
     IF author IS NULL OR payload IS NULL OR sent IS NULL
         OR NOT EXISTS (SELECT FROM threads WHERE id = thread_id AND author IN (first, second))
         OR now_ts < sent - interval '5 minutes'
@@ -217,18 +218,18 @@ BEGIN
     seen := least(seen, now_ts);
     IF received IS NULL OR seen < received THEN RETURN 'unseen'; END IF;
     IF late AND seen >= m.accepted + interval '168 hours' THEN RETURN 'expired'; END IF;
-    IF m.read_based AND m.deadline - interval '24 hours' <= seen THEN RETURN 'kept'; END IF;
+    IF m.read_based AND m.deadline - interval '168 hours' <= seen THEN RETURN 'kept'; END IF;
     -- Make the end of access permanent before the deadline can move later.
     IF late THEN PERFORM clear(now_ts, message_id); END IF;
     -- Show the indicator only if receipts were on continuously from before the read until
     -- now. The margin covers the tolerated device clock skew. Ties stay hidden.
     SELECT receipts AND (receipts_changed IS NULL OR receipts_changed + interval '5 minutes' < seen)
     INTO visible FROM accounts WHERE person = reader;
-    UPDATE messages SET deadline = seen + interval '24 hours', read_based = true,
+    UPDATE messages SET deadline = seen + interval '168 hours', read_based = true,
         receipt = CASE WHEN NOT late THEN coalesce(receipt, true) AND visible END
     WHERE id = message_id;
     -- A report that arrives after its own deadline conveys only expiry.
-    IF seen + interval '24 hours' <= now_ts THEN PERFORM clear(now_ts, message_id); END IF;
+    IF seen + interval '168 hours' <= now_ts THEN PERFORM clear(now_ts, message_id); END IF;
     RETURN 'recorded';
 END
 $$;
@@ -284,7 +285,7 @@ DECLARE
 BEGIN
     PERFORM FROM messages WHERE deadline <= now_ts ORDER BY id FOR UPDATE;
     payloads := clear(now_ts);
-    DELETE FROM messages WHERE accepted + interval '192 hours' <= now_ts;
+    DELETE FROM messages WHERE accepted + interval '336 hours' <= now_ts;
     GET DIAGNOSTICS records = ROW_COUNT;
 END
 $$;

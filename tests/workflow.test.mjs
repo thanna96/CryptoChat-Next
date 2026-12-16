@@ -22,6 +22,15 @@ test('mandatory jobs and steps cannot opt out of gate enforcement', () => {
   assert.equal(mandatory({ 'continue-on-error': true }), false);
 });
 
+test('the source job checks Expo compatibility after the frozen install without prompting', () => {
+  const commands = ci.jobs.quality.steps.map((step) => step.run);
+  const install = commands.findIndex((run) => run?.startsWith('npm ci '));
+  const check = commands.indexOf(
+    'CI=1 npm exec --no --workspace @cryptochat/client -- expo install --check',
+  );
+  assert.ok(install >= 0 && check > install);
+});
+
 test('all pull requests and main pushes run one unprivileged ci-gate', () => {
   assert.deepEqual(ci.on, { pull_request: null, push: { branches: ['main'] } });
   assert.deepEqual(ci.permissions, { contents: 'read' });

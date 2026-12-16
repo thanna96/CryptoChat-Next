@@ -1,5 +1,5 @@
 import type { Conversation } from '@cryptochat/contracts';
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -12,50 +12,59 @@ import {
   type ViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { syncPanelFocus } from '../platform/viewport';
 import { Dialogs, type Sheet } from '../components/Dialogs';
 import { Inbox } from '../components/Inbox';
 import { Rail } from '../components/Rail';
 import { Thread, type ThreadTool } from '../components/Thread';
 import { colors, Icon, shared } from '../components/ui';
 import { createDemo, reduceDemo, type Filter } from '../features/demo';
-import { focusDraft, restoreFocus, useShortcuts } from '../platform/keyboard';
+import { focusThread, restoreFocus, useFocusOnRemoval, useShortcuts } from '../platform/keyboard';
 
 export default function Home() {
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const compact = width < 820 || width / fontScale < 720;
   const [demo, dispatch] = useReducer(reduceDemo, undefined, () => createDemo(Date.now()));
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useState<{ id: string; preserveFocus?: boolean } | null>(null);
   const [query, search] = useState('');
   const [filter, setFilter] = useState<Filter>('All');
   const [sheet, show] = useState<Sheet | null>(null);
   const [tool, setTool] = useState<ThreadTool>(null);
+  useEffect(syncPanelFocus, [width, height, tool?.type]);
   const current =
-    demo.conversations.find((c) => c.id === (selected ?? 'maya')) ?? demo.conversations[0]!;
+    demo.conversations.find((c) => c.id === (selected?.id ?? 'maya')) ?? demo.conversations[0]!;
+  const threadHeader = useRef<ViewInstance>(null);
   const composer = useRef<TextInputInstance>(null);
   const searchBox = useRef<TextInputInstance>(null);
+  const reconnectButton = useFocusOnRemoval(compact && !selected ? searchBox : threadHeader);
   const rows = useRef(new Map<string, ViewInstance>());
   const backTo = useRef<string | null>(null);
-  const enterAfterDialog = useRef(false);
+  const previousView = useRef({ selected, sheet });
 
   function open(person: Conversation) {
-    enterAfterDialog.current = sheet !== null;
     setTool(null);
-    select(person.id);
+    // Reopening the same person after a sample match is a new selection too.
+    select({ id: person.id });
     show(null);
     dispatch({ type: 'open', id: person.id });
-    if (!compact && selected === person.id) focusDraft(composer.current);
   }
-
-  useLayoutEffect(() => {
-    if (selected && !compact) focusDraft(composer.current);
-  }, [selected, compact]);
 
   // A closing dialog restores its trigger after layout. Move focus after its cleanup.
   useEffect(() => {
-    if (sheet || !enterAfterDialog.current) return;
-    enterAfterDialog.current = false;
-    if (!compact) focusDraft(composer.current);
-  }, [sheet, compact]);
+    const last = previousView.current;
+    previousView.current = { selected, sheet };
+    if (sheet) return;
+    if (!selected) {
+      // A resize can remove the dialog trigger. Leave any restored focus alone.
+      if (last.sheet) focusThread(rows.current.get(current.id) ?? searchBox.current, true);
+      return;
+    }
+    const draft = compact ? null : composer.current;
+    focusThread(
+      draft ?? threadHeader.current,
+      last.selected === selected || selected.preserveFocus,
+    );
+  }, [selected, compact, sheet, current.id]);
 
   function back() {
     setTool(null);
@@ -89,7 +98,7 @@ export default function Home() {
     () => {
       if (tool) {
         setTool(null);
-        focusDraft(composer.current);
+        focusThread(composer.current);
       } else if (compact && selected) back();
       else if (query) search('');
       else focusRow(current.id);
@@ -129,6 +138,7 @@ export default function Home() {
                 Simulating offline
               </Text>
               <Pressable
+                ref={reconnectButton}
                 accessibilityRole="button"
                 accessibilityLabel="Reconnect demo"
                 onPress={() => dispatch({ type: 'connection' })}
@@ -170,18 +180,29 @@ export default function Home() {
               </View>
             )}
             {(!compact || selected) && (
-              <Thread
+              <View
                 key={current.id}
-                person={current}
-                compact={compact}
-                demo={demo}
-                dispatch={dispatch}
-                show={show}
-                back={back}
-                input={composer}
-                tool={tool}
-                setTool={setTool}
-              />
+                style={shared.flex}
+                // When narrowing, keep the default chat only if the user entered it.
+                onFocus={
+                  Platform.OS === 'web' && !selected
+                    ? () => select({ id: current.id, preserveFocus: true })
+                    : undefined
+                }
+              >
+                <Thread
+                  person={current}
+                  compact={compact}
+                  demo={demo}
+                  dispatch={dispatch}
+                  show={show}
+                  back={back}
+                  headerRef={threadHeader}
+                  input={composer}
+                  tool={tool}
+                  setTool={setTool}
+                />
+              </View>
             )}
           </View>
         </View>

@@ -240,8 +240,13 @@ export class LiveEngine {
   /** Removes local data now, then reloads so the crypto store can be removed before use. */
   async wipe(notice: string) {
     const storeName = this.state.account?.storeName ?? null;
+    const session = this.session;
+    this.session = null;
     this.stop();
     this.deps.wipe.set({ storeName, notice });
+    if (session) await session.close().catch(() => {});
+    // The adapter records the store and deletes it on the next load (`reload_required`).
+    if (storeName) await this.deps.port.destroy(storeName).catch(() => {});
     this.set({
       phase: 'signed-out',
       notice,

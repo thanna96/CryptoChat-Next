@@ -14,9 +14,20 @@ globalThis.advance = function (records, input, phase) {
   // This fixture trusts the service timestamp supplied by the operator.
   const asOf = input.sync?.asOf ?? guard.now;
   if (!Number.isSafeInteger(asOf)) throw new Error('Invalid service time');
+  // The high-water mark is the latest local or service time seen. A device clock
+  // more than the tolerated skew behind it has been set back, so elapsed time is
+  // unknown. Hold the copy without showing it until a service time arrives.
+  const skew = 300;
+  const trusted = input.sync?.asOf !== undefined;
+  if (trusted) delete guard.held;
+  else if (input.now < guard.now - skew) guard.held = true;
   const now = Math.max(input.now, guard.now, asOf);
   guard.now = now;
   if (input.sync) guard.indicators = input.sync.indicators;
+  if (guard.parked) {
+    copy ??= guard.parked;
+    delete guard.parked;
+  }
 
   // The first pass only filters the copy to render. It cannot consume reports.
   // The second pass returns all pending expiry metadata, even for retired IDs.
@@ -80,10 +91,27 @@ globalThis.advance = function (records, input, phase) {
 
   // The adapter first filters and renders. Only a visible recipient label
   // in an active thread can initiate a read. Never queue a public indicator.
-  if (copy && copy.read == null && phase === 'visible' && input.view === 'recipient') {
+  if (
+    copy &&
+    copy.read == null &&
+    !guard.held &&
+    phase === 'visible' &&
+    input.view === 'recipient'
+  ) {
     copy.read = now;
     copy.pending = true;
     if (input.sync && guard.indicators) events.indicator = now;
+  }
+  // A clock more than the tolerated skew ahead of the service would report a
+  // future read that the service refuses. Report the service time instead. The
+  // local deadline can only become earlier.
+  const future = (at) => trusted && at > input.sync.asOf + skew;
+  if (copy?.pending && future(copy.read)) {
+    copy.read = input.sync.asOf;
+    if (events.indicator) events.indicator = copy.read;
+  }
+  for (const marker of Object.values(guard.retired)) {
+    if (future(marker.pendingAt)) marker.pendingAt = input.sync.asOf;
   }
   if (copy?.pending && report && delivered(copy.id, copy.read)) delete copy.pending;
   // A reconnect may itself retire the copy. Keep only the unsent read
@@ -95,6 +123,10 @@ globalThis.advance = function (records, input, phase) {
     }
   }
   if (expiry.length) events.expiry = expiry;
+  if (guard.held) {
+    if (copy) guard.parked = copy;
+    return { records: { guard }, events, held: true };
+  }
   return copy
     ? { records: { guard, copy }, events, deadline: deadline(copy) }
     : { records: { guard }, events };

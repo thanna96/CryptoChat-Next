@@ -1050,3 +1050,206 @@ test('a restored backup fails closed and keeps the payload until the backup is d
   rmSync(backup);
   assert.equal(existsSync(backup), false);
 });
+
+// Untrusted time. The operator clock is a single value. These cases step it back and
+// forward and check that nothing that ended can reopen and no ID can be accepted again.
+const ms = (value) => `t(0) + ${value} * interval '1 millisecond'`;
+const minute = 60000;
+const hourMs = 60 * minute;
+
+test('a service clock stepped back cannot reopen access, purge or acceptance', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const unread = uuid7(0, 1);
+  const seen = uuid7(0, 2);
+  assert.equal(await send(sender, unread, 'ab', 'unread'), 't');
+  assert.equal(await send(sender, seen, 'ab', 'seen'), 't');
+  db.at(1);
+  assert.deepEqual(await inbox(reader), [unread, seen].sort());
+  assert.equal(await read(reader, seen, 1), 'recorded');
+
+  // An accidental forward step ends both, without a purge. The correction goes back.
+  db.at(201);
+  assert.deepEqual(await inbox(reader), []);
+  assert.deepEqual(await status(sender), []);
+  db.at(2);
+  assert.equal(db.sql('SELECT hours(service_now())'), '201');
+  assert.deepEqual(await inbox(reader), []);
+  assert.deepEqual(await status(sender), []);
+  assert.deepEqual(
+    await sync(sender, [seen, unread]),
+    [`${seen}|169|t|f`, `${unread}|168|f|f`].sort(),
+  );
+
+  // A purge during a step past hour 336 deleted both records. Stepping back must not
+  // let the original IDs be accepted again inside their old acceptance window.
+  db.at(401);
+  assert.equal(db.sql('SELECT * FROM purge()'), '2|2');
+  db.at(3);
+  assert.equal(await send(sender, unread, 'ab', 'unread'), 'f');
+  assert.equal(await send(sender, seen, 'ab', 'seen'), 'f');
+  assert.deepEqual(await inbox(reader), []);
+  assert.equal(db.sql('SELECT count(*) FROM messages'), '0');
+  // The operator clock is visible, so an alert can report how far it lags.
+  assert.equal(db.sql('SELECT hours(latest) - hours(now) FROM clock'), '398');
+});
+
+test('a backward step still lengthens a running window by the step in real time', async (t) => {
+  // Flagged, not fixed: the service has no independent elapsed time.
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const m = uuid7(0, 1);
+  assert.equal(await send(sender, m, 'ab', 'lengthened'), 't');
+  db.at(1);
+  await inbox(reader);
+  assert.equal(await read(reader, m, 1), 'recorded');
+  db.at(10);
+  // At real hour 10 the operator clock is set back five hours and stays five hours slow.
+  db.at(5);
+  assert.equal(db.sql('SELECT hours(service_now())'), '10');
+  assert.deepEqual(await inbox(reader), [m]);
+  // Real hour 173.9: the read was 172.9 hours ago, yet the service still serves the copy.
+  db.at(168.9);
+  assert.deepEqual(await inbox(reader), [m]);
+  assert.equal(db.row(m, 'hours(deadline)'), '169');
+  db.at(169);
+  assert.deepEqual(await inbox(reader), []);
+});
+
+test('a forward step ends access early for good and refuses sends while ahead', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const seen = uuid7(0, 1);
+  const unread = uuid7(0, 2);
+  assert.equal(await send(sender, seen, 'ab', 'seen'), 't');
+  assert.equal(await send(sender, unread, 'ab', 'unread'), 't');
+  db.at(0.5);
+  await inbox(reader);
+  assert.equal(await read(reader, seen, 0.5), 'recorded');
+  // At real hour 1 the operator clock jumps to hour 170, past both deadlines.
+  db.at(170);
+  assert.deepEqual(await inbox(reader), []);
+  assert.equal(await send(sender, uuid7(1, 3), 'ab', 'ahead'), 'f');
+  db.at(1);
+  // The correction cannot reopen either copy.
+  assert.deepEqual(await inbox(reader), []);
+  assert.deepEqual(await status(sender), []);
+  assert.equal(await send(sender, uuid7(1, 4), 'ab', 'held'), 'f');
+  // Sends resume once the attempt time is within 23 h 55 min of the held service time.
+  db.at(147);
+  const resumed = uuid7(147, 5);
+  assert.equal(await send(sender, resumed, 'ab', 'resumed'), 't');
+  // Accepted at service hour 170 while the real time was 147: its unread limit is 23 hours
+  // later in real time than it would have been without the step.
+  assert.equal(db.row(resumed, 'hours(accepted), hours(deadline)'), '170|338');
+});
+
+test('read reports from devices five minutes ahead or behind meet both deadlines exactly', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const ids = Array.from({ length: 6 }, (_, i) => uuid7(0, i + 1));
+  for (const id of ids) assert.equal(await send(sender, id, 'ab', id), 't');
+  db.at(10);
+  await inbox(reader);
+  const [before, at, after, fast, slow, slowAt] = ids;
+  // A clock ahead by just under, exactly and just over five minutes.
+  assert.equal(
+    await read(reader, before, "t(10) + interval '5 minutes' - interval '1 microsecond'"),
+    'recorded',
+  );
+  assert.equal(await read(reader, at, "t(10) + interval '5 minutes'"), 'recorded');
+  assert.equal(await read(reader, after, "t(10) + interval '5 minutes 1 microsecond'"), 'future');
+  for (const id of [before, at]) assert.equal(db.row(id, 'hours(deadline)'), '178');
+  assert.equal(db.row(after, 'hours(deadline), read_based'), '168|f');
+
+  // A device five minutes fast reads at its 168 h minus 1 µs, at service 167 h 55 min.
+  db.at("t(168) - interval '5 minutes 1 microsecond'");
+  assert.equal(await read(reader, fast, "t(168) - interval '1 microsecond'"), 'recorded');
+  assert.equal(
+    db.row(fast, "deadline = t(336) - interval '5 minutes 1 microsecond', cleared"),
+    't|f',
+  );
+  // A device five minutes slow reads at its 168 h minus 1 µs and at its 168 h. Both
+  // reports arrive after the unread limit. The first conveys expiry only.
+  db.at("t(168) + interval '5 minutes'");
+  assert.equal(await read(reader, slow, "t(168) - interval '1 microsecond'"), 'recorded');
+  assert.equal(await read(reader, slowAt, 168), 'expired');
+  assert.equal(
+    db.row(slow, "deadline = t(336) - interval '1 microsecond', cleared, receipt IS NULL"),
+    't|t|t',
+  );
+  assert.equal(db.row(slowAt, 'hours(deadline), cleared'), '168|f');
+  assert.deepEqual(await inbox(reader), [before, at, fast].sort());
+});
+
+// The retry-window comparison. Device skew is device time minus service time. The
+// ID carries the device time of the first attempt. `first` is a send that reaches the
+// service for the first time on the last automatic retry. `repeat` retries, after a
+// lost reply, an ID the service accepted five minutes before its attempt time and that
+// was read at once, which gives the earliest possible clear.
+const retryCases = {
+  current: [
+    [-5, 'f', 'f', 10],
+    [0, 'f', 'f', 5],
+    [5, 't', 't', 0],
+  ],
+  'client-cutoff': [
+    [-5, 't', 't', 0],
+    [0, 't', 't', 0],
+    [5, 't', 't', 0],
+  ],
+  'service-window': [
+    [-5, 't', 't', 0],
+    [0, 't', 't', 0],
+    [5, 't', 't', 0],
+  ],
+};
+
+test('the retry-window options compared at five minutes of skew either way', async (t) => {
+  await import('../client-expiry/retry.js');
+  const { retryDecision, retryWindows } = globalThis;
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  let base = 0;
+  let serial = 0;
+  const table = [];
+  for (const [option, skews] of Object.entries(retryCases)) {
+    db.sql(`UPDATE retry_policy SET choice = '${option}'`);
+    const { client, service } = retryWindows[option];
+    for (const [skewMinutes, first, repeat, gap] of skews) {
+      const skew = skewMinutes * minute;
+      base += 30 * hourMs;
+      db.at(ms(base));
+      // The repeated ID was attempted on a clock five minutes fast and accepted at once.
+      const attempted = base + 5 * minute;
+      const repeated = uuid7(attempted / hourMs, ++serial);
+      assert.equal(await send(sender, repeated, 'ab', 'repeat'), 't');
+      await inbox(reader);
+      assert.equal(await read(reader, repeated, ms(base)), 'recorded');
+
+      // Never delivered before: the attempt is stamped with the skewed device clock.
+      const attempt = base + skew;
+      const fresh = uuid7(attempt / hourMs, ++serial);
+      const last = attempt + client - 1;
+      assert.equal(retryDecision(attempt, last, last, option), 'retry');
+      assert.equal(retryDecision(attempt, last + 1, last + 1, option), 'confirm');
+      db.at(ms(last - skew));
+      const label = `${option} at ${skewMinutes} min`;
+      assert.equal(await send(sender, fresh, 'ab', 'fresh'), first, label + ' first');
+      const lastRepeat = attempted + client - 1;
+      db.at(ms(lastRepeat - skew));
+      assert.equal(await send(sender, repeated, 'ab', 'repeat'), repeat, label + ' repeat');
+      // Even the earliest clear is still days away, so every refusal is the window alone.
+      assert.equal(db.row(repeated, 'cleared, deadline > service_now()'), 'f|t');
+      const refused = Math.max(0, client - skew - service);
+      assert.equal(refused / minute, gap, label + ' gap');
+      table.push(`${label}: last retry ${(client - skew) / minute} min, gap ${gap} min`);
+    }
+  }
+  t.diagnostic(table.join('; '));
+});

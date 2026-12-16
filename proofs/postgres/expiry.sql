@@ -63,20 +63,23 @@ CREATE TABLE public.threads (
 );
 INSERT INTO threads VALUES ('ab', 'a', 'b'), ('ac', 'a', 'c');
 
--- While a payload exists the row holds the sender, read state and envelope. Purging at
--- the deadline leaves only the ID, thread, acceptance time, deadline and whether a read
--- set it, until no installation can hold a copy (acceptance plus 192 hours).
+-- While a payload exists the row holds the sender, indicator and envelope. A read-based
+-- deadline is the earliest read plus 24 hours, so no separate read time is stored.
+-- Clearing ends service access for good and leaves only the ID, thread, acceptance time,
+-- deadline, whether a read set it and the cleared flag, until no installation can hold a
+-- copy (acceptance plus 192 hours).
 CREATE TABLE public.messages (
     id uuid PRIMARY KEY,
     thread text NOT NULL REFERENCES threads,
     accepted timestamptz NOT NULL,
     deadline timestamptz NOT NULL,
     read_based boolean NOT NULL DEFAULT false,
+    cleared boolean NOT NULL DEFAULT false,
     sender text REFERENCES accounts,
-    read_at timestamptz,
     receipt boolean,
     envelope bytea,
-    CHECK ((envelope IS NULL) = (sender IS NULL))
+    CHECK ((envelope IS NULL) = cleared AND (sender IS NULL) = cleared),
+    CHECK (NOT cleared OR receipt IS NULL)
 );
 CREATE TABLE public.copies (
     message uuid REFERENCES messages ON DELETE CASCADE,
@@ -126,9 +129,9 @@ BEGIN
     VALUES (message_id, thread_id, now_ts, now_ts + interval '168 hours', author, payload)
     ON CONFLICT DO NOTHING;
     IF NOT FOUND THEN
-        -- Acknowledge an identical retry without replacing the stored envelope.
+        -- Acknowledge a retry of identical bytes without replacing the stored envelope.
         RETURN EXISTS (SELECT FROM messages WHERE id = message_id AND thread = thread_id
-            AND sender = author AND now_ts < deadline);
+            AND sender = author AND envelope = payload AND NOT cleared AND now_ts < deadline);
     END IF;
     INSERT INTO copies (message, device)
     SELECT message_id, i.device FROM installations i JOIN threads th ON i.person IN (th.first, th.second)
@@ -137,9 +140,32 @@ BEGIN
 END
 $$;
 
+-- Ends service access to rows whose deadline has passed, for good. Drops the payload,
+-- sender and indicator, and the copies that cannot support a later read report: unfetched
+-- copies, the sender's copies and every copy once a read-based deadline has passed. A
+-- recipient installation's first fetch time stays until the record is deleted while the
+-- deadline is still the unread limit, so that an offline read before that limit can still
+-- be reported. Callers hold the row locks. Clients cannot call this.
+CREATE FUNCTION public.clear(through timestamptz, target uuid DEFAULT NULL) RETURNS integer
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+    changed integer;
+BEGIN
+    DELETE FROM copies c USING messages m, installations i
+    WHERE m.id = c.message AND i.device = c.device AND m.deadline <= through
+        AND (target IS NULL OR m.id = target)
+        AND (m.read_based OR c.fetched IS NULL OR i.person = m.sender);
+    UPDATE messages SET cleared = true, sender = NULL, receipt = NULL, envelope = NULL
+    WHERE deadline <= through AND NOT cleared AND (target IS NULL OR id = target);
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    RETURN changed;
+END
+$$;
+
 -- Background delivery. Fetching never counts as a read.
 CREATE FUNCTION public.inbox()
-RETURNS TABLE (id uuid, accepted timestamptz, deadline timestamptz, envelope bytea)
+RETURNS TABLE (id uuid, accepted timestamptz, deadline timestamptz, read_based boolean,
+    envelope bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 #variable_conflict use_column
 DECLARE
@@ -149,12 +175,15 @@ BEGIN
     RETURN QUERY
     UPDATE copies c SET fetched = coalesce(c.fetched, now_ts)
     FROM messages m
-    WHERE c.device = session_user AND m.id = c.message AND now_ts < m.deadline
-    RETURNING m.id, m.accepted, m.deadline, m.envelope;
+    WHERE c.device = session_user AND m.id = c.message AND NOT m.cleared AND now_ts < m.deadline
+    RETURNING m.id, m.accepted, m.deadline, m.read_based, m.envelope;
 END
 $$;
 
 -- The client reports when the message was first visible in the active conversation.
+-- A report can arrive after service access ended, while the record remains. It then
+-- conveys only expiry: it can move the shared deadline but never restores access, copies
+-- or an indicator.
 CREATE FUNCTION public.report_read(message_id uuid, seen timestamptz, surface text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -162,6 +191,7 @@ DECLARE
     m messages;
     received timestamptz;
     now_ts timestamptz;
+    late boolean;
     visible boolean;
 BEGIN
     IF reader IS NULL OR seen IS NULL THEN RETURN 'denied'; END IF;
@@ -171,29 +201,44 @@ BEGIN
     IF m.id IS NULL OR NOT EXISTS (
         SELECT FROM threads WHERE id = m.thread AND reader IN (first, second)
     ) THEN RETURN 'denied'; END IF;
-    IF now_ts >= m.deadline THEN RETURN 'expired'; END IF;
+    -- Service access ends at the deadline whether or not a purge has run.
+    late := m.cleared OR now_ts >= m.deadline;
     SELECT fetched INTO received FROM copies WHERE message = message_id AND device = session_user;
-    IF NOT FOUND THEN RETURN 'denied'; END IF;
+    IF NOT FOUND THEN RETURN CASE WHEN late THEN 'expired' ELSE 'denied' END; END IF;
+    -- After a read-based deadline nobody can hold a copy. After the unread limit only a
+    -- recipient installation that fetched its copy can report an earlier read.
+    IF late AND (m.read_based AND now_ts >= m.deadline OR m.sender = reader OR received IS NULL)
+    THEN
+        RETURN 'expired';
+    END IF;
     -- The sender's installations, previews, notifications and imports never start the clock.
     IF m.sender = reader OR surface IS DISTINCT FROM 'thread' THEN RETURN 'ignored'; END IF;
     IF seen > now_ts + interval '5 minutes' THEN RETURN 'future'; END IF;
     seen := least(seen, now_ts);
     IF received IS NULL OR seen < received THEN RETURN 'unseen'; END IF;
-    IF m.read_at <= seen THEN RETURN 'kept'; END IF;
-    -- Hide the indicator unless receipts were on continuously from the read until now.
-    SELECT receipts AND receipts_changed <= seen INTO visible FROM accounts WHERE person = reader;
-    UPDATE messages SET read_at = seen, deadline = seen + interval '24 hours', read_based = true,
-        receipt = coalesce(receipt, true) AND visible
+    IF late AND seen >= m.accepted + interval '168 hours' THEN RETURN 'expired'; END IF;
+    IF m.read_based AND m.deadline - interval '24 hours' <= seen THEN RETURN 'kept'; END IF;
+    -- Make the end of access permanent before the deadline can move later.
+    IF late THEN PERFORM clear(now_ts, message_id); END IF;
+    -- Show the indicator only if receipts were on continuously from before the read until
+    -- now. The margin covers the tolerated device clock skew. Ties stay hidden.
+    SELECT receipts AND receipts_changed + interval '5 minutes' < seen INTO visible
+    FROM accounts WHERE person = reader;
+    UPDATE messages SET deadline = seen + interval '24 hours', read_based = true,
+        receipt = CASE WHEN NOT late THEN coalesce(receipt, true) AND visible END
     WHERE id = message_id;
+    -- A report that arrives after its own deadline conveys only expiry.
+    IF seen + interval '24 hours' <= now_ts THEN PERFORM clear(now_ts, message_id); END IF;
     RETURN 'recorded';
 END
 $$;
 
--- Deadlines, including those of purged payloads, for IDs a client already holds.
+-- Deadlines, including those of cleared rows, for IDs a client already holds. A cleared
+-- row tells clients without their own eligible read not to extend a local deadline.
 CREATE FUNCTION public.sync(ids uuid[])
-RETURNS TABLE (id uuid, deadline timestamptz, read_based boolean)
+RETURNS TABLE (id uuid, deadline timestamptz, read_based boolean, cleared boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-    SELECT m.id, m.deadline, m.read_based FROM messages m JOIN threads th ON th.id = m.thread
+    SELECT m.id, m.deadline, m.read_based, m.cleared FROM messages m JOIN threads th ON th.id = m.thread
     WHERE m.id = ANY(ids) AND caller() IN (th.first, th.second) ORDER BY m.id;
 $$;
 
@@ -201,7 +246,7 @@ $$;
 CREATE FUNCTION public.status() RETURNS TABLE (id uuid, state text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
     SELECT id, CASE WHEN receipt THEN 'read' ELSE 'sent' END FROM messages
-    WHERE sender = caller() AND service_now() < deadline ORDER BY id;
+    WHERE sender = caller() AND NOT cleared AND service_now() < deadline ORDER BY id;
 $$;
 
 CREATE FUNCTION public.set_receipts(visible boolean) RETURNS boolean
@@ -225,7 +270,7 @@ BEGIN
     INSERT INTO copies (message, device)
     SELECT m.id, new_device FROM messages m JOIN threads th ON th.id = m.thread
     JOIN installations i ON i.device = new_device AND i.person IN (th.first, th.second)
-    WHERE service_now() < m.deadline;
+    WHERE NOT m.cleared AND service_now() < m.deadline;
     GET DIAGNOSTICS queued = ROW_COUNT;
     RETURN queued;
 END
@@ -238,17 +283,15 @@ DECLARE
     now_ts timestamptz := service_now();
 BEGIN
     PERFORM FROM messages WHERE deadline <= now_ts ORDER BY id FOR UPDATE;
-    DELETE FROM copies c USING messages m WHERE m.id = c.message AND m.deadline <= now_ts;
-    UPDATE messages SET sender = NULL, read_at = NULL, receipt = NULL, envelope = NULL
-    WHERE deadline <= now_ts AND envelope IS NOT NULL;
-    GET DIAGNOSTICS payloads = ROW_COUNT;
+    payloads := clear(now_ts);
     DELETE FROM messages WHERE accepted + interval '192 hours' <= now_ts;
     GET DIAGNOSTICS records = ROW_COUNT;
 END
 $$;
 
 -- Operator: a snapshot cannot know about reads, purges or removals after it was taken.
--- Reopen it without payloads or pending copies. Remaining deadlines can only shorten.
+-- Reopen it with every row cleared and no copies, so nothing in it can be linked, fetched
+-- or read again. Remaining deadlines can only shorten.
 CREATE FUNCTION public.reopen_after_restore(restored_at timestamptz) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -256,8 +299,8 @@ DECLARE
 BEGIN
     UPDATE clock SET now = greatest(now, restored_at);
     DELETE FROM copies;
-    UPDATE messages SET sender = NULL, read_at = NULL, receipt = NULL, envelope = NULL
-    WHERE envelope IS NOT NULL;
+    UPDATE messages SET cleared = true, sender = NULL, receipt = NULL, envelope = NULL
+    WHERE NOT cleared;
     GET DIAGNOSTICS dropped = ROW_COUNT;
     PERFORM purge();
     RETURN dropped;

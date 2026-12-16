@@ -36,54 +36,87 @@ const read = (connection, id, time, surface = 'thread') =>
 const list = (text) => (text === '' ? [] : text.split('\n'));
 const inbox = async (connection) => list(await connection('SELECT id FROM inbox() ORDER BY id'));
 const rows = async (connection) =>
-  list(await connection('SELECT id, hours(accepted), hours(deadline) FROM inbox() ORDER BY id'));
+  list(
+    await connection(
+      'SELECT id, hours(accepted), hours(deadline), read_based FROM inbox() ORDER BY id',
+    ),
+  );
 const sync = async (connection, ids) =>
   list(
     await connection(
-      `SELECT id, hours(deadline), read_based FROM sync(ARRAY['${ids.join("','")}']::uuid[])`,
+      `SELECT id, hours(deadline), read_based, cleared
+       FROM sync(ARRAY['${ids.join("','")}']::uuid[])`,
     ),
   );
 const status = async (connection) => list(await connection('SELECT id, state FROM status()'));
 
 // Reference reconciliation for one installation's local copies. A real client must
 // enforce the same rules in protected platform storage, which this proof does not cover.
+// Each copy keeps the shared deadline with its basis. An unread deadline can be replaced
+// once by a read-based one, unless the service already cleared the row and this
+// installation has no read of its own before the unread limit. After that, deadlines only
+// shorten. A copy this installation displayed before the unread limit keeps 24 hours from
+// its own read, capped by any read-based shared deadline.
 class Store {
   items = new Map();
+  // Local reads not yet reported: only an ID and a time, kept after the text is retired.
+  pending = new Map();
   receive(lines) {
     for (const line of lines) {
-      const [id, accepted, deadline] = line.split('|');
+      const [id, accepted, deadline, basis] = line.split('|');
       if (this.items.has(id)) continue;
-      this.items.set(id, { accepted: +accepted, known: +deadline, limit: Infinity });
+      this.items.set(id, { accepted: +accepted, shared: +deadline, readBased: basis === 't' });
     }
   }
   readLocally(id, hours) {
     const item = this.items.get(id);
-    item.read ??= hours;
+    if (item.read !== undefined || hours >= this.deadline(item)) return;
+    item.read = hours;
+    this.pending.set(id, hours);
   }
-  // IDs the service no longer reports are deleted. Server deadlines can only shorten.
-  reconcile(lines) {
+  ownWindow(item) {
+    return item.read !== undefined && item.read < item.accepted + 168 ? item.read + 24 : undefined;
+  }
+  // IDs the service no longer reports are deleted, along with any pending report.
+  reconcile(lines, now) {
+    this.visible(now);
     const known = new Map(lines.map((line) => [line.split('|')[0], line.split('|')]));
+    for (const id of this.pending.keys()) if (!known.has(id)) this.pending.delete(id);
     for (const [id, item] of this.items) {
       const update = known.get(id);
       if (!update) {
         this.items.delete(id);
         continue;
       }
-      item.known = Math.min(item.known, +update[1]);
-      if (update[2] === 't') item.limit = Math.min(item.limit, +update[1]);
+      const [deadline, readBased, cleared] = [+update[1], update[2] === 't', update[3] === 't'];
+      if (readBased && !item.readBased) {
+        const extend = !cleared || this.ownWindow(item) !== undefined;
+        item.shared = extend ? deadline : Math.min(item.shared, deadline);
+        item.readBased = true;
+      } else if (readBased || !item.readBased) {
+        // A restored unread deadline never replaces a read-based one already learned.
+        item.shared = Math.min(item.shared, deadline);
+      }
     }
+    this.visible(now);
   }
   deadline(item) {
-    // A read seen before the unread limit keeps its own 24 hours, unless an earlier
-    // read elsewhere has already set a shorter shared deadline.
-    if (item.read !== undefined && item.read < item.accepted + 168) {
-      return Math.min(item.read + 24, item.limit);
-    }
-    return item.known;
+    const own = this.ownWindow(item);
+    if (own === undefined) return item.shared;
+    return item.readBased ? Math.min(own, item.shared) : own;
   }
   visible(now) {
     for (const [id, item] of this.items) if (now >= this.deadline(item)) this.items.delete(id);
     return [...this.items.keys()].sort();
+  }
+  // Send pending reads. Every answer is final, so each is reported once.
+  async report(connection) {
+    const answers = [];
+    for (const [id, hours] of this.pending) {
+      answers.push(await read(connection, id, hours));
+      this.pending.delete(id);
+    }
+    return answers;
   }
 }
 
@@ -135,7 +168,12 @@ test('only an eligible recipient installation reading in the conversation starts
   for (const table of ['messages', 'copies', 'clock', 'accounts', 'installations']) {
     assert.equal(db.sql(`SELECT has_table_privilege('b_phone', '${table}', 'SELECT')`), 'f');
   }
-  for (const operator of ['purge()', 'link(name)', 'reopen_after_restore(timestamptz)']) {
+  for (const operator of [
+    'purge()',
+    'link(name)',
+    'reopen_after_restore(timestamptz)',
+    'clear(timestamptz,uuid)',
+  ]) {
     assert.equal(db.sql(`SELECT has_function_privilege('b_phone', '${operator}', 'EXECUTE')`), 'f');
   }
   assert.equal(await read(outsider, m, 0), 'denied');
@@ -158,13 +196,13 @@ test('only an eligible recipient installation reading in the conversation starts
   await reader('BEGIN ISOLATION LEVEL REPEATABLE READ');
   assert.equal(await read(reader, m, 1), 'denied');
   await reader('COMMIT');
-  assert.equal(db.row(m, 'read_at IS NULL, hours(deadline)'), 't|168');
+  assert.equal(db.row(m, 'read_based, hours(deadline)'), 'f|168');
   assert.deepEqual(await status(sender), [`${m}|sent`]);
 
   // A device clock up to five minutes fast is clamped to service time. Beyond that it fails.
   assert.equal(await read(reader, m, "t(1) + interval '5 minutes 1 second'"), 'future');
   assert.equal(await read(reader, m, "t(1) + interval '4 minutes'"), 'recorded');
-  assert.equal(db.row(m, 'hours(read_at), hours(deadline), read_based'), '1|25|t');
+  assert.equal(db.row(m, 'hours(deadline), read_based, receipt'), '25|t|t');
   assert.equal(await read(reader, m, 1), 'kept');
   db.at(2);
   assert.equal(await read(reader, m, 2), 'kept');
@@ -197,9 +235,12 @@ test('access ends exactly at each deadline even when the purge runs late', async
   const visible = async () => Promise.all(devices.map((device) => inbox(device)));
   db.at("t(34) - interval '1 microsecond'");
   assert.deepEqual(await visible(), Array(3).fill([unread, seen]));
-  db.at(34);
-  assert.deepEqual(await visible(), Array(3).fill([unread]));
-  assert.equal(await read(reader, seen, 33), 'expired');
+  for (const time of [34, "t(34) + interval '1 microsecond'"]) {
+    db.at(time);
+    assert.deepEqual(await visible(), Array(3).fill([unread]));
+    assert.deepEqual(await status(sender), [`${unread}|sent`]);
+    assert.equal(await read(reader, seen, 9), 'expired');
+  }
   db.at("t(168) - interval '1 microsecond'");
   assert.deepEqual(await visible(), Array(3).fill([unread]));
   assert.deepEqual(await status(sender), [`${unread}|sent`]);
@@ -207,7 +248,9 @@ test('access ends exactly at each deadline even when the purge runs late', async
     db.at(time);
     assert.deepEqual(await visible(), [[], [], []]);
     assert.deepEqual(await status(sender), []);
-    assert.equal(await read(reader, unread, 167.5), 'expired');
+    // A read at the unread limit itself is too late, and the sender's reports stay too late.
+    assert.equal(await read(reader, unread, 168), 'expired');
+    assert.equal(await read(sender, unread, 167), 'expired');
   }
 
   // Expired text is unreachable but still stored until the purge runs.
@@ -215,12 +258,20 @@ test('access ends exactly at each deadline even when the purge runs late', async
   assert.deepEqual(await visible(), [[], [], []]);
   assert.equal(db.sql('SELECT count(*) FROM messages WHERE envelope IS NOT NULL'), '2');
   assert.equal(db.sql('SELECT * FROM purge()'), '2|0');
-  assert.equal(db.sql('SELECT count(*) FROM copies'), '0');
-  assert.deepEqual(await sync(reader, [seen, unread]), [`${seen}|34|t`, `${unread}|168|f`].sort());
+  // Only the recipient's fetch of the unread message remains, for a late read report.
+  assert.equal(
+    db.sql('SELECT message, device, hours(fetched) FROM copies'),
+    `${unread}|b_phone|10`,
+  );
+  assert.deepEqual(
+    await sync(reader, [seen, unread]),
+    [`${seen}|34|t|t`, `${unread}|168|f|t`].sort(),
+  );
   db.at("t(192) - interval '1 microsecond'");
   assert.equal(db.sql('SELECT * FROM purge()'), '0|0');
   db.at(192);
   assert.equal(db.sql('SELECT * FROM purge()'), '0|2');
+  assert.equal(db.sql('SELECT count(*) FROM copies'), '0');
   assert.deepEqual(await sync(reader, [seen, unread]), []);
 });
 
@@ -247,13 +298,19 @@ test('a first read at day six hour 23 extends every copy only when observed in t
   // A device read offline at hour 166 and reconnected 90 minutes later, before the limit.
   db.at(167.5);
   assert.equal(await read(reader, delayed, 166), 'recorded');
+  // Reported after the limit, before the purge: the read counts for expiry only.
   db.at(168.5);
-  assert.equal(await read(reader, late, 167), 'expired');
+  assert.equal(await read(reader, late, 167), 'recorded');
   for (const device of [sender, companion, reader]) {
     assert.deepEqual(await inbox(device), [online, delayed].sort());
   }
-  assert.equal(db.row(late, 'read_at IS NULL, hours(deadline)'), 't|168');
-  assert.equal(db.sql('SELECT * FROM purge()'), '1|0');
+  assert.deepEqual(await status(sender), [`${online}|read`, `${delayed}|read`].sort());
+  assert.equal(
+    db.row(late, 'hours(deadline), read_based, cleared, envelope IS NULL, receipt IS NULL'),
+    '191|t|t|t|t',
+  );
+  assert.equal(await send(sender, late, 'ab', 'late'), 'f');
+  assert.equal(db.sql('SELECT * FROM purge()'), '0|0');
 
   db.at("t(190) - interval '1 microsecond'");
   assert.deepEqual(await inbox(companion), [online, delayed].sort());
@@ -265,7 +322,7 @@ test('a first read at day six hour 23 extends every copy only when observed in t
   for (const device of [sender, companion, reader]) assert.deepEqual(await inbox(device), []);
   assert.equal(db.sql('SELECT * FROM purge()'), '2|0');
   assert.deepEqual(await sync(sender, [online, delayed, late]), [
-    ...[`${online}|191|t`, `${delayed}|190|t`, `${late}|168|f`].sort(),
+    ...[`${online}|191|t|t`, `${delayed}|190|t|t`, `${late}|191|t|t`].sort(),
   ]);
 });
 
@@ -285,20 +342,24 @@ test('an offline read at day six hour 23 keeps its own window after the service 
   readerStore.readLocally(m, 167);
   db.at(168);
   assert.equal(db.sql('SELECT * FROM purge()'), '1|0');
-  senderStore.reconcile(await sync(sender, [m]));
+  senderStore.reconcile(await sync(sender, [m]), 168);
   assert.deepEqual(senderStore.visible(168), []);
 
+  // The late report sets the shared deadline but restores no access.
   db.at(170);
-  assert.equal(await read(reader, m, 167), 'expired');
+  assert.deepEqual(await readerStore.report(reader), ['recorded']);
   assert.equal(
-    db.row(m, 'envelope IS NULL, read_at IS NULL, hours(deadline), read_based'),
-    't|t|168|f',
+    db.row(m, 'envelope IS NULL, cleared, receipt IS NULL, hours(deadline), read_based'),
+    't|t|t|191|t',
   );
   assert.deepEqual(await inbox(reader), []);
   assert.deepEqual(await inbox(sender), []);
   assert.deepEqual(await status(sender), []);
   assert.equal(await send(sender, m, 'ab', 'offline'), 'f');
-  readerStore.reconcile(await sync(reader, [m]));
+  assert.equal(db.sql("SELECT link('b_web')"), '0');
+  senderStore.reconcile(await sync(sender, [m]), 170);
+  assert.deepEqual(senderStore.visible(170), []);
+  readerStore.reconcile(await sync(reader, [m]), 170);
   assert.deepEqual(readerStore.visible(170), [m]);
   assert.deepEqual(readerStore.visible(190.99), [m]);
   assert.deepEqual(readerStore.visible(191), []);
@@ -307,6 +368,205 @@ test('an offline read at day six hour 23 keeps its own window after the service 
   db.at(192);
   assert.equal(db.sql('SELECT * FROM purge()'), '0|1');
   assert.deepEqual(await sync(reader, [m]), []);
+});
+
+test('two offline final-hour reads reported after the purge keep only local copies', async (t) => {
+  for (const phoneFirst of [true, false]) {
+    const db = setup(t);
+    const sender = db.connect('a_phone');
+    const companion = db.connect('a_web');
+    const phone = db.connect('b_phone');
+    const browser = db.connect('b_web');
+    const m = uuid7(0, 1);
+    assert.equal(db.sql("SELECT link('b_web')"), '0');
+    assert.equal(await send(sender, m, 'ab', 'final-hour'), 't');
+    db.at(1);
+    const [senderStore, companionStore, phoneStore, browserStore] = [1, 2, 3, 4].map(
+      () => new Store(),
+    );
+    senderStore.receive(await rows(sender));
+    companionStore.receive(await rows(companion));
+    phoneStore.receive(await rows(phone));
+    browserStore.receive(await rows(browser));
+
+    // Both recipient installations show the message while offline in the final hours.
+    browserStore.readLocally(m, 166);
+    phoneStore.readLocally(m, 167);
+    db.at(168);
+    assert.equal(db.sql('SELECT * FROM purge()'), '1|0');
+    senderStore.reconcile(await sync(sender, [m]), 168);
+    assert.deepEqual(senderStore.visible(168), []);
+    // Bounded eligibility metadata: the recipients' first fetch times, and nothing else.
+    assert.equal(
+      db.sql('SELECT device, hours(fetched) FROM copies ORDER BY device'),
+      'b_phone|1\nb_web|1',
+    );
+    assert.equal(db.row(m, 'cleared, read_based, hours(deadline)'), 't|f|168');
+
+    db.at(169);
+    const [first, second] = phoneFirst
+      ? [
+          [phoneStore, phone],
+          [browserStore, browser],
+        ]
+      : [
+          [browserStore, browser],
+          [phoneStore, phone],
+        ];
+    assert.deepEqual(await first[0].report(first[1]), ['recorded']);
+    assert.deepEqual(await second[0].report(second[1]), [phoneFirst ? 'recorded' : 'kept']);
+    assert.equal(
+      db.row(
+        m,
+        'hours(deadline), read_based, cleared, envelope IS NULL, sender IS NULL, receipt IS NULL',
+      ),
+      '190|t|t|t|t|t',
+    );
+    for (const connection of [sender, companion, phone, browser]) {
+      assert.deepEqual(await inbox(connection), []);
+      assert.deepEqual(await status(connection), []);
+    }
+    assert.equal(await send(companion, m, 'ab', 'final-hour'), 'f');
+    assert.equal(db.sql('SELECT count(*) FROM copies WHERE fetched IS NULL'), '0');
+
+    // Both readers shorten to the earliest read. Nobody else extends past hour 168,
+    // including a companion that was offline and one whose clock lags.
+    const lines = await sync(phone, [m]);
+    assert.deepEqual(lines, [`${m}|190|t|t`]);
+    for (const store of [senderStore, companionStore, phoneStore, browserStore]) {
+      store.reconcile(lines, 169);
+    }
+    const lagging = new Store();
+    lagging.receive([`${m}|0|168|f`]);
+    lagging.reconcile(lines, 167.95);
+    assert.deepEqual(lagging.visible(167.95), [m]);
+    assert.deepEqual(lagging.visible(168), []);
+    assert.deepEqual(senderStore.visible(169), []);
+    assert.deepEqual(companionStore.visible(169), []);
+    for (const store of [phoneStore, browserStore]) {
+      assert.deepEqual(store.visible(190 - 1e-9), [m]);
+      assert.deepEqual(store.visible(190), []);
+    }
+
+    db.at(190);
+    assert.equal(await read(phone, m, 165), 'expired');
+    assert.equal(db.sql('SELECT * FROM purge()'), '0|0');
+    assert.equal(db.sql('SELECT count(*) FROM copies'), '0');
+    db.at(192);
+    assert.equal(db.sql('SELECT * FROM purge()'), '0|1');
+    assert.deepEqual(await sync(phone, [m]), []);
+  }
+});
+
+test('a recipient that retired its text still reports an earlier read as expiry only', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const phone = db.connect('b_phone');
+  const browser = db.connect('b_web');
+  const m = uuid7(0, 1);
+  assert.equal(db.sql("SELECT link('b_web')"), '0');
+  assert.equal(await send(sender, m, 'ab', 'retired'), 't');
+  db.at(0.5);
+  const [senderStore, phoneStore, browserStore] = [1, 2, 3].map(() => new Store());
+  senderStore.receive(await rows(sender));
+  phoneStore.receive(await rows(phone));
+  browserStore.receive(await rows(browser));
+
+  // The phone shows the message offline at hour 1 and retires the text at hour 25.
+  phoneStore.readLocally(m, 1);
+  assert.deepEqual(phoneStore.visible(25 - 1e-9), [m]);
+  assert.deepEqual(phoneStore.visible(25), []);
+  assert.deepEqual([...phoneStore.pending], [[m, 1]]);
+
+  db.at(30);
+  assert.deepEqual(await inbox(browser), [m]);
+  assert.deepEqual(await status(sender), [`${m}|sent`]);
+  assert.deepEqual(await phoneStore.report(phone), ['recorded']);
+  assert.equal(
+    db.row(m, 'hours(deadline), read_based, cleared, envelope IS NULL, receipt IS NULL'),
+    '25|t|t|t|t',
+  );
+  assert.equal(db.sql('SELECT count(*) FROM copies'), '0');
+  assert.deepEqual(await status(sender), []);
+  assert.deepEqual(await inbox(browser), []);
+  assert.equal(await read(browser, m, 29), 'expired');
+  for (const [store, connection] of [
+    [senderStore, sender],
+    [browserStore, browser],
+  ]) {
+    store.reconcile(await sync(connection, [m]), 30);
+    assert.deepEqual(store.visible(30), []);
+  }
+});
+
+test('local copies keep the basis of imported and synchronized deadlines', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const phone = db.connect('b_phone');
+  const early = uuid7(0, 1);
+  const final = uuid7(0, 2);
+  assert.equal(await send(sender, early, 'ab', 'early'), 't');
+  assert.equal(await send(sender, final, 'ab', 'final'), 't');
+  db.at(1);
+  const senderStore = new Store();
+  senderStore.receive(await rows(sender));
+  await inbox(phone);
+  assert.equal(await read(phone, early, 1), 'recorded');
+
+  // A browser linked later imports the read-based deadline. Its own later read cannot
+  // extend it.
+  db.at(2);
+  assert.equal(db.sql("SELECT link('b_web')"), '2');
+  const browser = db.connect('b_web');
+  const browserStore = new Store();
+  const imported = await rows(browser);
+  assert.deepEqual(imported, [`${early}|0|25|t`, `${final}|0|168|f`].sort());
+  browserStore.receive(imported);
+  browserStore.readLocally(early, 20);
+  assert.deepEqual(browserStore.visible(25 - 1e-9), [early, final].sort());
+  assert.deepEqual(browserStore.visible(25), [final]);
+
+  // A sender that learns of an in-time read at hour 167 keeps its copy until 191.
+  db.at(167);
+  assert.equal(await read(phone, final, 167), 'recorded');
+  db.at(167.5);
+  senderStore.reconcile(await sync(sender, [early, final]), 167.5);
+  browserStore.reconcile(await sync(browser, [final]), 167.5);
+  for (const store of [senderStore, browserStore]) {
+    assert.deepEqual(store.visible(191 - 1e-9), [final]);
+    assert.deepEqual(store.visible(191), []);
+  }
+});
+
+test('an indicator stays hidden for reads near a setting change', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const phone = db.connect('b_phone');
+  const browser = db.connect('b_web');
+  const ids = [1, 2, 3, 4].map((serial) => uuid7(0, serial));
+  for (const id of ids) assert.equal(await send(sender, id, 'ab', id), 't');
+  db.sql("SELECT link('b_web')");
+  db.at(1);
+  await inbox(phone);
+  const shown = async () => Object.fromEntries((await status(sender)).map((x) => x.split('|')));
+
+  // Off at hour 2. The phone reads offline at hour 3, when the browser turns them on.
+  db.at(2);
+  assert.equal(await browser('SELECT set_receipts(false)'), 't');
+  db.at(3);
+  assert.equal(await browser('SELECT set_receipts(true)'), 't');
+  db.at(4);
+  assert.equal(await read(phone, ids[0], 3), 'recorded');
+  // A device clock may run five minutes fast, so a read reported up to five minutes
+  // after the change may have happened before it.
+  assert.equal(await read(phone, ids[1], 3 + 5 / 60), 'recorded');
+  assert.equal(await read(phone, ids[2], "t(3) + interval '5 minutes 1 millisecond'"), 'recorded');
+  assert.deepEqual(await shown(), {
+    [ids[0]]: 'sent',
+    [ids[1]]: 'sent',
+    [ids[2]]: 'read',
+    [ids[3]]: 'sent',
+  });
 });
 
 test('concurrent reads keep the earliest and a late earlier read only shortens', async (t) => {
@@ -352,11 +612,13 @@ test('concurrent reads keep the earliest and a late earlier read only shortens',
   db.at(116);
   assert.deepEqual(await inbox(browser), []);
   assert.equal(browserStore.visible(116).includes(ids[2]), true);
-  browserStore.reconcile(await sync(browser, ids));
-  phoneStore.reconcile(await sync(phone, ids));
+  browserStore.reconcile(await sync(browser, ids), 116);
+  phoneStore.reconcile(await sync(phone, ids), 116);
   assert.deepEqual(browserStore.visible(116), []);
   assert.deepEqual(phoneStore.visible(116), []);
-  assert.equal(db.sql('SELECT * FROM purge()'), '4|0');
+  // The report at hour 105 of a read at hour 80 already cleared that row.
+  assert.equal(db.row(ids[3], 'cleared, receipt IS NULL'), 't|t');
+  assert.equal(db.sql('SELECT * FROM purge()'), '3|0');
 });
 
 test('restarts preserve committed deadlines and lose an uncommitted read', async (t) => {
@@ -432,7 +694,7 @@ test('hidden indicators still synchronize expiry without later disclosure', asyn
   assert.equal((await shown())[ids[1]], 'sent');
 
   // Expiry still synchronizes. The sender can derive the hidden read time from it.
-  assert.deepEqual(await sync(sender, [ids[1], ids[4]]), [`${ids[1]}|36|t`, `${ids[4]}|33|t`]);
+  assert.deepEqual(await sync(sender, [ids[1], ids[4]]), [`${ids[1]}|36|t|f`, `${ids[4]}|33|t|f`]);
   db.at(33);
   assert.deepEqual(await inbox(sender), ids.slice(1, 4).sort());
   db.at(36);
@@ -509,10 +771,7 @@ test('an idle single-message thread removes payload, then record, then stored by
 
   // Purged from the database view. The old row version and WAL still hold the bytes.
   assert.equal(db.sql('SELECT * FROM purge()'), '1|0');
-  assert.equal(
-    db.row(m, 'envelope IS NULL, sender IS NULL, read_at IS NULL, receipt IS NULL'),
-    't|t|t|t',
-  );
+  assert.equal(db.row(m, 'envelope IS NULL, sender IS NULL, cleared, receipt IS NULL'), 't|t|t|t');
   assert.equal(
     db.sql("SELECT count(*) FROM messages WHERE envelope IS NOT NULL OR thread = 'ab'"),
     '0',
@@ -543,7 +802,7 @@ test('an idle single-message thread removes payload, then record, then stored by
 
   // The identifier and deadline outlast the payload until no local window can remain.
   db.at("t(192) - interval '1 microsecond'");
-  assert.deepEqual(await sync(recipient, [m]), [`${m}|168|f`]);
+  assert.deepEqual(await sync(recipient, [m]), [`${m}|168|f|t`]);
   db.at(192);
   assert.equal(db.sql('SELECT * FROM purge()'), '0|1');
   assert.equal(db.sql('SELECT count(*) FROM messages'), '0');
@@ -558,7 +817,8 @@ test('retries and replays cannot resurrect a message after a purge', async (t) =
   const m = uuid7(0, 1);
   assert.equal(await send(sender, m, 'ab', 'original'), 't');
   db.at(10);
-  assert.equal(await send(companion, m, 'ab', 'changed'), 't');
+  assert.equal(await send(companion, m, 'ab', 'changed'), 'f');
+  assert.equal(await send(companion, m, 'ab', 'original'), 't');
   assert.equal(await send(reader, m, 'ab', 'original'), 'f');
   assert.equal(await send(sender, m, 'ac', 'original'), 'f');
   assert.equal(db.row(m, "convert_from(envelope, 'UTF8')"), marker('original'));
@@ -612,7 +872,7 @@ test('a restored backup fails closed and keeps the payload until the backup is d
   db.at(60);
   assert.equal(await read(reader, m, 60), 'recorded');
   readerStore.readLocally(m, 60);
-  senderStore.reconcile(await sync(sender, [m]));
+  senderStore.reconcile(await sync(sender, [m]), 60);
   db.at(90);
   assert.equal(db.sql('SELECT * FROM purge()'), '1|0');
 
@@ -638,11 +898,29 @@ test('a restored backup fails closed and keeps the payload until the backup is d
     db.sql('SELECT count(*) FROM messages WHERE envelope IS NOT NULL', 'operator', 'restored'),
     '0',
   );
+  // Nothing in the reopened snapshot can be linked, fetched or read again.
+  assert.equal(db.sql("SELECT link('b_web')", 'operator', 'restored'), '0');
+  const browser = db.connect('b_web', 'restored');
+  assert.deepEqual(await inbox(browser), []);
+  assert.equal(await read(naive, m, 99), 'expired');
+  assert.equal(await read(browser, m, 99), 'expired');
+  assert.equal(await send(db.connect('a_web', 'restored'), m, 'ab', 'backup'), 'f');
+  assert.equal(
+    db.sql(
+      `SELECT hours(deadline), read_based, cleared, receipt IS NULL FROM messages
+       WHERE id = '${m}'`,
+      'operator',
+      'restored',
+    ),
+    '168|f|t|t',
+  );
   // Clients keep the shorter deadline they already learned. Restored metadata cannot
   // extend it. A client that missed the read before the restore never learns hour 84.
   const restoredSync = await sync(naive, [m]);
-  assert.deepEqual(restoredSync, [`${m}|168|f`]);
-  for (const store of [readerStore, senderStore, companionStore]) store.reconcile(restoredSync);
+  assert.deepEqual(restoredSync, [`${m}|168|f|t`]);
+  for (const store of [readerStore, senderStore, companionStore]) {
+    store.reconcile(restoredSync, 100);
+  }
   assert.deepEqual(readerStore.visible(100), []);
   assert.deepEqual(senderStore.visible(100), []);
   assert.deepEqual(companionStore.visible(100), [m]);

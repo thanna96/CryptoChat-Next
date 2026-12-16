@@ -12,9 +12,9 @@ test('a final-hour read keeps its deadline without marking an unread import as r
   assert.deepEqual(exported, [unread, late]);
   for (const delta of [0, 1]) {
     assert.deepEqual(selectHistory(exported, copies, 168 * hour + delta), [late]);
-    assert.deepEqual(selectHistory(exported, copies, 191 * hour + delta), []);
+    assert.deepEqual(selectHistory(exported, copies, 335 * hour + delta), []);
   }
-  assert.deepEqual(selectHistory(exported, copies, 191 * hour - 1), [late]);
+  assert.deepEqual(selectHistory(exported, copies, 335 * hour - 1), [late]);
   assert.equal(unread.read, null);
 });
 

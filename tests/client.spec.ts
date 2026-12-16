@@ -366,9 +366,9 @@ test('filters, favorites, read labels and expiry details respond to changes', as
   await page.getByRole('switch', { name: 'Read indicators' }).click();
   await closeDialog(page);
   await expect(messages(page).getByText('Read', { exact: true })).toHaveCount(0);
-  await button(page, /24h after read/).click();
+  await button(page, /7d after read/).click();
   await expect(dialog(page).getByText(/seven days/)).toBeVisible();
-  await expect(dialog(page).getByText(/23h 55m remaining/)).toBeVisible();
+  await expect(dialog(page).getByText(/6d 23h remaining/)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
 });

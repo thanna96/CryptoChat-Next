@@ -11,7 +11,7 @@ export function verifyReturn({ sequence, instance, blank, frame, previous, copy,
   // cannot demonstrate that the expiry policy removed the message.
   assert.deepEqual(blank, { instance, sequence, body: '', preview: '', copy: previous });
   if (previous && !copy) {
-    assert.deepEqual(frame.retired[previous.id], { until: previous.accepted + 8 * 86400 });
+    assert.deepEqual(frame.retired[previous.id], { until: previous.accepted + 14 * 86400 });
   }
   assert.equal(frame.firstBlank, true);
   assert.equal(frame.activation.trusted, true);

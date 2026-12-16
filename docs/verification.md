@@ -15,13 +15,25 @@ npm run verify
 npm run export:ios
 npm ls --all
 npm audit --audit-level=high
-npm exec --no --workspace @cryptochat/client -- expo install --check
+CI=1 npm exec --no --workspace @cryptochat/client -- expo install --check
 npm run dev
 ```
 
 On Linux, install the browser libraries with Playwright's `--with-deps` option if needed. Stop Expo with Ctrl+C after testing. A local development server may use a live reload connection. The browser tests use the static export to allow only local static assets and reject new requests or sockets throughout each interaction, including startup and reload.
 
+The source job runs [Expo version validation](https://docs.expo.dev/more/expo-cli/#version-validation) after the frozen install. `CI=1` makes an incompatible version fail the check without prompting for changes. For a dependency PR, run the same command on its branch and review any differences against the installed SDK. An export can succeed with a React or React Native version outside those recommendations. Review Node types and packages outside Expo's compatibility list separately.
+
 The root pins the same fingerprint package as the client to keep npm’s dependency tree consistent. The dependency override limits the `minimatch` update to the Expo fingerprint tool. Recheck its upstream dependency, audit, both exports and the clean install before changing or removing the override. Track [the glob pattern advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [the escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4).
+
+## Isolated database proofs
+
+The source job also runs the [PostgreSQL experiments](../proofs/postgres/README.md). With PostgreSQL 16 server binaries on the path and a non-root account, repeat them locally from the repository root.
+
+```sh
+node --test --test-concurrency=1 proofs/postgres/*.test.mjs
+```
+
+Each test uses its own disposable cluster with a private Unix socket. Leave any existing database untouched. The demo and its regular test commands do not require PostgreSQL.
 
 ## Test matrix
 

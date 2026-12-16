@@ -1,5 +1,5 @@
 import type { Conversation } from '@cryptochat/contracts';
-import type { Ref } from 'react';
+import type { RefObject } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -19,7 +19,7 @@ type Props = {
   compact: boolean;
   query: string;
   filter: Filter;
-  searchRef: Ref<TextInputInstance>;
+  searchRef: RefObject<TextInputInstance | null>;
   rowRef: (id: string, element: ViewInstance | null) => void;
   open: (thread: Conversation) => void;
   onSearch: (text: string) => void;

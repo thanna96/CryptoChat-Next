@@ -1,6 +1,12 @@
 import portraits from '../../assets/portraits.jpg';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { ComponentProps, PropsWithChildren, Ref } from 'react';
+import {
+  useRef,
+  type ComponentProps,
+  type PropsWithChildren,
+  type Ref,
+  type RefObject,
+} from 'react';
 import {
   Image,
   Pressable,
@@ -11,6 +17,7 @@ import {
   type ViewInstance,
   type TextInputInstance,
 } from 'react-native';
+import { useFocusOnRemoval } from '../platform/keyboard';
 
 export const colors = {
   ink: '#152C2B',
@@ -141,19 +148,24 @@ export function Search({
   onChange,
   placeholder,
   inputRef,
+  returnFocusRef,
   onClose,
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
-  inputRef?: Ref<TextInputInstance>;
+  inputRef?: RefObject<TextInputInstance | null>;
+  returnFocusRef?: RefObject<ViewInstance | null>;
   onClose?: () => void;
 }) {
+  const localInput = useRef<TextInputInstance>(null);
+  const input = inputRef ?? localInput;
+  const dismissButton = useFocusOnRemoval(returnFocusRef ?? input);
   return (
     <View style={styles.search}>
       <Icon name="search-outline" size={19} />
       <TextInput
-        ref={inputRef}
+        ref={input}
         accessibilityLabel={placeholder}
         placeholder={placeholder}
         value={value}
@@ -168,6 +180,7 @@ export function Search({
         <Tool
           label={onClose ? 'Close search' : 'Clear search'}
           icon="close-outline"
+          buttonRef={dismissButton}
           onPress={() => {
             onChange('');
             onClose?.();

@@ -1,5 +1,5 @@
 import type { Conversation } from '@cryptochat/contracts';
-import { useRef, type Dispatch, type RefObject } from 'react';
+import { useRef, type Dispatch, type Ref, type RefObject } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -8,8 +8,10 @@ import {
   type TextInputInstance,
   useWindowDimensions,
   View,
+  type ViewInstance,
 } from 'react-native';
 import type { Action, Demo } from '../features/demo';
+import { focusNewSearch } from '../platform/keyboard';
 import { Composer } from './Composer';
 import type { Sheet } from './Dialogs';
 import { Messages } from './Messages';
@@ -24,6 +26,7 @@ type Props = {
   dispatch: Dispatch<Action>;
   show: (sheet: Sheet) => void;
   back: () => void;
+  headerRef: Ref<ViewInstance>;
   input: RefObject<TextInputInstance | null>;
   tool: ThreadTool;
   setTool: (tool: ThreadTool) => void;
@@ -36,6 +39,7 @@ export function Thread({
   dispatch,
   show,
   back,
+  headerRef,
   input,
   tool,
   setTool,
@@ -46,12 +50,14 @@ export function Thread({
   const searching = tool?.type === 'search';
   const query = searching ? tool.query : '';
   const search = useRef<TextInputInstance>(null);
+  const searchButton = useRef<ViewInstance>(null);
   const { id } = person;
   return (
     <View id="chat-thread" style={[shared.flex, styles.panel]}>
       <View style={[shared.row, styles.header, compact && styles.smallHeader]}>
         {compact && <Tool label="Back to chats" icon="chevron-back" size={25} onPress={back} />}
         <Pressable
+          ref={headerRef}
           accessibilityRole="button"
           accessibilityHint="Chat details"
           onPress={() => show('details')}
@@ -97,9 +103,10 @@ export function Thread({
           <Tool
             label="Search this chat"
             icon="search-outline"
+            buttonRef={searchButton}
             onPress={() => {
               setTool(searching ? null : { type: 'search', query: '' });
-              if (!searching) requestAnimationFrame(() => search.current?.focus());
+              if (!searching) focusNewSearch(search);
             }}
           />
         )}
@@ -114,6 +121,7 @@ export function Thread({
             value={query}
             onChange={(value) => setTool({ type: 'search', query: value })}
             placeholder="Search this conversation"
+            returnFocusRef={searchButton}
             onClose={() => setTool(null)}
           />
         </View>

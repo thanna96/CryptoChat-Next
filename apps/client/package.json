@@ -7,14 +7,17 @@
   "scripts": {
     "web": "expo start --web --localhost",
     "ios": "expo start --ios --localhost",
-    "export:web": "expo export --platform web --output-dir dist/web",
-    "export:ios": "expo export --platform ios --output-dir dist/ios"
+    "export:web": "node scripts/vendor-crypto.mjs --clean && expo export --platform web --output-dir dist/web",
+    "export:ios": "expo export --platform ios --output-dir dist/ios",
+    "web:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo start --web --localhost",
+    "export:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo export --platform web --output-dir dist/live"
   },
   "dependencies": {
     "@cryptochat/contracts": "0.0.0",
     "@cryptochat/fixtures": "0.0.0",
     "@expo/metro-runtime": "58.0.19",
     "@expo/vector-icons": "15.1.1",
+    "@matrix-org/matrix-sdk-crypto-wasm": "18.9.2",
     "expo": "58.1.4",
     "expo-constants": "58.0.16",
     "expo-font": "58.0.12",

@@ -1,0 +1,444 @@
+import { randomInt, timingSafeEqual } from 'node:crypto';
+import {
+  limits,
+  usernamePattern,
+  type Enrollment,
+  type InstallationKind,
+  type InstallationSummary,
+  type Me,
+  type SignInGrant,
+} from '@cryptochat/contracts/live';
+import {
+  cryptoDeviceId,
+  cryptoUserId,
+  keyed,
+  newId,
+  sha256,
+  token,
+  write,
+  type Context,
+  type Writer,
+} from './context.ts';
+import type { Tx } from './db.ts';
+import { ApiFailure, fail, object, text, uuid } from './http.ts';
+
+export type Caller = {
+  accountId: string;
+  installationId: string;
+  generation: number;
+  userId: string;
+  deviceId: string;
+};
+
+type InstallationRow = {
+  id: string;
+  account_id: string;
+  kind: InstallationKind;
+  generation: number;
+  status: 'active' | 'retired';
+  enrolled_at: number;
+  device_id: string;
+};
+
+export const summary = (row: InstallationRow): InstallationSummary => ({
+  installationId: row.id,
+  kind: row.kind,
+  generation: row.generation,
+  enrolledAt: row.enrolled_at,
+});
+
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function normalizeEmail(value: unknown): string {
+  if (typeof value !== 'string') throw fail('invalid_request', 'Expected an email address.');
+  const email = value.trim().toLowerCase();
+  if (email.length > 254 || !emailPattern.test(email)) {
+    throw fail('invalid_request', 'Expected an email address.');
+  }
+  return email;
+}
+
+const sameText = (a: string, b: string) => {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+};
+
+// --- Sign-in -----------------------------------------------------------------------------------
+
+export async function requestCode(context: Context, body: unknown, client: string) {
+  const email = normalizeEmail(object(body).email);
+  const emailHash = keyed(context.secret, 'email:' + email);
+  context.limiter.take('code', 'email:' + emailHash);
+  context.limiter.take('code', 'client:' + client);
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const now = context.clock.now();
+  await write(context, async ({ tx }) => {
+    // A new code replaces every earlier one for the address.
+    await tx.query('update sign_in_codes set used = true where email_hash = $1 and not used', [
+      emailHash,
+    ]);
+    await tx.query(
+      'insert into sign_in_codes (email_hash, code_hash, expires_at, created_at) values ($1, $2, $3, $4)',
+      [emailHash, keyed(context.secret, emailHash + ':' + code), now + limits.codeSeconds, now],
+    );
+    await tx.query('delete from sign_in_codes where expires_at < $1', [now - 86_400]);
+  });
+  // The same answer whether or not an account exists. Codes never reach the log.
+  if (context.mail) context.mail.deliver({ to: email, code, at: now });
+  return {};
+}
+
+const maxCodeAttempts = 5;
+
+export async function verifyCode(context: Context, body: unknown): Promise<SignInGrant> {
+  const input = object(body);
+  const email = normalizeEmail(input.email);
+  const code = typeof input.code === 'string' ? input.code.trim() : '';
+  const emailHash = keyed(context.secret, 'email:' + email);
+  context.limiter.take('verify', emailHash);
+  const outcome = await write(context, async ({ tx, now }) => {
+    const { rows } = await tx.query<{
+      id: number;
+      code_hash: string;
+      attempts: number;
+    }>(
+      `select id, code_hash, attempts from sign_in_codes
+       where email_hash = $1 and not used and expires_at > $2
+       order by id desc limit 1 for update`,
+      [emailHash, now],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const matches =
+      /^\d{6}$/.test(code) &&
+      sameText(row.code_hash, keyed(context.secret, emailHash + ':' + code));
+    if (!matches) {
+      await tx.query(
+        'update sign_in_codes set attempts = attempts + 1, used = attempts + 1 >= $2 where id = $1',
+        [row.id, maxCodeAttempts],
+      );
+      return null;
+    }
+    await tx.query('update sign_in_codes set used = true where id = $1', [row.id]);
+    // The account row holds the address. It has no username until the person picks one.
+    await tx.query(
+      `insert into accounts (id, email, email_hash, created_at) values ($1, $2, $3, $4)
+       on conflict (email_hash) do nothing`,
+      [newId(), email, emailHash, now],
+    );
+    const account = await tx.query<{ id: string; username: string | null }>(
+      'select id, username from accounts where email_hash = $1',
+      [emailHash],
+    );
+    const { id, username } = account.rows[0]!;
+    const grant = token();
+    const expiresAt = now + limits.codeSeconds;
+    await tx.query('insert into grants (token_hash, account_id, expires_at) values ($1, $2, $3)', [
+      sha256(grant),
+      id,
+      expiresAt,
+    ]);
+    await tx.query('delete from grants where expires_at < $1', [now]);
+    const installation = await activeInstallation(tx, id);
+    return {
+      grant,
+      expiresAt,
+      account: username ? { username } : null,
+      installation: installation ? summary(installation) : null,
+    } satisfies SignInGrant;
+  });
+  if (!outcome) throw fail('code_invalid', 'That code is not valid. Request a new one if needed.');
+  return outcome;
+}
+
+async function grantAccount(tx: Tx, grant: unknown, now: number, lock = false) {
+  const value = text(grant, 'a grant');
+  const { rows } = await tx.query<{ account_id: string; expires_at: number }>(
+    'select account_id, expires_at from grants where token_hash = $1',
+    [sha256(value)],
+  );
+  const row = rows[0];
+  if (!row || row.expires_at <= now) throw fail('grant_expired', 'Sign in again.');
+  const account = await tx.query<{ id: string; username: string | null; generation: number }>(
+    `select id, username, generation from accounts where id = $1 ${lock ? 'for update' : ''}`,
+    [row.account_id],
+  );
+  if (!account.rows[0]) throw fail('grant_expired', 'Sign in again.');
+  return account.rows[0];
+}
+
+async function activeInstallation(tx: Tx, accountId: string) {
+  const { rows } = await tx.query<InstallationRow>(
+    "select * from installations where account_id = $1 and status = 'active'",
+    [accountId],
+  );
+  return rows[0] ?? null;
+}
+
+export async function createAccount(context: Context, body: unknown) {
+  const input = object(body);
+  const username = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
+  if (!usernamePattern.test(username)) {
+    throw fail('username_invalid', 'Use 3 to 20 lowercase letters, digits or underscores.');
+  }
+  return write(context, async ({ tx, now }) => {
+    const account = await grantAccount(tx, input.grant, now, true);
+    if (account.username) throw fail('conflict', 'This account already has a username.');
+    const taken = await tx.query('select 1 from accounts where username = $1', [username]);
+    if (taken.rowCount) throw fail('username_taken', 'That username is taken.');
+    await tx.query('update accounts set username = $2 where id = $1', [account.id, username]);
+    return { username };
+  });
+}
+
+// --- Enrollment and replacement ----------------------------------------------------------------
+
+export async function enroll(context: Context, body: unknown): Promise<Enrollment> {
+  const input = object(body);
+  const requestId = uuid(input.requestId, 'requestId');
+  const kind = input.kind;
+  if (kind !== 'browser' && kind !== 'iphone') {
+    throw fail('invalid_request', 'Expected kind browser or iphone.');
+  }
+  let replace: { installationId: string; generation: number } | null = null;
+  if (input.replace !== undefined && input.replace !== null) {
+    const named = object(input.replace);
+    if (named.acknowledgeReset !== true) {
+      throw fail('invalid_request', 'A replacement must acknowledge the reset.');
+    }
+    if (typeof named.generation !== 'number' || !Number.isSafeInteger(named.generation)) {
+      throw fail('invalid_request', 'Expected the current generation.');
+    }
+    replace = {
+      installationId: uuid(named.installationId, 'installationId'),
+      generation: named.generation,
+    };
+  }
+  return write(context, async (writer) => {
+    const { tx, now } = writer;
+    // The account row lock orders every enrollment and replacement for the account.
+    const account = await grantAccount(tx, input.grant, now, true);
+    if (!account.username) throw fail('invalid_request', 'Pick a username first.');
+    const session = token();
+    const repeat = await tx.query<InstallationRow>(
+      'select * from installations where account_id = $1 and request_id = $2',
+      [account.id, requestId],
+    );
+    if (repeat.rows[0]) {
+      const original = repeat.rows[0];
+      if (original.status !== 'active') {
+        const current = await activeInstallation(tx, account.id);
+        throw new ApiFailure('replacement_stale', 'That installation was replaced.', {
+          installation: current ? summary(current) : undefined,
+        });
+      }
+      await tx.query(
+        'insert into sessions (token_hash, installation_id, created_at) values ($1, $2, $3)',
+        [sha256(session), original.id, now],
+      );
+      return enrollment(account, original, session, original.generation > 1);
+    }
+    const current = await activeInstallation(tx, account.id);
+    if (current) {
+      if (!replace) {
+        throw new ApiFailure('installation_active', 'Another installation is active.', {
+          installation: summary(current),
+        });
+      }
+      if (replace.installationId !== current.id || replace.generation !== current.generation) {
+        throw new ApiFailure('replacement_stale', 'The named installation is not current.', {
+          installation: summary(current),
+        });
+      }
+      // Retire first. The partial unique index refuses a second active installation.
+      await retire(writer, current.id);
+    } else if (replace) {
+      throw fail('replacement_stale', 'The named installation is not current.');
+    }
+    const id = newId();
+    const generation = account.generation + 1;
+    await tx.query('update accounts set generation = $2 where id = $1', [account.id, generation]);
+    const { rows } = await tx.query<InstallationRow>(
+      `insert into installations (id, account_id, kind, generation, status, request_id, device_id, enrolled_at)
+       values ($1, $2, $3, $4, 'active', $5, $6, $7) returning *`,
+      [id, account.id, kind, generation, requestId, cryptoDeviceId(id), now],
+    );
+    await tx.query(
+      'insert into sessions (token_hash, installation_id, created_at) values ($1, $2, $3)',
+      [sha256(session), id, now],
+    );
+    await announceInstallation(writer, account.id);
+    return enrollment(account, rows[0]!, session, Boolean(current));
+  });
+}
+
+function enrollment(
+  account: { id: string; username: string | null },
+  row: InstallationRow,
+  session: string,
+  replaced: boolean,
+): Enrollment {
+  return {
+    session,
+    accountId: account.id,
+    username: account.username!,
+    installation: summary(row),
+    cryptoUserId: cryptoUserId(account.id),
+    cryptoDeviceId: row.device_id,
+    replaced,
+  };
+}
+
+/** Tells the account and every contact that the installation or identity changed. */
+async function announceInstallation(writer: Writer, accountId: string) {
+  const userId = cryptoUserId(accountId);
+  await writer.change(accountId, 'me');
+  await writer.change(accountId, 'keys', userId);
+  const peers = await writer.tx.query<{ peer: string }>(
+    `select case when low = $1 then high else low end as peer from conversations
+     where low = $1 or high = $1`,
+    [accountId],
+  );
+  for (const { peer } of peers.rows) {
+    await writer.change(peer, 'contacts');
+    await writer.change(peer, 'keys', userId);
+  }
+}
+
+/**
+ * Retires an installation. Everything addressed to it is deleted and never re-addressed: its
+ * undelivered envelopes (cleared), queued to-device events, device and one-time keys and the account's
+ * cross-signing keys. Every verification involving the account is cleared in both directions.
+ */
+export async function retire(writer: Writer, installationId: string) {
+  const { tx, now } = writer;
+  const { rows } = await tx.query<{ account_id: string }>(
+    `update installations set status = 'retired', retired_at = $2
+     where id = $1 and status = 'active' returning account_id`,
+    [installationId, now],
+  );
+  const accountId = rows[0]?.account_id;
+  if (!accountId) return;
+  // The payload is dropped and the row cleared so the sender learns the copy is gone.
+  const undelivered = await tx.query<{ id: string; sender_account: string }>(
+    `update messages set ciphertext = null, cleared = true, deadline = least(deadline, $2)
+     where recipient_installation = $1 and delivered_at is null and not cleared
+     returning id, sender_account`,
+    [installationId, now],
+  );
+  for (const message of undelivered.rows) {
+    await writer.change(message.sender_account, 'message', message.id);
+  }
+  await tx.query('delete from to_device where installation_id = $1', [installationId]);
+  await tx.query('delete from to_device_txns where installation_id = $1', [installationId]);
+  await tx.query('delete from device_keys where installation_id = $1', [installationId]);
+  await tx.query('delete from one_time_keys where installation_id = $1', [installationId]);
+  await tx.query('delete from fallback_keys where installation_id = $1', [installationId]);
+  await tx.query('delete from cross_signing_keys where account_id = $1', [accountId]);
+  await tx.query('delete from endorsements where signer = $1 or target = $1', [accountId]);
+  await tx.query(
+    `update conversations set low_verified_peer = 0, low_verified_own = 0,
+       high_verified_peer = 0, high_verified_own = 0, updated_at = $2
+     where low = $1 or high = $1`,
+    [accountId, now],
+  );
+  await announceInstallation(writer, accountId);
+}
+
+// --- Sessions ----------------------------------------------------------------------------------
+
+export async function authenticate(context: Context, header: string | undefined): Promise<Caller> {
+  const match = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(header ?? '');
+  if (!match) throw fail('unauthenticated', 'Sign in first.');
+  const { rows } = await context.db.query<{
+    installation_id: string;
+    account_id: string | null;
+    generation: number | null;
+    status: string | null;
+  }>(
+    `select s.installation_id, i.account_id, i.generation, i.status
+     from sessions s left join installations i on i.id = s.installation_id
+     where s.token_hash = $1`,
+    [sha256(match[1]!)],
+  );
+  const row = rows[0];
+  if (!row) throw fail('unauthenticated', 'Sign in first.');
+  if (row.status !== 'active' || !row.account_id) {
+    throw fail('installation_retired', 'This installation was replaced or signed out.');
+  }
+  return {
+    accountId: row.account_id,
+    installationId: row.installation_id,
+    generation: row.generation!,
+    userId: cryptoUserId(row.account_id),
+    deviceId: cryptoDeviceId(row.installation_id),
+  };
+}
+
+export async function me(context: Context, caller: Caller): Promise<Me> {
+  const { rows } = await context.db.query<
+    InstallationRow & { username: string; read_indicators: boolean }
+  >(
+    `select i.*, a.username, a.read_indicators from installations i
+     join accounts a on a.id = i.account_id where i.id = $1`,
+    [caller.installationId],
+  );
+  const row = rows[0];
+  if (!row || row.status !== 'active') {
+    throw fail('installation_retired', 'This installation was replaced or signed out.');
+  }
+  return {
+    accountId: caller.accountId,
+    username: row.username,
+    readIndicators: row.read_indicators,
+    installation: summary(row),
+    cryptoUserId: caller.userId,
+    cryptoDeviceId: caller.deviceId,
+    serverTime: context.clock.now(),
+  };
+}
+
+export async function setPreferences(context: Context, caller: Caller, body: unknown) {
+  const value = object(body).readIndicators;
+  if (typeof value !== 'boolean') throw fail('invalid_request', 'Expected readIndicators.');
+  await write(context, async (writer) => {
+    const { rowCount } = await writer.tx.query(
+      `update accounts set read_indicators = $2, read_indicators_changed_at = $3
+       where id = $1 and read_indicators <> $2`,
+      [caller.accountId, value, writer.now],
+    );
+    if (rowCount) await writer.change(caller.accountId, 'me');
+  });
+  return me(context, caller);
+}
+
+export async function logout(context: Context, caller: Caller) {
+  await write(context, async (writer) => {
+    await writer.tx.query('select 1 from accounts where id = $1 for update', [caller.accountId]);
+    await retire(writer, caller.installationId);
+  });
+}
+
+export async function deleteAccount(context: Context, caller: Caller) {
+  await write(context, async (writer) => {
+    const { tx } = writer;
+    await tx.query('select 1 from accounts where id = $1 for update', [caller.accountId]);
+    await retire(writer, caller.installationId);
+    const peers = await tx.query<{ peer: string }>(
+      `select case when low = $1 then high else low end as peer from conversations
+       where low = $1 or high = $1`,
+      [caller.accountId],
+    );
+    const senders = await tx.query<{ id: string; sender_account: string }>(
+      'select id, sender_account from messages where recipient_account = $1',
+      [caller.accountId],
+    );
+    for (const { peer } of peers.rows) await writer.change(peer, 'contacts');
+    for (const message of senders.rows) {
+      await writer.change(message.sender_account, 'message', message.id);
+    }
+    // Cascades remove installations, conversations, messages and keys.
+    await tx.query('delete from accounts where id = $1', [caller.accountId]);
+  });
+}

@@ -1,0 +1,199 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { extname, join, normalize, sep } from 'node:path';
+import type { ApiError, ErrorCode, InstallationSummary } from '@cryptochat/contracts/live';
+
+const statusOf: Record<ErrorCode, number> = {
+  invalid_request: 400,
+  unauthenticated: 401,
+  installation_retired: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  rate_limited: 429,
+  code_invalid: 400,
+  grant_expired: 401,
+  username_invalid: 400,
+  username_taken: 409,
+  installation_active: 409,
+  replacement_stale: 409,
+  not_verified: 403,
+  blocked: 403,
+  expired: 410,
+  too_large: 413,
+};
+
+export class ApiFailure extends Error {
+  code: ErrorCode;
+  retryAfter?: number;
+  installation?: InstallationSummary;
+  constructor(
+    code: ErrorCode,
+    message: string,
+    extra: { retryAfter?: number; installation?: InstallationSummary } = {},
+  ) {
+    super(message);
+    this.code = code;
+    this.retryAfter = extra.retryAfter;
+    this.installation = extra.installation;
+  }
+  get status() {
+    return statusOf[this.code];
+  }
+  body(): ApiError {
+    const error: ApiError['error'] = { code: this.code, message: this.message };
+    if (this.retryAfter !== undefined) error.retryAfter = this.retryAfter;
+    if (this.installation) error.installation = this.installation;
+    return { error };
+  }
+}
+
+export const fail = (code: ErrorCode, message: string) => new ApiFailure(code, message);
+
+export type Reply = { status: number; body?: unknown };
+export const reply = (status: number, body?: unknown): Reply => ({ status, body });
+
+const devOrigins = new Set(['http://localhost:8081', 'http://127.0.0.1:8081']);
+
+export function cors(request: IncomingMessage, response: ServerResponse) {
+  const origin = request.headers.origin;
+  if (origin && devOrigins.has(origin)) {
+    response.setHeader('Access-Control-Allow-Origin', origin);
+    response.setHeader('Vary', 'Origin');
+    response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    response.setHeader('Access-Control-Max-Age', '600');
+  }
+}
+
+export function send(response: ServerResponse, status: number, body?: unknown) {
+  response.setHeader('Cache-Control', 'no-store');
+  if (body === undefined || status === 204) {
+    response.writeHead(status);
+    response.end();
+    return;
+  }
+  const text = JSON.stringify(body);
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+  });
+  response.end(text);
+}
+
+const maxBody = 256 * 1024;
+
+export async function readJson(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size > maxBody) throw fail('too_large', 'The request body is too large.');
+    chunks.push(chunk as Buffer);
+  }
+  if (size === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw fail('invalid_request', 'The body is not valid JSON.');
+  }
+}
+
+// --- Small validators --------------------------------------------------------------------------
+
+export function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw fail('invalid_request', 'Expected a JSON object.');
+  }
+  return value as Record<string, unknown>;
+}
+
+export function text(value: unknown, name: string, max = 512): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max) {
+    throw fail('invalid_request', `Expected ${name}.`);
+  }
+  return value;
+}
+
+export function integer(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw fail('invalid_request', `Expected ${name} as a whole number.`);
+  }
+  return value;
+}
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function uuid(value: unknown, name: string): string {
+  if (typeof value !== 'string' || !uuidPattern.test(value.toLowerCase())) {
+    throw fail('invalid_request', `Expected ${name} as a UUID.`);
+  }
+  return value.toLowerCase();
+}
+export const isUuid = (value: string) => uuidPattern.test(value);
+
+// --- Static hosting ----------------------------------------------------------------------------
+
+const types: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+};
+
+const missingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CryptoChat local build</title></head>
+<body style="font-family: system-ui; max-width: 40rem; margin: 3rem auto; padding: 0 1rem">
+<h1>The live web export is missing</h1>
+<p>Run <code>npm run export:live</code> from the repository root, then reload this page.</p>
+</body></html>`;
+
+export function serveStatic(root: string, path: string, response: ServerResponse) {
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  const index = join(root, 'index.html');
+  if (!existsSync(index)) {
+    response.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+    response.end(missingPage);
+    return;
+  }
+  let file = index;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    decoded = '/';
+  }
+  const candidate = normalize(join(root, decoded));
+  const inside = candidate.startsWith(root + sep);
+  if (inside && existsSync(candidate)) {
+    const stat = statSync(candidate);
+    if (stat.isFile()) file = candidate;
+    else if (stat.isDirectory() && existsSync(join(candidate, 'index.html'))) {
+      file = join(candidate, 'index.html');
+    }
+  } else if (inside && !extname(decoded) && existsSync(candidate + '.html')) {
+    // Expo static exports write one HTML file per route.
+    file = candidate + '.html';
+  }
+  const body = readFileSync(file);
+  response.writeHead(200, {
+    'Content-Type': types[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Length': body.length,
+  });
+  response.end(body);
+}

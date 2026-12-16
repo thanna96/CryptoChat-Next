@@ -70,18 +70,34 @@ Its unit tests run with `npm test` without the download. Report simulator Safari
 
 The [interim review](m1-review.md) gives the decision and retest owners. Run the following additional experiments separately from the demo on a disposable test host. Use the pinned runtime, Playwright browsers and PostgreSQL 16 setup above. The SDK fixtures stage checksum-pinned packages in temporary directories. Read each proof's cleanup and platform notes before starting.
 
-| Experiment                                                      | Additional local check                                                                                                                                                                                                |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Linked history](../proofs/linked/README.md)                    | Run `node proofs/linked/run.mjs chromium` and repeat with `webkit`.                                                                                                                                                   |
-| [Companion approval](../proofs/verification/same-account.md)    | Add `--same-account` to each contact verification command above.                                                                                                                                                      |
-| [Interrupted writes](../proofs/interop/interruptions/README.md) | Run `node proofs/interop/interruptions/run.mjs chromium` and repeat with `webkit` on a supported POSIX host. The fixture forcibly exits its own test browsers. Successful reproduction includes two **STOP** results. |
-| [Browser expiry](../proofs/client-expiry/README.md)             | Run `node proofs/client-expiry/run.mjs chromium`, repeat with `webkit`, then run `node proofs/client-expiry/tab.mjs` for Chromium tab switches.                                                                       |
-| [Browser and service](../proofs/client-expiry/postgres.md)      | Run `node --test --test-concurrency=1 proofs/client-expiry/postgres.test.mjs` with both browsers and the local database binaries.                                                                                     |
-| [Database recovery](../proofs/postgres/recovery.md)             | The database test glob above includes physical backup and recovery. It needs `pg_basebackup` and `pg_verifybackup` alongside the other PostgreSQL binaries.                                                           |
+| Experiment                                                                                      | Additional local check                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Linked history](../proofs/linked/README.md)                                                    | Run `node proofs/linked/run.mjs chromium` and repeat with `webkit`.                                                                                                                                                   |
+| [Companion approval](../proofs/verification/same-account.md)                                    | Add `--same-account` to each contact verification command above.                                                                                                                                                      |
+| [Interrupted writes](../proofs/interop/interruptions/README.md)                                 | Run `node proofs/interop/interruptions/run.mjs chromium` and repeat with `webkit` on a supported POSIX host. The fixture forcibly exits its own test browsers. Successful reproduction includes two **STOP** results. |
+| [Browser expiry](../proofs/client-expiry/README.md)                                             | Run `node proofs/client-expiry/run.mjs chromium`, repeat with `webkit`, then run `node proofs/client-expiry/tab.mjs` for Chromium tab switches.                                                                       |
+| [Browser and service](../proofs/client-expiry/postgres.md)                                      | Run `node --test --test-concurrency=1 proofs/client-expiry/postgres.test.mjs` with both browsers and the local database binaries.                                                                                     |
+| [Database recovery](../proofs/postgres/recovery.md)                                             | The database test glob above includes physical backup and recovery. It needs `pg_basebackup` and `pg_verifybackup` alongside the other PostgreSQL binaries.                                                           |
+| [Single-installation replacement](../proofs/postgres/replacement.md)                            | The database test glob above includes it.                                                                                                                                                                             |
+| [Recovery point](../proofs/postgres/outage.md) and [retention](../proofs/postgres/retention.md) | The database test glob above includes both. They need `pg_receivewal` and `pg_waldump`.                                                                                                                               |
+| [Single candidate](../proofs/candidate/README.md)                                               | Run `node proofs/candidate/run.mjs chromium` and repeat with `webkit`. The fixture forcibly exits its own test browsers. The current result includes two **STOP** scenarios and exits 1.                              |
 
 For [expiry in a preserved document](../proofs/client-expiry/README.md#a-preserved-document-in-ios-simulator-safari), run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer node proofs/client-expiry/safari.mjs` on an Apple silicon Mac with Xcode and an iPhone 17 simulator runtime. The test creates and removes its own simulator. It checks Safari returning from the background, independently of the Swift app's suspension test.
 
 The [Swift exchange](../proofs/interop/README.md), [simulator Safari](../proofs/verification/README.md) and [native suspension checks](../proofs/client-expiry/README.md) require the documented simulator environments. Keep evidence for desktop Safari, the simulator and signed physical iPhones separate. No product account, cloud service or release build is needed for these local checks.
+
+## Local build
+
+The [local build](architecture.md#local-build) has its own checks. They need the PostgreSQL 16 binaries and both Playwright browsers. Use invented people and `example.invalid` addresses.
+
+```sh
+npm run test:service
+node apps/client/scripts/crypto-check.mjs chromium
+node apps/client/scripts/crypto-check.mjs webkit --export
+npm run live
+```
+
+The service tests start a disposable cluster and the real HTTP service on a free port. The adapter check runs two persistent browser profiles against an in-memory relay. With `--export` it uses a real web export. `npm run live` serves the app on `http://127.0.0.1:4400/` for a two-profile walk through the [journey](../README.md#run-the-local-build). Record which browsers ran it. Desktop Safari and a physical iPhone stay unverified until someone runs them.
 
 ## iOS preflight
 

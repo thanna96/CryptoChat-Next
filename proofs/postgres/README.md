@@ -2,6 +2,8 @@
 
 [Issue #18](https://github.com/thanna96/CryptoChat-Next/issues/18) asks whether two people can each keep an iPhone and one browser profile in sync. This experiment isolates the database decisions. It uses six fictional login roles, including two prospective replacements, in one already verified conversation. No client, production schema, network service or cryptographic material participates. The [expiry experiment](expiry.md) for [#19](https://github.com/thanna96/CryptoChat-Next/issues/19) uses the same harness.
 
+The companion tables below model the earlier two-installation design and are historical. The [single-installation replacement proof](replacement.md) tests the current rule of one active installation per account. The [outage](outage.md) and [retention](retention.md) proofs extend the recovery check and also need `pg_receivewal` and `pg_waldump`.
+
 The [browser handoff](../client-expiry/postgres.md) checks offline read reports and retries against the same expiry schema with actual IndexedDB stores. It runs separately from the database-only tests.
 
 ## Reproduce

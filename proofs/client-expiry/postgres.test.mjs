@@ -174,6 +174,12 @@ for (const engine of ['chromium', 'webkit']) {
     });
     assert.equal(read.at, 1);
     const ack = reader.send(read, 'recorded');
+    // At second 56 the clock itself survives a floating-point conversion,
+    // so an incorrect deadline reveals a separate loss of read precision.
+    db.at(56 / hour);
+    await sender.step(56 / hour, 24 + first);
+    assert.equal(sender.disk().copy.read, 1);
+    assert.equal(sender.disk().guard.now, 56);
     db.at(later);
     await sender.step(later, 24 + first);
     assert.equal(sender.disk().copy.read, 1);

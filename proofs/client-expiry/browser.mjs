@@ -10,6 +10,11 @@ const app =
   park +
   `<div id="preview"></div><div id="body"></div>
   <script src="/policy.js"></script><script src="/page.js"></script>`;
+const tabControls = {
+  visible: { visibility: true },
+  visibleThenFocus: { visibility: true, focus: true },
+  focus: { focus: true },
+};
 
 export async function browser(name, folder) {
   const engine = { chromium, webkit }[name];
@@ -20,6 +25,7 @@ export async function browser(name, folder) {
   let context, page, command;
   async function start() {
     context = await engine.launchPersistentContext(folder, {
+      headless: true,
       // The headless shell discards the document on navigation. Use full Chromium.
       ...(name === 'chromium' && {
         channel: 'chromium',
@@ -57,6 +63,7 @@ export async function browser(name, folder) {
           }),
       ),
     async run(input, mode, whileAway) {
+      const tab = tabControls[mode];
       if (mode === 'restart') {
         await context?.close();
         await start();
@@ -70,6 +77,35 @@ export async function browser(name, folder) {
         await whileAway();
         await page.evaluate(() => history.back());
         await page.waitForURL(origin + '/app', { waitUntil: 'commit' });
+      } else if (tab) {
+        // Synthetic callbacks in a running document. No navigation, pageshow
+        // or direct pulse. Restore the browser's properties before returning.
+        await page.evaluate(({ focus, visibility }) => {
+          if (focus) {
+            Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
+            window.dispatchEvent(new Event('blur'));
+          }
+          if (visibility) {
+            Object.defineProperties(document, {
+              hidden: { configurable: true, value: true },
+              visibilityState: { configurable: true, value: 'hidden' },
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+        }, tab);
+        await whileAway();
+        command = input;
+        await page.evaluate(({ focus, visibility }) => {
+          if (visibility) {
+            delete document.hidden;
+            delete document.visibilityState;
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+          if (focus) {
+            delete document.hasFocus;
+            window.dispatchEvent(new Event('focus'));
+          }
+        }, tab);
       } else if (mode === 'pause') {
         const dialog = page.waitForEvent('dialog');
         const result = page.evaluate(() => window.pause());
@@ -92,8 +128,19 @@ export async function browser(name, folder) {
         preview: document.querySelector('#preview').textContent,
       }));
       if (mode) assert.equal(result.firstBlank, true);
+      if (tab) {
+        assert.equal(result.activation.signal, tab.focus ? 'focus' : 'visibilitychange');
+        assert.equal(result.activation.trusted, false);
+        if (tab.visibility) {
+          assert.deepEqual(result.signals.slice(-2), [
+            ['hidden', false, true],
+            ['visible', false, true],
+          ]);
+        }
+      }
       if (mode === 'wake') {
         assert.deepEqual(result.parked, { seq: input.seq - 1, trusted: true, blank: true });
+        assert.equal(result.activation.signal, 'pageshow');
         assert.equal(result.activation.trusted, true);
         if (name === 'chromium') {
           assert.equal(result.activation.persisted, true);

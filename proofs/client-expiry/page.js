@@ -2,19 +2,22 @@
 const body = document.querySelector('#body');
 const preview = document.querySelector('#preview');
 let generation = 0;
+let shown = false;
+let needsCheck = true;
 const signals = [];
 function conceal() {
   generation++;
   body.textContent = preview.textContent = '';
 }
 const blank = () => !body.textContent && !preview.textContent;
+const foreground = () => !document.hidden && document.hasFocus();
 
 async function pulse(activation) {
   const firstBlank = blank();
   conceal();
   const current = generation;
   const input = await (await fetch('/clock')).json();
-  const active = () => current === generation && !document.hidden && document.hasFocus();
+  const active = () => current === generation && foreground();
   if (!active()) return;
   const apply = (visible) => store((records) => advance(records, input, visible && active()));
   let result = await apply(false);
@@ -39,27 +42,43 @@ async function pulse(activation) {
 }
 window.pulse = pulse;
 
-window.addEventListener('pagehide', (event) => {
-  signals.length = 0;
+// A tab can return without pageshow. Wait for both visibility and focus,
+// and let pageshow own the first check after navigation or a cache restore.
+function leave() {
+  needsCheck = true;
   conceal();
+}
+function recheck(event) {
+  if (!shown || !needsCheck || !foreground()) return;
+  needsCheck = false;
+  void pulse({ signal: event.type, trusted: event.isTrusted, persisted: event.persisted });
+}
+window.addEventListener('blur', leave);
+window.addEventListener('focus', recheck);
+window.addEventListener('pagehide', (event) => {
+  shown = false;
+  signals.length = 0;
+  leave();
   sessionStorage.setItem(
     'parked',
     JSON.stringify({
-      seq: window.report.seq,
+      seq: window.report?.seq,
       trusted: event.isTrusted,
       blank: blank(),
     }),
   );
 });
 document.addEventListener('visibilitychange', (event) => {
-  if (document.hidden) conceal();
+  if (document.hidden) leave();
   signals.push([document.visibilityState, event.isTrusted, blank()]);
+  if (!document.hidden) recheck(event);
 });
 for (const signal of ['freeze', 'resume']) {
   document.addEventListener(signal, (event) => signals.push([signal, event.isTrusted, blank()]));
 }
 window.addEventListener('pageshow', (event) => {
-  void pulse({ trusted: event.isTrusted, persisted: event.persisted });
+  shown = true;
+  recheck(event);
 });
 
 // Force an execution pause independently of the browser's navigation policy.

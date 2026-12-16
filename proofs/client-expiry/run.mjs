@@ -130,7 +130,7 @@ async function exercise(client) {
   await link(day, gone, { mode: 'wake', view: 'recipient' });
   await link(day + 1, gone, { mode: 'restart' });
   await thread('late-link')(week, gone, { grant: true });
-  console.log('Passed near-deadline import, sleeping through expiry and expired import');
+  console.log('Passed near-deadline import, expiry on return and expired import');
 
   const shorter = thread('shorter');
   await shorter(day + 24, unread, { grant: true });
@@ -157,6 +157,19 @@ async function exercise(client) {
   await pause(day - 1, unread, { grant: true });
   await pause(day, gone, { mode: 'pause', other: { at: 0 }, view: 'recipient' });
   console.log('Passed forced pause with a shorter deadline');
+
+  if (name !== 'simulator') {
+    const tab = thread('tab');
+    await tab(1, unread, { grant: true });
+    await tab(2, 2, { mode: 'visible', view: 'recipient', indicators: false, expiry: 2 });
+    await tab(3, 2, { mode: 'visibleThenFocus', view: 'recipient' });
+    await tab(4, 2, { mode: 'focus', view: 'recipient' });
+    await tab(day + 2, gone, { mode: 'visible', view: 'recipient' });
+    const tabShorter = thread('tab-shorter');
+    await tabShorter(day - 1, unread, { grant: true });
+    await tabShorter(day, gone, { mode: 'visibleThenFocus', other: { at: 0 }, view: 'recipient' });
+    console.log('Passed synthetic visibility and focus returns without pageshow');
+  }
 
   // Keep separate snapshots for the service, an offline reader and a
   // companion whose own later read would keep its copy until hour 28.

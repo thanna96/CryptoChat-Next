@@ -30,6 +30,8 @@ Tested on macOS 27.3 with Playwright 1.66.0, Xcode 27.2 (27B52) and Swift 6.4.2.
 
 A separate forced pause crossed a shorter deadline. A modal dialog stopped an already ticking JavaScript interval in both engines. The [page](page.js) explicitly hides both fields before the dialog and rechecks on dismissal. On the simulator the driver verified the probe's executable, sent `SIGSTOP`, checked the stopped process state and continued it with `SIGCONT`. These controls are distinct from the lifecycle observations above.
 
+A headless tab switch left the original document visible and focused in both engines. To test a return without `pageshow`, the browser driver temporarily overrides document visibility and focus and dispatches untrusted events. Both engines restored unexpired text and preview on visibility alone, visibility followed by focus, and focus alone. The first visible recipient read started expiry once. Both fields stayed blank across a known deadline and a shorter deadline learned on return. These controls exercise callbacks in a running page. Genuine WebKit tab sleep remains unverified.
+
 The simulator evidence predates the change to retain an unsynchronized read after local deletion. The new offline deletion cases ran in headless Chromium and Playwright WebKit only.
 
 ## Clock and storage checks

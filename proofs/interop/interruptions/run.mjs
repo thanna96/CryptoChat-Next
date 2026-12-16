@@ -74,7 +74,7 @@ async function exercise(work, server) {
   await cp(join(work, 'reader'), join(work, 'before-delivery'), { recursive: true });
 
   for (const point of ['encrypted', 'checkpointed']) {
-    // No automatic retry from an uncertain state. Discard each interrupted installation.
+    // Neither interrupted installation retries. One is reused later for a credential check.
     const pkg = await reopen('reader', (tab) => tab.call('keyPackage'));
     await enroll(point, 1, async (tab) => {
       await tab.call('createRoom');

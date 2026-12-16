@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createOutbox, holdReason } from '../proofs/verification/outbox.mjs';
 import { createRelay, qrFields, replaceBytes } from '../proofs/verification/relay.mjs';
+import { sameAccountScenarios } from '../proofs/verification/same-account.mjs';
 import { completePass, rejectionReason, scenarios } from '../proofs/verification/scenarios.mjs';
 import { serve } from '../proofs/verification/server.mjs';
 
@@ -208,6 +209,11 @@ test('a passing result requires every scenario and nonempty passing observations
     checks: [{ ok: true }],
   }));
   assert.equal(completePass(results), true);
+  const companion = Object.keys(sameAccountScenarios).map((name) => ({ ...results[0], name }));
+  assert.equal(completePass(companion, sameAccountScenarios), true);
+  assert.equal(completePass(companion.slice(1), sameAccountScenarios), false);
+  assert.equal(completePass(companion), false);
+  assert.equal(completePass(results, sameAccountScenarios), false);
   assert.equal(completePass([]), false);
   assert.equal(completePass(results.slice(1)), false);
   const replaceFirst = (entry) => completePass([{ ...results[0], ...entry }, ...results.slice(1)]);

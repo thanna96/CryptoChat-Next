@@ -1,7 +1,7 @@
 // Same-account installation verification by short authentication string for #53.
 // Reuses the #38 world: every trust decision comes from the SDK, the relay only moves requests.
 // One invented person, Alice, signs in on synthetic installations. Bob is her verified contact.
-import { ALICE, BOB, TEXT, code, errorText, sameIndices, world } from './scenarios.mjs';
+import { ALICE, BOB, TEXT, code, sameIndices, world } from './scenarios.mjs';
 
 // Device labels only. No platform code runs: either label can be the existing installation.
 const PHONE = 'ALICEPHONE';
@@ -114,18 +114,22 @@ async function freshSample(sdk, ctx) {
   const readers = [];
   const failures = [];
   for (const person of [ctx.existing, ctx.companion, ctx.spare].filter(Boolean)) {
+    const id = new sdk.RoomId(room.toString());
+    const options = new sdk.DecryptionSettings(sdk.TrustRequirement.CrossSigned);
+    let decrypted;
     try {
-      const decrypted = await person.machine.decryptRoomEvent(
-        event,
-        new sdk.RoomId(room.toString()),
-        new sdk.DecryptionSettings(sdk.TrustRequirement.CrossSigned),
-      );
-      if (JSON.parse(decrypted.event).content.body === TEXT) readers.push(person.device);
+      decrypted = await person.machine.decryptRoomEvent(event, id, options);
     } catch (error) {
-      // A decryption error carries the withheld code when the sender gave one.
-      const reason = error?.maybe_withheld ?? errorText(error?.description ?? error);
-      failures.push(person.device + ': ' + String(reason).slice(0, 60));
+      // Match the pinned binding's explicit refusal as well as the relay's m.unverified notice.
+      const reason = error?.maybe_withheld;
+      if (reason !== 'The sender has disabled encrypting to unverified devices.') throw error;
+      failures.push(person.device + ': ' + reason);
+      continue;
     }
+    if (JSON.parse(decrypted.event).content.body !== TEXT) {
+      throw new Error('Unexpected sample content on ' + person.device);
+    }
+    readers.push(person.device);
   }
   return {
     keyed: keyed.sort().join() || 'none',
@@ -188,7 +192,7 @@ async function companionUntrusted(sdk, ctx, check, label) {
 async function companionTrusted(sdk, ctx, check, label) {
   const table = await trustTable(sdk, ctx);
   check(
-    label + ': the existing installation cross-signs the companion',
+    label + ': the existing installation reports cross-signing trust in the companion',
     table.existing.companion === 'cross-signed',
     brief(table),
   );
@@ -360,6 +364,8 @@ export const sameAccountScenarios = {
       'the existing installation’s SDK cancels both concurrent requests',
       first.outgoing.isCancelled() &&
         waiting.isCancelled() &&
+        requestCode(first.outgoing) === 'm.user' &&
+        requestCode(waiting) === 'm.user' &&
         cancelled === [SPARE, companion.device].sort().join(),
       requestCode(first.outgoing) + ', ' + requestCode(waiting) + ' from ' + cancelled,
     );

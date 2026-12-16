@@ -13,7 +13,7 @@ export const TEXT = [
   'Second line with a tab\tand trailing space ',
 ].join('\n');
 
-export const errorText = (error) =>
+const errorText = (error) =>
   String(error?.message ?? (typeof error === 'object' ? JSON.stringify(error) : error)).slice(
     0,
     160,

@@ -16,7 +16,7 @@ node proofs/verification/run.mjs chromium --same-account
 node proofs/verification/run.mjs webkit --same-account
 ```
 
-Add `--details` to print every check with the trust each participant's SDK reported. Without the flag, the runner uses the contact scenarios unchanged. Staging, the loopback server and the network block are the same as in the contact proof. Browsers run headless.
+Add `--details` to print every check with the trust each participant's SDK reported. Without `--same-account`, the runner uses the contact scenarios unchanged. Staging, the loopback server and the network block are the same as in the contact proof. Browsers run headless.
 
 ## How it works
 
@@ -28,13 +28,13 @@ At each step the scenario records what the SDK reports:
 - whether each Alice installation trusts her identity and Bob's, and which private cross-signing keys it holds
 - which Alice devices Bob's SDK gives a key for a fresh sample under its `onlyTrustedDevices` strategy, which get a withheld notice, and which can decrypt the sample
 
-Requests use `Device.requestVerification` or `OwnUserIdentity.requestVerification`, then `startSas`, `accept`, `confirm` and `cancel`. Secret sharing, signatures and withheld notices are produced by the SDK. The proof adds no protocol of its own.
+Requests use `Device.requestVerification` or `OwnUserIdentity.requestVerification`, then `startSas`, `accept`, `confirm` and `cancel`. The SDK produces the sharing requests, signatures and withheld notices. For each denied sample the test requires both an `m.unverified` notice and the pinned SDK’s explicit decryption refusal. Unexpected errors or changed sample text fail the scenario. The proof adds no protocol of its own.
 
 ## What the scenarios check
 
 | Scenario                                                                | Result                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Phone trusted, started and first confirmed by the phone                 | Same seven emoji and decimals on both sides. Nothing changes after one confirmation. After both, each installation cross-signs the other and Bob trusts the companion.                                                                                                                                    |
+| Phone trusted, started and first confirmed by the phone                 | Same seven emoji and decimals on both sides. Nothing changes after one confirmation. After both, each installation reports cross-signing trust in the other and Bob trusts the companion.                                                                                                                 |
 | Browser trusted, started and first confirmed by the new phone           | The same, with roles and confirmation order reversed.                                                                                                                                                                                                                                                     |
 | Request declined by the existing installation                           | Both sides record `m.user`. No SAS can start. Nothing is trusted.                                                                                                                                                                                                                                         |
 | Confirmed by the existing installation, then cancelled by the companion | Both sides record `m.user`. A late confirmation sends nothing. Nothing is trusted.                                                                                                                                                                                                                        |
@@ -53,11 +53,11 @@ In every state, Bob continues to trust Alice's identity and her existing install
 
 ## Stops
 
-**Private key sharing.** After approval, the companion's SDK sent `m.secret.request` and received Alice's master, self-signing and user-signing private keys from the existing installation. The proof did not ask for this. From then on, the companion can approve other installations and verify contacts by itself. A compromised approved installation exposes the master key. The owner needs to decide whether every approved installation may hold these keys. The proof does not try to limit this sharing.
+**Private key sharing.** After approval, the companion's SDK sent `m.secret.request` automatically. Its status then reported that the master, self-signing and user-signing private keys were available locally. The proof checks these status flags without printing key material. It did not test subsequent approvals or contact verification by the companion. The owner needs to decide whether every approved installation may hold these keys. The proof does not try to limit this sharing.
 
 **Concurrent requests.** If a second installation asks while another request is open, the existing installation's SDK cancels both. Both requesters see `m.user`, and nothing becomes trusted. The proof did not invent a queue. A product flow would have to approve one installation at a time and say so. Whether this meets the single browser profile rule in [#18](https://github.com/thanna96/CryptoChat-Next/issues/18) is a separate decision.
 
-A request sent through `OwnUserIdentity.requestVerification` went only to the existing cross-signed installation. The waiting, unverified installation never received it. This is recorded, not a stop.
+A request sent through `OwnUserIdentity.requestVerification` went only to the existing cross-signed installation. The waiting, unverified installation never received it. The experiment records the addressee separately from the two adoption decisions.
 
 ## Results
 

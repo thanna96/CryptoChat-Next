@@ -53,7 +53,7 @@ export function Thread({
   const searchButton = useRef<ViewInstance>(null);
   const { id } = person;
   return (
-    <View style={[shared.flex, styles.panel]}>
+    <View id="chat-thread" style={[shared.flex, styles.panel]}>
       <View style={[shared.row, styles.header, compact && styles.smallHeader]}>
         {compact && <Tool label="Back to chats" icon="chevron-back" size={25} onPress={back} />}
         <Pressable
@@ -115,7 +115,7 @@ export function Thread({
         )}
       </View>
       {searching && (
-        <View style={styles.search}>
+        <View id="chat-thread-search" style={styles.search}>
           <Search
             inputRef={search}
             value={query}

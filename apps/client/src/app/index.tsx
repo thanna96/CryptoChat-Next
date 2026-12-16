@@ -12,6 +12,7 @@ import {
   type ViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { syncPanelFocus } from '../platform/viewport';
 import { Dialogs, type Sheet } from '../components/Dialogs';
 import { Inbox } from '../components/Inbox';
 import { Rail } from '../components/Rail';
@@ -21,7 +22,7 @@ import { createDemo, reduceDemo, type Filter } from '../features/demo';
 import { focusThread, restoreFocus, useFocusOnRemoval, useShortcuts } from '../platform/keyboard';
 
 export default function Home() {
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const compact = width < 820 || width / fontScale < 720;
   const [demo, dispatch] = useReducer(reduceDemo, undefined, () => createDemo(Date.now()));
   const [selected, select] = useState<{ id: string; preserveFocus?: boolean } | null>(null);
@@ -29,6 +30,7 @@ export default function Home() {
   const [filter, setFilter] = useState<Filter>('All');
   const [sheet, show] = useState<Sheet | null>(null);
   const [tool, setTool] = useState<ThreadTool>(null);
+  useEffect(syncPanelFocus, [width, height, tool?.type]);
   const current =
     demo.conversations.find((c) => c.id === (selected?.id ?? 'maya')) ?? demo.conversations[0]!;
   const threadHeader = useRef<ViewInstance>(null);

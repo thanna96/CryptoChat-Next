@@ -7,15 +7,25 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, webkit } from '@playwright/test';
-import { completePass } from './scenarios.mjs';
+import { sameAccountScenarios } from './same-account.mjs';
+import { completePass, scenarios } from './scenarios.mjs';
 import { serve } from './server.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const modes = ['node', 'chromium', 'webkit', 'simulator-safari'];
 const which = process.argv[2] ?? 'node';
 const details = process.argv.includes('--details');
+// The default suite is the #38 contact proof. `--same-account` selects the #53 suite instead.
+const suite = process.argv.includes('--same-account') ? 'same-account' : 'contact';
 if (!modes.includes(which)) throw Error('Use one of: ' + modes.join(', '));
-const sources = ['index.html', 'page.mjs', 'scenarios.mjs', 'relay.mjs', 'outbox.mjs'];
+const sources = [
+  'index.html',
+  'page.mjs',
+  'scenarios.mjs',
+  'same-account.mjs',
+  'relay.mjs',
+  'outbox.mjs',
+];
 const deadline = 180000;
 
 const execute = (tool, args, env = process.env) =>
@@ -71,7 +81,7 @@ async function inBrowser(engine, server) {
     );
     const page = await context.newPage();
     page.on('pageerror', (error) => console.error('Page error:', error.message));
-    await page.goto(server.url);
+    await page.goto(server.url + '?suite=' + suite);
     const payload = await within(server.result, 'Browser run');
     payload.environment = engine.name() + ' ' + browser.version() + ', Playwright';
     return payload;
@@ -83,12 +93,15 @@ async function inBrowser(engine, server) {
 async function inNode(web, server) {
   const sdk = await import(pathToFileURL(join(web, 'matrix/index.mjs')));
   await sdk.initAsync(new URL('matrix/pkg/matrix_sdk_crypto_wasm_bg.wasm', server.url));
-  const { run } = await import(pathToFileURL(join(web, 'verification/scenarios.mjs')));
+  const { run, scenarios } = await import(pathToFileURL(join(web, 'verification/scenarios.mjs')));
+  const { sameAccountScenarios } = await import(
+    pathToFileURL(join(web, 'verification/same-account.mjs'))
+  );
   const versions = sdk.getVersions();
   return {
     environment: 'Node.js ' + process.versions.node,
     versions: { crypto: versions.matrix_sdk_crypto, vodozemac: versions.vodozemac },
-    results: await run(sdk),
+    results: await run(sdk, undefined, suite === 'same-account' ? sameAccountScenarios : scenarios),
   };
 }
 
@@ -113,7 +126,7 @@ async function inSimulator(server) {
       if (!(await preflight())) throw Error('Safari preflight failed: ' + server.progress());
     }
     console.log('Safari requested a script from the loopback server');
-    simctl('openurl', device, server.url);
+    simctl('openurl', device, server.url + '?suite=' + suite);
     const payload = await within(server.result, 'Simulator run').catch((error) => {
       console.error('Last loopback activity on the simulator:', server.progress());
       throw error;
@@ -156,7 +169,7 @@ function summarize(payload) {
     }
   }
   console.log('  ' + payload.results.length + ' scenarios, ' + checks + ' checks');
-  return completePass(payload.results);
+  return completePass(payload.results, suite === 'same-account' ? sameAccountScenarios : scenarios);
 }
 
 async function main() {

@@ -1,11 +1,5 @@
-import { useEffect } from 'react';
-import {
-  AccessibilityInfo,
-  findNodeHandle,
-  Platform,
-  type TextInputInstance,
-  type ViewInstance,
-} from 'react-native';
+import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { AccessibilityInfo, findNodeHandle, Platform, type ViewInstance } from 'react-native';
 
 // WebKit may clear isComposing before the Enter that accepts a text candidate.
 export function isComposing(event: { isComposing?: boolean; keyCode?: number }) {
@@ -28,10 +22,28 @@ export function useShortcuts(onSearch: () => void, onDismiss: () => void, enable
   }, [onSearch, onDismiss, enabled]);
 }
 
-/** A remounted web textarea starts at column zero even when a draft is present. */
-export function focusDraft(target: TextInputInstance | null) {
+/** Return focus only when the control being removed still owns it. */
+export function useFocusOnRemoval(destination: RefObject<ViewInstance | null>) {
+  const control = useRef<ViewInstance>(null);
+  return useCallback(
+    (node: ViewInstance | null) => {
+      if (Platform.OS !== 'web') return;
+      const previous = control.current;
+      control.current = node;
+      if (!node && previous instanceof HTMLElement && document.activeElement === previous) {
+        destination.current?.focus();
+      }
+    },
+    [destination],
+  );
+}
+
+export function focusThread(target: ViewInstance | null, preserveFocus = false) {
   if (Platform.OS !== 'web' || !target) return;
+  // A resize can remove the focused control or leave a draft mid-edit.
+  if (preserveFocus && document.activeElement !== document.body) return;
   target.focus();
+  // A remounted web textarea starts at column zero even when a draft is present.
   if (target instanceof HTMLTextAreaElement) {
     target.setSelectionRange(target.value.length, target.value.length);
   }

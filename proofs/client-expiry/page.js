@@ -34,6 +34,7 @@ async function pulse(activation) {
   window.report = {
     seq: input.seq,
     deadline: result.deadline,
+    held: result.held,
     events: result.events,
     activation,
     firstBlank,

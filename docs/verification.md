@@ -79,6 +79,8 @@ The [interim review](m1-review.md) gives the decision and retest owners. Run the
 | [Browser and service](../proofs/client-expiry/postgres.md)      | Run `node --test --test-concurrency=1 proofs/client-expiry/postgres.test.mjs` with both browsers and the local database binaries.                                                                                     |
 | [Database recovery](../proofs/postgres/recovery.md)             | The database test glob above includes physical backup and recovery. It needs `pg_basebackup` and `pg_verifybackup` alongside the other PostgreSQL binaries.                                                           |
 
+For [expiry in a preserved document](../proofs/client-expiry/README.md#a-preserved-document-in-ios-simulator-safari), run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer node proofs/client-expiry/safari.mjs` on an Apple silicon Mac with Xcode and an iPhone 17 simulator runtime. The test creates and removes its own simulator. It checks Safari returning from the background, independently of the Swift app's suspension test.
+
 The [Swift exchange](../proofs/interop/README.md), [simulator Safari](../proofs/verification/README.md) and [native suspension checks](../proofs/client-expiry/README.md) require the documented simulator environments. Keep evidence for desktop Safari, the simulator and signed physical iPhones separate. No product account, cloud service or release build is needed for these local checks.
 
 ## iOS preflight

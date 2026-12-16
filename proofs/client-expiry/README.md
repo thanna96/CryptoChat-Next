@@ -1,6 +1,6 @@
 # Local expiry across suspension and restart
 
-[Client check #39](https://github.com/thanna96/CryptoChat-Next/issues/39) · [Expiry #19](https://github.com/thanna96/CryptoChat-Next/issues/19) · [Tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27) · [Decisions](../../docs/decisions.md)
+[Client check #39](https://github.com/thanna96/CryptoChat-Next/issues/39) · [Expiry #19](https://github.com/thanna96/CryptoChat-Next/issues/19) · [Tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27) · [Decisions](../../docs/decisions.md) · [PostgreSQL round trip](postgres.md)
 
 **Local checks passed. Keep #19 open.** The [runner](run.mjs) exercises one invented message at a time in disposable stores. The [same expiry rules](policy.js) run in a browser and in JavaScriptCore inside a Swift simulator app. The demo, messaging SDKs and service database are independent of this experiment. The fixtures contain readable text. Never use these stores for real messages.
 
@@ -53,7 +53,7 @@ The driver supplies integer seconds relative to service acceptance. It advances 
 
 A sleeping process can retain its last payload on disk. The tests observe deletion when the client runs again. They cannot establish punctual scheduling, physical erasure, journal or backup cleanup, crash consistency across files, or what a compositor captured. Stop if an expired label appears even briefly, an idle payload remains after reconciliation, or a restored record bypasses eligibility.
 
-Each installation's deletion marker records the message ID and a cutoff eight days after acceptance. An unsent read adds just its timestamp until synchronization. The runner treats a sync step as successful delivery. At the first check at or beyond the cutoff, the client discards the marker and any pending time before it can send an event. The clock high-water mark, installation generation and preference remain.
+Each installation's deletion marker records the message ID and a cutoff eight days after acceptance. An unsent read adds just its timestamp until synchronization. This standalone runner treats a sync step as successful delivery. The [combined browser and database test](postgres.md) separately drops requests and replies and checks the stored timestamps. At the first check at or beyond the cutoff, the client discards the marker and any pending time before it can send an event. The clock high-water mark, installation generation and preference remain.
 
 Offline reads queue expiry metadata only. Disappearance can reveal approximate read time. A disconnected installation cannot know an earlier read until it receives it. A compromised endpoint can retain its own copy. The runner switches snapshots sequentially to model a service and linked installations. It supplies the clock, source labels, generation and preferences. A complete rollback without independent current state can hide a deletion. Require a trusted recovery check before showing restored history.
 

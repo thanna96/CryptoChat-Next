@@ -9,7 +9,11 @@ globalThis.advance = function (records, input, phase) {
     guard = { epoch, now: input.now, indicators: true, retired: {} };
     copy = null;
   }
-  const now = Math.max(input.now, guard.now);
+  // A slower clock cannot extend a copy that had expired by the last sync.
+  // This fixture trusts the service timestamp supplied by the operator.
+  const asOf = input.sync?.asOf ?? guard.now;
+  if (!Number.isSafeInteger(asOf)) throw new Error('Invalid service time');
+  const now = Math.max(input.now, guard.now, asOf);
   guard.now = now;
   if (input.sync) guard.indicators = input.sync.indicators;
 
@@ -18,6 +22,22 @@ globalThis.advance = function (records, input, phase) {
   const report = phase !== 'prepare' && input.sync;
   const events = {};
   const expiry = [];
+  // Keep the time until the service has answered this exact report. A lost
+  // request or reply must produce the same event on the next connection.
+  const delivered = (id, at) => {
+    const ack = input.sync.ack;
+    if (
+      ack?.epoch === epoch &&
+      ack.id === id &&
+      ack.at === at &&
+      ['recorded', 'kept', 'expired'].includes(ack.result)
+    ) {
+      return true;
+    }
+    expiry.push({ id, at });
+    // Only the standalone suspension fixture simulates an immediate reply.
+    return input.sync.assumeDelivered === true;
+  };
   const retire = () => {
     const until = copy.accepted + 8 * day;
     if (until > now) {
@@ -64,16 +84,12 @@ globalThis.advance = function (records, input, phase) {
     copy.pending = true;
     if (input.sync && guard.indicators) events.indicator = now;
   }
-  if (copy?.pending && report) {
-    expiry.push({ id: copy.id, at: copy.read });
-    delete copy.pending;
-  }
+  if (copy?.pending && report && delivered(copy.id, copy.read)) delete copy.pending;
   // A reconnect may itself retire the copy. Keep only the unsent read
   // time on its installation's marker, never the payload or an indicator.
   for (const [id, marker] of Object.entries(guard.retired)) {
     if (now >= marker.until) delete guard.retired[id];
-    else if (report && marker.pendingAt != null) {
-      expiry.push({ id, at: marker.pendingAt });
+    else if (report && marker.pendingAt != null && delivered(id, marker.pendingAt)) {
       delete marker.pendingAt;
     }
   }

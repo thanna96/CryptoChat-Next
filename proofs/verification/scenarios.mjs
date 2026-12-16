@@ -276,9 +276,9 @@ function world(sdk) {
 
 const sameIndices = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);
 const code = (flow) => flow?.cancelInfo()?.cancelCode();
-// A rejection by the SDK rather than a person: both flows cancelled, never with m.user.
-const rejected = (...flows) =>
-  flows.every((flow) => flow.isCancelled() && code(flow) && code(flow) !== 'm.user');
+// Require the specific cancellation on both sides of the exchange.
+const rejected = (expected, ...flows) =>
+  flows.every((flow) => flow.isCancelled() && code(flow) === expected);
 const codes = (...flows) =>
   flows
     .map((flow) => (flow.cancelInfo()?.cancelledbyUs() ? 'sent ' : 'got ') + code(flow))
@@ -419,7 +419,7 @@ export const scenarios = {
     await w.confirm(bob, sasB);
     check(
       'the SDK cancels instead of trusting either key',
-      rejected(sasA, sasB),
+      rejected('m.mismatched_sas', sasA, sasB),
       codes(sasA, sasB),
     );
     await notVerified(ctx, check, 'after substitution');
@@ -438,7 +438,7 @@ export const scenarios = {
     const { sasA, sasB } = await w.sas(alice, bob);
     check(
       'Alice’s SDK cancels the flow',
-      rejected(sasA, sasB) && sasA.cancelInfo().cancelledbyUs(),
+      rejected('m.key_mismatch', sasA, sasB) && sasA.cancelInfo().cancelledbyUs(),
       codes(sasA, sasB),
     );
     check('no short code is offered to Alice', sasA.emojiIndex() === undefined);
@@ -460,7 +460,7 @@ export const scenarios = {
     await w.confirm(bob, sasB);
     check(
       'Bob’s SDK cancels on the forged MAC',
-      rejected(sasA, sasB) && sasB.cancelInfo().cancelledbyUs(),
+      rejected('m.mismatched_sas', sasA, sasB) && sasB.cancelInfo().cancelledbyUs(),
       codes(sasA, sasB),
     );
     await notVerified(ctx, check, 'after forged MAC');
@@ -645,7 +645,9 @@ async function qrTampered(sdk, check, field) {
   if (field === 'secret') {
     check(
       'Alice’s SDK rejects the reciprocation',
-      rejected(shown, flow) && !shown.hasBeenScanned() && cancels.join() === ALICE,
+      rejected('m.key_mismatch', shown, flow) &&
+        !shown.hasBeenScanned() &&
+        cancels.join() === ALICE,
       codes(shown) + ' from ' + cancels.join(),
     );
   } else {

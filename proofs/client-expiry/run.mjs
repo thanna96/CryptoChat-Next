@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browser } from './browser.mjs';
+import { simulator } from './simulator.mjs';
 
 const day = 24 * 3600;
 const week = 7 * day;
@@ -205,11 +206,13 @@ async function exercise(client) {
 }
 
 const name = process.argv[2];
-if (!['chromium', 'webkit'].includes(name)) throw Error('Choose chromium or webkit.');
+if (!['chromium', 'webkit', 'simulator'].includes(name)) {
+  throw Error('Choose chromium, webkit or simulator.');
+}
 const folder = await mkdtemp(join(tmpdir(), 'synthetic-expiry-'));
 let client;
 try {
-  client = await browser(name, folder);
+  client = name === 'simulator' ? await simulator(folder) : await browser(name, folder);
   await exercise(client);
 } finally {
   try {

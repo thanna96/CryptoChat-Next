@@ -11,6 +11,7 @@ import {
   type ViewInstance,
 } from 'react-native';
 import type { Action, Demo } from '../features/demo';
+import { focusNewSearch } from '../platform/keyboard';
 import { Composer } from './Composer';
 import type { Sheet } from './Dialogs';
 import { Messages } from './Messages';
@@ -105,7 +106,7 @@ export function Thread({
             buttonRef={searchButton}
             onPress={() => {
               setTool(searching ? null : { type: 'search', query: '' });
-              if (!searching) requestAnimationFrame(() => search.current?.focus());
+              if (!searching) focusNewSearch(search);
             }}
           />
         )}

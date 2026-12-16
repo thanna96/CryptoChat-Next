@@ -22,6 +22,14 @@ export function useShortcuts(onSearch: () => void, onDismiss: () => void, enable
   }, [onSearch, onDismiss, enabled]);
 }
 
+/** Wait for the field to mount without taking focus back from a later action. */
+export function focusNewSearch(input: RefObject<ViewInstance | null>) {
+  const trigger = Platform.OS === 'web' ? document.activeElement : null;
+  requestAnimationFrame(() => {
+    if (Platform.OS !== 'web' || document.activeElement === trigger) input.current?.focus();
+  });
+}
+
 /** Return focus only when the control being removed still owns it. */
 export function useFocusOnRemoval(destination: RefObject<ViewInstance | null>) {
   const control = useRef<ViewInstance>(null);

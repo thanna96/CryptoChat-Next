@@ -110,6 +110,21 @@ test('a keyboard journey opens a chat, searches and restores focus', async ({ pa
   await expect(messages(page).getByText('On my way now!')).toBeVisible();
 });
 
+test('a pending search focus cannot interrupt the next keyboard action', async ({ page }) => {
+  const trigger = button(page, 'Search this chat');
+  const close = button(page, 'Close search');
+  await trigger.focus();
+  // Keep the opening animation frame pending while the user moves on to Close.
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T12:00:02Z'));
+  await trigger.press('Enter');
+  await close.focus();
+  await page.clock.runFor(32);
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(trigger).toBeFocused();
+});
+
 const compactViewport = { width: 390, height: 800 };
 
 test('resizing keeps the draft cursor and replaces focus when Back disappears', async ({

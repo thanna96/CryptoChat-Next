@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, webkit } from '@playwright/test';
+import { completePass } from './scenarios.mjs';
 import { serve } from './server.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -18,7 +19,13 @@ const sources = ['index.html', 'page.mjs', 'scenarios.mjs', 'relay.mjs', 'outbox
 const deadline = 180000;
 
 const execute = (tool, args, env = process.env) =>
-  execFileSync(tool, args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+  execFileSync(tool, args, {
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    timeout: deadline,
+    killSignal: 'SIGKILL',
+  }).trim();
 
 const within = (promise, label) =>
   Promise.race([
@@ -96,15 +103,33 @@ async function inSimulator(server) {
   try {
     simctl('boot', device);
     simctl('bootstatus', device);
+    const preflight = () => {
+      simctl('openurl', device, server.url + 'ready');
+      return Promise.race([server.ready, delay(45000, false, { ref: false })]);
+    };
+    if (!(await preflight())) {
+      console.warn('Cold Safari preflight failed:', server.progress());
+      simctl('terminate', device, 'com.apple.mobilesafari');
+      if (!(await preflight())) throw Error('Safari preflight failed: ' + server.progress());
+    }
+    console.log('Safari requested a script from the loopback server');
     simctl('openurl', device, server.url);
-    const payload = await within(server.result, 'Simulator run');
+    const payload = await within(server.result, 'Simulator run').catch((error) => {
+      console.error('Last loopback activity on the simulator:', server.progress());
+      throw error;
+    });
     payload.environment = 'Safari on a disposable iPhone 17 simulator';
     return payload;
   } finally {
-    try {
-      simctl('shutdown', device);
-    } finally {
-      simctl('delete', device);
+    // Report every cleanup problem without replacing the original exception or
+    // dropping a completed set of observations.
+    for (const action of ['shutdown', 'delete']) {
+      try {
+        simctl(action, device);
+      } catch (error) {
+        console.error('Simulator cleanup failed during', action, error.code ?? error.status);
+        process.exitCode = 1;
+      }
     }
   }
 }
@@ -130,9 +155,8 @@ function summarize(payload) {
       console.log('    ' + (check.ok ? 'ok: ' : 'failed: ') + check.label + note);
     }
   }
-  const passed = payload.results.every((result) => result.passed);
   console.log('  ' + payload.results.length + ' scenarios, ' + checks + ' checks');
-  return passed && payload.results.length > 0;
+  return completePass(payload.results);
 }
 
 async function main() {

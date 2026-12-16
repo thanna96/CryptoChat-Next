@@ -1,6 +1,6 @@
 /* global document, location */
 import * as sdk from './matrix/index.mjs';
-import { run } from './scenarios.mjs';
+import { completePass, run } from './scenarios.mjs';
 
 const status = document.querySelector('#status');
 const list = document.querySelector('#results');
@@ -19,7 +19,7 @@ try {
     userAgent: navigator.userAgent,
     results,
   };
-  status.textContent = results.every((result) => result.passed) ? 'All passed' : 'Failures';
+  status.textContent = completePass(results) ? 'All passed' : 'Failures';
 } catch (error) {
   payload = { error: String(error?.message ?? error).slice(0, 200) };
   status.textContent = 'Stopped: ' + payload.error;

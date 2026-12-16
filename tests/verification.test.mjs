@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createOutbox, holdReason } from '../proofs/verification/outbox.mjs';
 import { createRelay, qrFields, replaceBytes } from '../proofs/verification/relay.mjs';
+import { completePass, rejectionReason, scenarios } from '../proofs/verification/scenarios.mjs';
 import { serve } from '../proofs/verification/server.mjs';
 
 const ALICE = '@alice:example.invalid';
@@ -159,7 +160,13 @@ test('the loopback server serves a fixed list and accepts one same-origin result
     server.close();
     await rm(root, { recursive: true, force: true });
   });
+  assert.equal(server.progress(), 'no page request');
+  assert.equal((await call(server.url + 'ready')).statusCode, 200);
+  assert.equal(server.progress(), 'served readiness page');
+  assert.equal((await call(server.url + 'ready.js')).statusCode, 200);
+  assert.equal(await server.ready, true);
   const page = await call(server.url);
+  assert.equal(server.progress(), 'served verification/index.html');
   assert.equal(page.statusCode, 200);
   assert.match(page.headers['content-security-policy'], /script-src 'self' 'wasm-unsafe-eval'/);
   assert.equal((await call(server.origin + '/index.html')).statusCode, 403);
@@ -171,5 +178,41 @@ test('the loopback server serves a fixed list and accepts one same-origin result
   assert.equal((await post({ ...json, origin: server.origin }, 'x'.repeat(65))).statusCode, 413);
   assert.equal((await post({ ...json, origin: server.origin })).statusCode, 204);
   assert.deepEqual(await server.result, { ok: true });
+  assert.equal(server.progress(), 'received result');
   assert.equal((await post({ ...json, origin: server.origin })).statusCode, 403);
+});
+
+test('only the expected SDK refusal counts as a rejection', () => {
+  assert.equal(
+    rejectionReason(
+      new Error("The keys that are being verified didn't match (expected A, found B)"),
+    ),
+    'QR key mismatch',
+  );
+  assert.equal(
+    rejectionReason(
+      new Error(
+        'encryption failed due to an error collecting the recipient devices: one or more verified users have unsigned devices',
+      ),
+    ),
+    'unsigned device',
+  );
+  assert.equal(rejectionReason(new Error('relay failed')), undefined);
+  assert.equal(rejectionReason(new TypeError('missing device')), undefined);
+});
+
+test('a passing result requires every scenario and nonempty passing observations', () => {
+  const results = Object.keys(scenarios).map((name) => ({
+    name,
+    passed: true,
+    checks: [{ ok: true }],
+  }));
+  assert.equal(completePass(results), true);
+  assert.equal(completePass([]), false);
+  assert.equal(completePass(results.slice(1)), false);
+  const replaceFirst = (entry) => completePass([{ ...results[0], ...entry }, ...results.slice(1)]);
+  assert.equal(replaceFirst({ name: results[1].name }), false);
+  assert.equal(replaceFirst({ passed: false }), false);
+  assert.equal(replaceFirst({ checks: [] }), false);
+  assert.equal(replaceFirst({ checks: [{ ok: false }] }), false);
 });

@@ -18,7 +18,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   node proofs/verification/run.mjs simulator-safari
 ```
 
-Add `--details` to print every check with its observed reason or cancel code. Each run uses [the staging script](../bindings/prepare.sh) to download and verify `@matrix-org/matrix-sdk-crypto-wasm@18.9.2` and `@wireapp/core-crypto@12.0.0` against pinned SHA-256 checksums in a temporary directory. It then serves the staged files and this folder from a [loopback server](server.mjs) with a random path, a fixed file list and a strict content policy. Playwright blocks every other origin. The simulator option creates, boots and deletes its own iPhone 17 simulator and needs no app build or signing. A normal run removes its temporary files and simulator. If you stop a run forcibly, inspect what remains before deleting it.
+Add `--details` to print every check with its observed reason or cancel code. Each run uses [the staging script](../bindings/prepare.sh) to download and verify `@matrix-org/matrix-sdk-crypto-wasm@18.9.2` and `@wireapp/core-crypto@12.0.0` against pinned SHA-256 checksums in a temporary directory. It then serves the staged files and this folder from a [loopback server](server.mjs) with a random path, a fixed file list and a strict content policy. Playwright blocks every other origin. The simulator option creates, boots and deletes its own iPhone 17 simulator and needs no app build or signing. Each simulator command and the wait for a result have separate three-minute limits. A normal run removes its temporary files and simulator. Cleanup errors fail the run while preserving the original result. If you stop a run forcibly, inspect what remains before deleting it.
 
 [Six unit tests](../../tests/verification.test.mjs) for the relay, the outbox rule, the QR parser and the server run with `npm test` and need no SDK download.
 
@@ -28,7 +28,7 @@ Add `--details` to print every check with its observed reason or cancel code. Ea
 
 [The relay](relay.mjs) stands in for the key upload, query and claim, signature upload and to-device endpoints of the [Matrix client-server API](https://spec.matrix.org/latest/client-server-api/#end-to-end-encryption). It stores and forwards what the SDK produces. It never signs or decides trust. Scenarios can make it dishonest by rewriting to-device events or query responses.
 
-Every trust decision comes from the SDK: verification state, cancel codes, `isVerified`, `hasVerificationViolation` and its key-sharing strategies. [The outbox](outbox.mjs) adds one product rule. A queued message is bound to the master key seen when it was queued. It leaves only while the SDK reports that identity as verified with no violation. If the identity changes, the message needs a fresh confirmation and is never sent to the new key automatically. A release then asks the SDK to share keys with its `errorOnUnverifiedUserProblem` strategy, which refuses a verified contact with an unsigned device or a replaced identity. Each held state also checks that the SDK’s `onlyTrustedDevices` strategy would give neither device a key.
+The proof uses the SDK’s verification state, cancel codes, `isVerified`, `hasVerificationViolation` and key-sharing strategies. [The outbox](outbox.mjs) adds one product rule. A queued message is bound to the master key seen when it was queued. It leaves only while the SDK reports that identity as verified with no violation. If the identity changes, the message needs a fresh confirmation and is never sent to the new key automatically. A release then asks the SDK to share keys with its `errorOnUnverifiedUserProblem` strategy, which refuses a verified contact with an unsigned device or a replaced identity. For the bilateral checks before verification, the proof also checks that the SDK’s `onlyTrustedDevices` strategy would give neither device a key.
 
 ## What the scenarios check
 
@@ -48,22 +48,26 @@ Every trust decision comes from the SDK: verification state, cancel codes, `isVe
 | Forged endorsement and substituted keys   | The relay relabels a new device’s own signature as Bob’s self-signing signature and swaps the signing key of Bob’s known device. The SDK rejects the endorsement and keeps the original key.                    |
 | Identity replaced while queued            | Bob resets cross-signing. Alice’s SDK reports the violation. The old message stays held. After fresh verification, only a newly queued message is released.                                                     |
 
+Substituted QR keys must produce the pinned SDK’s key-mismatch error during scanning. Unsigned devices must produce the corresponding refusal during key sharing. An unrelated exception fails the scenario. A pass requires every named scenario to report at least one check and every check to succeed.
+
 The endorsement scenario includes a control. Once the forged device is removed, the held message is released to Bob’s verified device. A second device that Bob actually signs is trusted and receives the key.
 
 ## Results
 
-Tested 15 December 2026 UTC on an Apple silicon Mac with macOS 27.3, Node.js 24.18.1, npm 11.16.0 and Playwright 1.66.0. The bindings reported Matrix Rust crypto 0.19.1 and vodozemac 0.11.2.
+Tested 16 December 2026 UTC on an Apple silicon Mac with macOS 27.3, Node.js 24.18.1, npm 11.16.0 and Playwright 1.66.0. The bindings reported Matrix Rust crypto 0.19.1 and vodozemac 0.11.2.
 
 | Environment                                                      | Matrix: 15 scenarios, 123 checks |
 | ---------------------------------------------------------------- | -------------------------------- |
 | Node.js 24.18.1                                                  | Passed                           |
 | Chromium 160.0.8195.19, Playwright                               | Passed                           |
 | WebKit 27.2, Playwright                                          | Passed                           |
-| Safari on an iPhone 17 simulator, iOS 27.2 (24B8117), Xcode 27.2 | Passed in 3 of 4 runs            |
+| Safari on an iPhone 17 simulator, iOS 27.2 (24B8117), Xcode 27.2 | Initial 3/4, revised 1/1         |
 | Desktop Safari                                                   | Unverified                       |
 | Physical iPhone                                                  | Unverified                       |
 
-The first simulator attempt exited with a failure before its output was recorded. The next three runs passed. Treat that attempt as unexplained and repeat the run on any upgrade.
+The initial simulator run failed without a retained cause. The next three passed. Three additional runs during review timed out. In the two with diagnostics, Safari requested the initial HTML but no verification script. Those attempts provide no SDK result.
+
+The revised runner first checks that Safari requests a script from a separate local readiness page. It allows a single restart of that disposable Safari instance if the readiness check stalls. It opens the verification URL once and never retries a failed scenario. A fresh simulator passed all 123 observations with this check in place. The cause of the earlier cold-start stalls remains unconfirmed. Retest on upgrades and keep actual Safari and physical iPhone testing separate.
 
 Wire CoreCrypto 12.0.0 was inspected without starting its WebAssembly module. Its exports include no SAS, QR or verification flow. Identity attestation is available through [X.509 credential acquisition](https://github.com/wireapp/core-crypto/blob/v12.0.0/cc-book/src/concepts/mls.md#credentials-and-key-packages), which needs an ACME service, an identity provider and trust anchors. The release also exposes `getDeviceIdentities`, `getUserIdentities` and Proteus fingerprints. Comparing those values by hand would be a new verification protocol. **Stop Wire for contact verification** unless a supported QR or matching-code flow appears or the owner approves certificate infrastructure separately.
 

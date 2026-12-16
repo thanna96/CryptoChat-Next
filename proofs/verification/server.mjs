@@ -25,6 +25,8 @@ const files = new Map([
 export async function serve(root, { limit = 1 << 20 } = {}) {
   const prefix = '/' + randomUUID() + '/';
   let deliver;
+  const ready = Promise.withResolvers();
+  let progress = 'no page request';
   const result = new Promise((resolve) => (deliver = resolve));
   let host, origin;
   const server = createServer(async (request, response) => {
@@ -37,10 +39,26 @@ export async function serve(root, { limit = 1 << 20 } = {}) {
         'Content-Security-Policy',
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'; object-src 'none'",
       );
+      // A fresh simulator can load the first document without running any scripts.
+      // Confirm a separate readiness page can load a script before starting the proof.
+      if (request.method === 'GET' && path === 'ready') {
+        progress = 'served readiness page';
+        return response
+          .writeHead(200, { 'Content-Type': 'text/html' })
+          .end('<!doctype html><title>Local check</title><script src="./ready.js"></script>');
+      }
+      if (request.method === 'GET' && path === 'ready.js') {
+        progress = 'requested readiness script';
+        ready.resolve(true);
+        return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end('');
+      }
       if (request.method === 'GET' && files.has(path)) {
         const [file, type] = files.get(path);
         const content = await readFile(join(root, file));
-        return response.writeHead(200, { 'Content-Type': type }).end(content);
+        progress = 'served ' + file;
+        return response
+          .writeHead(200, { 'Content-Type': type, 'Content-Length': content.length })
+          .end(content);
       }
       if (
         request.method !== 'POST' ||
@@ -59,6 +77,7 @@ export async function serve(root, { limit = 1 << 20 } = {}) {
         chunks.push(chunk);
       }
       const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      progress = 'received result';
       deliver(payload);
       deliver = null;
       return response.writeHead(204).end();
@@ -70,5 +89,12 @@ export async function serve(root, { limit = 1 << 20 } = {}) {
   await once(server, 'listening');
   host = '127.0.0.1:' + server.address().port;
   origin = 'http://' + host;
-  return { origin, url: origin + prefix, result, close: () => server.close() };
+  return {
+    origin,
+    url: origin + prefix,
+    result,
+    ready: ready.promise,
+    progress: () => progress,
+    close: () => server.close(),
+  };
 }

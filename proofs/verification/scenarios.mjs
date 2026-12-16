@@ -18,6 +18,19 @@ const errorText = (error) =>
     0,
     160,
   );
+// Only these errors from the pinned bindings establish the expected rejection.
+// Parsing, transport, setup and unrelated SDK errors must fail their scenario.
+export function rejectionReason(error) {
+  const message = errorText(error);
+  if (message.startsWith("The keys that are being verified didn't match (expected ")) {
+    return 'QR key mismatch';
+  }
+  if (message.endsWith('one or more verified users have unsigned devices')) {
+    return 'unsigned device';
+  }
+  return undefined;
+}
+
 const masterOf = (json) => Object.values(JSON.parse(json).keys)[0];
 const fromBase64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
@@ -144,7 +157,8 @@ function world(sdk) {
         settings,
       );
     } catch (error) {
-      return { held: 'SDK refused key sharing: ' + errorText(error) };
+      if (rejectionReason(error) !== 'unsigned device') throw error;
+      return { held: 'unsigned device' };
     }
     const recipients = recipientsOf(shares);
     for (const share of shares) await send(person, share);
@@ -227,15 +241,18 @@ function world(sdk) {
   }
 
   async function scanCode(scan, requestS, bytes) {
+    const parsed = sdk.QrCodeScan.fromBytes(bytes);
+    let flow;
     try {
-      const flow = await requestS.scanQrCode(sdk.QrCodeScan.fromBytes(bytes));
-      await send(scan, flow.reciprocate());
-      await settle();
-      return { flow };
+      flow = await requestS.scanQrCode(parsed);
     } catch (error) {
+      if (rejectionReason(error) !== 'QR key mismatch') throw error;
       await settle();
-      return { error: errorText(error) };
+      return { error: 'QR key mismatch' };
     }
+    await send(scan, flow.reciprocate());
+    await settle();
+    return { flow };
   }
 
   return {
@@ -519,7 +536,7 @@ export const scenarios = {
     check('Bob’s identity remains verified', (await w.view(alice, bob)).verified);
     const item = await w.queue(alice, bob);
     const held = await w.release(alice, item);
-    check('the queued send is held by the SDK', /SDK refused/.test(held.held ?? ''), held.held);
+    check('the queued send is held by the SDK', held.held === 'unsigned device', held.held);
     w.relay.hooks.query = (response) => response;
     w.relay.remove(BOB, 'EXTRA');
     await w.settle();
@@ -632,13 +649,28 @@ async function qrTampered(sdk, check, field) {
       codes(shown) + ' from ' + cancels.join(),
     );
   } else {
-    check('Bob’s SDK rejects the code', Boolean(error) || rejected(flow), error ?? codes(flow));
+    check('Bob’s SDK rejects the code', error === 'QR key mismatch', error);
   }
   // Even if Alice’s person presses confirm afterwards, nothing may become verified.
   await w.send(alice, shown.confirmScanning());
   await w.settle();
   await notVerified(ctx, check, 'after substituted QR and a late confirmation');
   await heldBothWays(ctx, check, 'after substituted QR');
+}
+
+export function completePass(results) {
+  const required = Object.keys(scenarios);
+  return (
+    required.length > 0 &&
+    results.length === required.length &&
+    results.every(
+      (result, index) =>
+        result.name === required[index] &&
+        result.passed === true &&
+        result.checks.length > 0 &&
+        result.checks.every((check) => check.ok === true),
+    )
+  );
 }
 
 export async function run(sdk, report = () => {}) {

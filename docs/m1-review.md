@@ -1,6 +1,6 @@
 # M1 review of the private chat beta
 
-**Stop before M2.** Keep the [synthetic demo](architecture.md#m0-boundary) isolated. No candidate has demonstrated verified chat, linking and expiry together. This interim review tracks [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27). Keep #6, #18, #19 and #7 open pending an independently reviewed retest. No production platform, service or distribution license has been selected.
+**Stop before M2.** Keep the [synthetic demo](architecture.md#m0-boundary) isolated. No candidate has demonstrated verified chat, safe replacement and expiry together. This interim review tracks [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27). Keep #6, #18, #19 and #7 open pending an independently reviewed retest. No production platform, service or distribution license has been selected.
 
 ## Evidence and accountable retests
 
@@ -12,13 +12,15 @@ The [contact experiment](../proofs/verification/README.md) required two confirma
 
 **Web, iOS and protocol engineering** must repeat the entire journey on one supported path in desktop Safari and a signed physical iPhone build. Include actual QR capture and a trusted matching-code channel, changed identities, the queued send, two-way exchange, interruption at each persistence boundary, stale state, concurrent tabs, reinstall and missing keys. Require a supported recovery path that holds grants, retries and display until the client and service agree.
 
-### Linked installations · [#18](https://github.com/thanna96/CryptoChat-Next/issues/18)
+### Installation replacement · [#18](https://github.com/thanna96/CryptoChat-Next/issues/18)
 
 The [database race](../proofs/postgres/README.md) admitted one winner. [Four profiles](../proofs/linked/README.md) held 16 copies across four sends, including each sender’s local copy. Both sponsors transferred two eligible messages from six, preserved their deadlines and recovered from a rejected batch. Removing one installation blocked future access in the test. A packet already copied to that installation stayed readable. Test roles supplied identity and consent. Application copies were held in memory.
 
 In the separate [same-account comparison](../proofs/verification/same-account.md), a waiting installation stayed excluded, but two simultaneous requests cancelled both. After approval the companion reported all three private cross-signing keys available locally. The experiment did not exercise subsequent approvals by that companion.
 
-**Protocol and platform engineering** must bind human approval to the exact installation and the single available slot. Repeat both link directions, replacement, live revocation, lost replies, removal during transfer, duplicate tabs and recovery with authenticated clients. Recheck eligibility at import, exclude previously cleared content and old key grants, and verify durable protected transfer. Test same-origin profile isolation and recovery through interrupted membership changes before granting any history. **The owner** needs to decide whether the companion may hold all three signing keys and whether one-at-a-time approvals meet the intended experience. Neither decision alone permits adoption.
+**Protocol and platform engineering** must now prove one active installation per account. The earlier companion experiments above do not establish safe replacement. Test browser to phone, phone to browser, same-platform reinstall and total loss. Keep tabs in one profile under one identity. Cancel before confirmation without affecting the current client. Race two confirmed requests against the same prior state and require one winner. Lose the reply and restart each side before retrying. Any uncertain client must wait for reconciliation.
+
+After replacement, deny the old client new grants, sends, fetches, live updates and receipts. Hold pending sends across the identity change. Require a fresh identity, no transferred history and mutual reverification. Record limitations for already delivered copies. Repeat with authenticated clients on desktop Safari and a physical iPhone.
 
 ### Expiry and deletion · [#19](https://github.com/thanna96/CryptoChat-Next/issues/19)
 
@@ -32,7 +34,7 @@ The [recovery test](../proofs/postgres/recovery.md) restored a committed deadlin
 
 ## Trust and operating decisions
 
-Keep the [product decisions](decisions.md) and [threat model](threat-model.md) as requirements. A future proposal needs one authority for acceptance, current installations, message delivery and deadlines. The provider and client adapters remain undecided. An email code grants account access. An existing installation must approve a companion, and contacts separately verify identity. Loss of all trusted installations creates a fresh identity with no prior history.
+Keep the [product decisions](decisions.md) and [threat model](threat-model.md) as requirements. A future proposal needs one authority for acceptance, current installations, message delivery and deadlines. The provider and client adapters remain undecided. An email code grants account access. Signing in alone cannot replace an installation. Contacts verify a fresh identity after replacement. Loss of all trusted installations creates a fresh identity with no prior history.
 
 | Boundary                  | What it could learn or control                                                                                             | What still needs review                                                                                                                                          |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -45,7 +47,7 @@ Keep the [product decisions](decisions.md) and [threat model](threat-model.md) a
 
 The [candidate review](messaging-stacks.md) identifies the package versions and license questions. Before distribution, review the actual Matrix client dependencies, the server's licensing options and the Wire release's compatibility with the chosen distribution channel. No permission to ship is assumed. The experiments run locally. Any hosted path needs a separate budget for web delivery, mail, database compute, storage, transfer, recovery, monitoring, patching, signing, distribution and independent assessment. No paid service or hosted capacity is assumed.
 
-## Planning ranges
+## Historical two-installation estimates
 
 These are provisional engineering days for one experienced developer using maintained components. The [original estimates](https://github.com/thanna96/CryptoChat-Next/blob/33c7c451fb99834a47f7d59496fae6021bd974df/CryptoChat-Next-Plan.html#L116-L126) assumed a smaller scope. The ranges below assume a supported candidate, available hardware and a reviewer. They exclude calendar waits, finding an alternative SDK, upstream repairs, an extra native bridge, legal or vendor review and external assessment.
 
@@ -62,10 +64,10 @@ These are provisional engineering days for one experienced developer using maint
 
 The [installation tests](https://github.com/thanna96/CryptoChat-Next/pull/34) and [history recheck](https://github.com/thanna96/CryptoChat-Next/pull/44) covered approval races and a failed batch followed by a successful retry. The [contact](https://github.com/thanna96/CryptoChat-Next/pull/46), [companion](https://github.com/thanna96/CryptoChat-Next/pull/57) and [interruption](https://github.com/thanna96/CryptoChat-Next/pull/51) reviews checked specific outcomes and distinguished the two reproduced failures from recovery. The [service](https://github.com/thanna96/CryptoChat-Next/pull/50), [client](https://github.com/thanna96/CryptoChat-Next/pull/47), [restore](https://github.com/thanna96/CryptoChat-Next/pull/56) and [combined expiry](https://github.com/thanna96/CryptoChat-Next/pull/58) reviews identified and retested incorrect deadlines, missing reports and an imprecise timestamp conversion. These are local engineering reviews. An independent assessment of any integrated product is still required.
 
-## Scope choices for the owner
+## First beta decision · 16 December 2026 UTC
 
-1. **Keep both installations.** Continue isolated evaluation only when there is a supported way to address the failures. Require all three proofs and independent review of the same candidate before M2.
-2. **Choose a smaller beta explicitly.** One installation per account would defer simultaneous linking and protected transfer. Verified chat, safe replacement and expiry would still have to pass. Revisit the affected issues and estimates before proceeding.
-3. **Pause at the local demo.** Keep the evidence reproducible without adding accounts, delivery or external testers.
+The owner selected one active installation per account and continued local evaluation. Both platforms remain in scope. Defer simultaneous access and history transfer. The earlier estimates above describe the larger design.
 
-The current two-installation scope remains in effect. This review authorizes no service, credentials, signing, deployment, distribution or outreach.
+For planning, keep 17–34 engineering days for another M1 assessment. Replacement still needs a complete lifecycle proof. Allow 10–20 for M2, 15–25 for M3 (delivery and offline expiry without transfer), 10–20 for M4 and 5–10 for M5. That gives **40–75 engineering days after a go decision** under the earlier assumptions. Re-estimate after the first integrated test. Hosted rollout, external assessment and upstream repairs are outside these ranges.
+
+Removing companions does not resolve the verification gap, interrupted writes, stale state or unsafe restores. First check a single supported candidate for mutual verification, two-way text and restart on two synthetic identities. Stop if it needs a custom protocol or cannot enforce expiry. Keep M2 blocked pending independent review of all three proofs. No service, credentials, signing, deployment, distribution or outreach is authorized.

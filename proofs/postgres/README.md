@@ -4,7 +4,7 @@
 
 ## Reproduce
 
-From the root, use the pinned Node version and a non-root account with PostgreSQL 16 server and client binaries. Check that `pg_config --bindir` points to a directory containing `initdb`, `pg_ctl`, `postgres`, `psql` and `pg_dump`.
+From the root, use the pinned Node version and a non-root account with PostgreSQL 16 server and client binaries. Check that `pg_config --bindir` points to a directory containing `initdb`, `pg_ctl`, `postgres`, `psql` and `pg_dump`. The [physical recovery check](recovery.md) also needs `pg_basebackup`, `pg_verifybackup`, `pg_waldump` and `pg_isready`.
 
 ```sh
 node --test --test-concurrency=1 proofs/postgres/*.test.mjs

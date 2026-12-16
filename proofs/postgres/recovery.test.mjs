@@ -91,7 +91,7 @@ function fetchCopy(db, device) {
 
 function sync(db, device, expected) {
   const row = db.sql(
-    `SELECT id, hours(deadline), read_based FROM sync(ARRAY['${id}']::uuid[])`,
+    `SELECT id, hours(deadline), read_based, cleared FROM sync(ARRAY['${id}']::uuid[])`,
     device,
   );
   assert.equal(row, `${id}|${expected}`);
@@ -125,7 +125,7 @@ test('physical recovery needs the committed read and purge before clients can sy
   archiveSegment(source, archive);
   source.sql('UPDATE clock SET now = t(60)');
   assert.equal(source.sql(`SELECT report_read('${id}', t(60), 'thread')`, 'b_phone'), 'recorded');
-  const informed = sync(source, 'a_phone', '84|t');
+  const informed = sync(source, 'a_phone', '84|t|f');
   assert.equal(
     source.sql('BEGIN; UPDATE clock SET now = t(90); SELECT * FROM purge(); COMMIT;'),
     '1|0',
@@ -160,7 +160,7 @@ test('physical recovery needs the committed read and purge before clients can sy
     assert.equal(stored(db), `${id}|100|84|t|t|0`);
     assert.equal(fetchCopy(db, 'a_web'), '');
     assert.equal(db.sql('SELECT * FROM status()', 'a_phone'), '');
-    const learned = sync(db, 'a_web', '84|t');
+    const learned = sync(db, 'a_web', '84|t|t');
     assert.equal(Math.min(offline, learned), informed);
     assert.ok(learned <= 100);
   });
@@ -200,12 +200,13 @@ test('physical recovery needs the committed read and purge before clients can sy
       assert.equal(stored(db), `${id}|100|168|f|f|3`);
       // Isolated negative control only. Serving this database would revive the payload.
       assert.equal(fetchCopy(db, 'a_web'), offlineCopy);
+      assert.equal(sync(db, 'a_web', '168|f|f'), offline);
       assert.equal(db.sql('SELECT reopen_after_restore(t(100))'), '1');
       assert.equal(stored(db), `${id}|100|168|f|t|0`);
       assert.equal(fetchCopy(db, 'a_web'), '');
       assert.equal(db.sql('SELECT * FROM status()', 'a_phone'), '');
-      const stale = sync(db, 'a_web', '168|f');
-      assert.equal(Math.min(informed, sync(db, 'a_phone', '168|f')), 84);
+      const stale = sync(db, 'a_web', '168|f|t');
+      assert.equal(Math.min(informed, sync(db, 'a_phone', '168|f|t')), 84);
       assert.equal(Math.min(offline, stale) - informed, 84);
       assert.ok(Math.min(offline, stale) > 100);
     },

@@ -8,6 +8,7 @@ import { database } from '../postgres/cluster.mjs';
 import { browser } from './browser.mjs';
 
 const hour = 3600;
+const seconds = (hours) => Math.round(hours * hour);
 const epoch = 1;
 // UUIDv7 timestamp 2027-01-04T00:00:00Z matches the service clock at acceptance.
 const id = '01a2ddfe-e800-7000-8000-000000000001';
@@ -18,15 +19,17 @@ function service(t) {
   const { load, sql } = database(t);
   load('expiry.sql');
   assert.equal(sql(`SELECT submit('${id}', 'ab', convert_to('${body}', 'UTF8'))`, 'a_phone'), 't');
-  const at = (time) => sql(`UPDATE clock SET now = t(${time})`);
+  const at = (time) => sql(`UPDATE clock SET now = t(0) + ${seconds(time)} * interval '1 second'`);
   const link = () => assert.equal(sql("SELECT link('b_web')"), '1');
   const state = () =>
     sql('SELECT hours(deadline), read_based, cleared, receipt, envelope IS NOT NULL FROM messages');
   const status = () => sql('SELECT state FROM status()', 'a_phone');
+  // Convert database intervals directly to seconds. A float8 round trip
+  // through fractional hours can change even a one-second timestamp.
   function grant(role) {
     const row = sql(
-      `SELECT json_build_object('id', id, 'accepted', hours(accepted)*3600,
-       'read', CASE WHEN read_based THEN (hours(deadline)-24)*3600 END,
+      `SELECT json_build_object('id', id, 'accepted', extract(epoch FROM (accepted - t(0))),
+       'read', CASE WHEN read_based THEN extract(epoch FROM (deadline - t(0) - interval '24 hours')) END,
        'body', convert_from(envelope, 'UTF8')) FROM inbox()`,
       role,
     );
@@ -39,7 +42,7 @@ function service(t) {
   }
   function pull(role) {
     const row = sql(
-      `SELECT json_build_object('id', id, 'at', (hours(deadline)-24)*3600, 'cleared', cleared)
+      `SELECT json_build_object('id', id, 'at', extract(epoch FROM (deadline - t(0) - interval '24 hours')), 'cleared', cleared)
        FROM sync(ARRAY['${id}']::uuid[]) WHERE read_based`,
       role,
     );
@@ -74,13 +77,13 @@ async function installation(t, engine, db, role) {
   let disk = {};
   async function step(time, deadline, options = {}) {
     const { read, offline, restart, ack, grant, skipPull } = options;
-    const input = { seq: ++seq, epoch, now: time * hour, view: read ? 'recipient' : 'sender' };
+    const input = { seq: ++seq, epoch, now: seconds(time), view: read ? 'recipient' : 'sender' };
     if (grant) input.grant = grant;
     if (!offline) {
       input.sync = {
         indicators: db.sql(`SELECT receipts FROM accounts WHERE person = '${role[0]}'`) === 't',
         read: skipPull ? undefined : db.pull(role),
-        asOf: Number(db.sql('SELECT hours(service_now()) * 3600', role)),
+        asOf: Number(db.sql('SELECT extract(epoch FROM (service_now() - t(0)))', role)),
         ack,
       };
     }
@@ -92,7 +95,7 @@ async function installation(t, engine, db, role) {
     const gone = deadline == null;
     assert.equal(result.body, gone ? '' : body, label);
     assert.equal(result.preview, gone ? '' : preview, label);
-    assert.equal(result.deadline, gone ? undefined : deadline * hour, label);
+    assert.equal(result.deadline, gone ? undefined : seconds(deadline), label);
     if (gone) {
       assert.equal(disk.copy, undefined, label);
       assert.ok(!JSON.stringify(disk).includes(preview), label);
@@ -102,8 +105,8 @@ async function installation(t, engine, db, role) {
       assert.equal(disk.copy.id, id, label);
     }
     const expected = {};
-    if (options.report != null) expected.expiry = [{ id, at: options.report * hour }];
-    if (options.indicator) expected.indicator = time * hour;
+    if (options.report != null) expected.expiry = [{ id, at: seconds(options.report) }];
+    if (options.indicator) expected.indicator = seconds(time);
     assert.deepEqual(result.events, expected, label);
     return result.events.expiry?.[0];
   }
@@ -153,6 +156,34 @@ for (const engine of ['chromium', 'webkit']) {
     await reader.step(192, null);
     assert.deepEqual(reader.disk().guard.retired, {});
     assert.equal(db.state(), '');
+  });
+
+  test(engine + ' preserves a one-second read when synchronizing at second 57', async (t) => {
+    const db = service(t);
+    const reader = await installation(t, engine, db, 'b_phone');
+    const sender = await installation(t, engine, db, 'a_web');
+    await reader.step(0, 168, { grant: db.grant('b_phone') });
+    await sender.step(0, 168, { grant: db.grant('a_web') });
+    const first = 1 / hour;
+    const later = 57 / hour;
+    db.at(first);
+    const read = await reader.step(first, 24 + first, {
+      read: true,
+      report: first,
+      indicator: true,
+    });
+    assert.equal(read.at, 1);
+    const ack = reader.send(read, 'recorded');
+    db.at(later);
+    await sender.step(later, 24 + first);
+    assert.equal(sender.disk().copy.read, 1);
+    assert.equal(sender.disk().guard.now, 57);
+    await reader.step(later, 24 + first, { ack });
+    db.link();
+    assert.equal(db.grant('b_web').read, 1);
+    db.at(24 + first);
+    await sender.step(24 + first, null);
+    assert.equal(db.status(), '');
   });
 
   test(engine + ' clears a live report only on a matching terminal response', async (t) => {

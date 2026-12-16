@@ -7,10 +7,10 @@
   "scripts": {
     "web": "expo start --web --localhost",
     "ios": "expo start --ios --localhost",
-    "export:web": "expo export --platform web --output-dir dist/web",
+    "export:web": "node scripts/vendor-crypto.mjs --clean && expo export --platform web --output-dir dist/web",
     "export:ios": "expo export --platform ios --output-dir dist/ios",
-    "web:live": "EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo start --web --localhost",
-    "export:live": "EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo export --platform web --output-dir dist/live"
+    "web:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo start --web --localhost",
+    "export:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo export --platform web --output-dir dist/live"
   },
   "dependencies": {
     "@cryptochat/contracts": "0.0.0",

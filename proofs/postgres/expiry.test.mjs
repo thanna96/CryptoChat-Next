@@ -61,16 +61,37 @@ class Store {
   items = new Map();
   // Local reads not yet reported: only an ID and a time, kept after the text is retired.
   pending = new Map();
-  receive(lines) {
+  // A stale delivery cannot restore a deleted copy. No valid copy can survive
+  // acceptance plus 192 hours, so the marker and pending metadata are bounded.
+  retired = new Map();
+  retire(id, item) {
+    this.retired.set(id, item.accepted + 192);
+    this.items.delete(id);
+  }
+  update(item, deadline, readBased, cleared) {
+    if (readBased && !item.readBased) {
+      const extend = !cleared || this.ownWindow(item) !== undefined;
+      item.shared = extend ? deadline : Math.min(item.shared, deadline);
+      item.readBased = true;
+    } else if (readBased || !item.readBased) {
+      // A restored unread deadline never replaces a read-based one already learned.
+      item.shared = Math.min(item.shared, deadline);
+    }
+  }
+  receive(lines, now) {
+    this.visible(now);
     for (const line of lines) {
       const [id, accepted, deadline, basis] = line.split('|');
-      if (this.items.has(id)) continue;
-      this.items.set(id, { accepted: +accepted, shared: +deadline, readBased: basis === 't' });
+      if (this.retired.has(id) || now >= +accepted + 192) continue;
+      const current = this.items.get(id);
+      if (current) this.update(current, +deadline, basis === 't', false);
+      else this.items.set(id, { accepted: +accepted, shared: +deadline, readBased: basis === 't' });
     }
+    this.visible(now);
   }
   readLocally(id, hours) {
     const item = this.items.get(id);
-    if (item.read !== undefined || hours >= this.deadline(item)) return;
+    if (!item || item.read !== undefined || hours >= this.deadline(item)) return;
     item.read = hours;
     this.pending.set(id, hours);
   }
@@ -84,19 +105,8 @@ class Store {
     for (const id of this.pending.keys()) if (!known.has(id)) this.pending.delete(id);
     for (const [id, item] of this.items) {
       const update = known.get(id);
-      if (!update) {
-        this.items.delete(id);
-        continue;
-      }
-      const [deadline, readBased, cleared] = [+update[1], update[2] === 't', update[3] === 't'];
-      if (readBased && !item.readBased) {
-        const extend = !cleared || this.ownWindow(item) !== undefined;
-        item.shared = extend ? deadline : Math.min(item.shared, deadline);
-        item.readBased = true;
-      } else if (readBased || !item.readBased) {
-        // A restored unread deadline never replaces a read-based one already learned.
-        item.shared = Math.min(item.shared, deadline);
-      }
+      if (!update) this.retire(id, item);
+      else this.update(item, +update[1], update[2] === 't', update[3] === 't');
     }
     this.visible(now);
   }
@@ -106,7 +116,12 @@ class Store {
     return item.readBased ? Math.min(own, item.shared) : own;
   }
   visible(now) {
-    for (const [id, item] of this.items) if (now >= this.deadline(item)) this.items.delete(id);
+    for (const [id, item] of this.items) if (now >= this.deadline(item)) this.retire(id, item);
+    for (const [id, until] of this.retired) {
+      if (now < until) continue;
+      this.retired.delete(id);
+      this.pending.delete(id);
+    }
     return [...this.items.keys()].sort();
   }
   // Send pending reads. Every answer is final, so each is reported once.
@@ -335,8 +350,8 @@ test('an offline read at day six hour 23 keeps its own window after the service 
   const m = uuid7(0, 1);
   assert.equal(await send(sender, m, 'ab', 'offline'), 't');
   db.at(1);
-  senderStore.receive(await rows(sender));
-  readerStore.receive(await rows(reader));
+  senderStore.receive(await rows(sender), 1);
+  readerStore.receive(await rows(reader), 1);
 
   // The phone loses its connection and shows the conversation at hour 167.
   readerStore.readLocally(m, 167);
@@ -384,10 +399,10 @@ test('two offline final-hour reads reported after the purge keep only local copi
     const [senderStore, companionStore, phoneStore, browserStore] = [1, 2, 3, 4].map(
       () => new Store(),
     );
-    senderStore.receive(await rows(sender));
-    companionStore.receive(await rows(companion));
-    phoneStore.receive(await rows(phone));
-    browserStore.receive(await rows(browser));
+    senderStore.receive(await rows(sender), 1);
+    companionStore.receive(await rows(companion), 1);
+    phoneStore.receive(await rows(phone), 1);
+    browserStore.receive(await rows(browser), 1);
 
     // Both recipient installations show the message while offline in the final hours.
     browserStore.readLocally(m, 166);
@@ -437,7 +452,7 @@ test('two offline final-hour reads reported after the purge keep only local copi
       store.reconcile(lines, 169);
     }
     const lagging = new Store();
-    lagging.receive([`${m}|0|168|f`]);
+    lagging.receive([`${m}|0|168|f`], 1);
     lagging.reconcile(lines, 167.95);
     assert.deepEqual(lagging.visible(167.95), [m]);
     assert.deepEqual(lagging.visible(168), []);
@@ -468,9 +483,9 @@ test('a recipient that retired its text still reports an earlier read as expiry 
   assert.equal(await send(sender, m, 'ab', 'retired'), 't');
   db.at(0.5);
   const [senderStore, phoneStore, browserStore] = [1, 2, 3].map(() => new Store());
-  senderStore.receive(await rows(sender));
-  phoneStore.receive(await rows(phone));
-  browserStore.receive(await rows(browser));
+  senderStore.receive(await rows(sender), 0.5);
+  phoneStore.receive(await rows(phone), 0.5);
+  browserStore.receive(await rows(browser), 0.5);
 
   // The phone shows the message offline at hour 1 and retires the text at hour 25.
   phoneStore.readLocally(m, 1);
@@ -479,6 +494,12 @@ test('a recipient that retired its text still reports an earlier read as expiry 
   assert.deepEqual([...phoneStore.pending], [[m, 1]]);
 
   db.at(30);
+  // The service is still unaware of the offline read and offers the text again.
+  const resend = await rows(phone);
+  assert.deepEqual(resend, [`${m}|0|168|f`]);
+  phoneStore.receive(resend, 30);
+  assert.deepEqual(phoneStore.visible(30), []);
+  assert.deepEqual([...phoneStore.pending], [[m, 1]]);
   assert.deepEqual(await inbox(browser), [m]);
   assert.deepEqual(await status(sender), [`${m}|sent`]);
   assert.deepEqual(await phoneStore.report(phone), ['recorded']);
@@ -509,7 +530,7 @@ test('local copies keep the basis of imported and synchronized deadlines', async
   assert.equal(await send(sender, final, 'ab', 'final'), 't');
   db.at(1);
   const senderStore = new Store();
-  senderStore.receive(await rows(sender));
+  senderStore.receive(await rows(sender), 1);
   await inbox(phone);
   assert.equal(await read(phone, early, 1), 'recorded');
 
@@ -521,7 +542,7 @@ test('local copies keep the basis of imported and synchronized deadlines', async
   const browserStore = new Store();
   const imported = await rows(browser);
   assert.deepEqual(imported, [`${early}|0|25|t`, `${final}|0|168|f`].sort());
-  browserStore.receive(imported);
+  browserStore.receive(imported, 2);
   browserStore.readLocally(early, 20);
   assert.deepEqual(browserStore.visible(25 - 1e-9), [early, final].sort());
   assert.deepEqual(browserStore.visible(25), [final]);
@@ -536,6 +557,73 @@ test('local copies keep the basis of imported and synchronized deadlines', async
     assert.deepEqual(store.visible(191 - 1e-9), [final]);
     assert.deepEqual(store.visible(191), []);
   }
+});
+
+test('a fresh subscriber can fetch a late extension but retired local copies stay gone', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const m = uuid7(0, 1);
+  assert.equal(await send(sender, m, 'ab', 'extended'), 't');
+  db.at(1);
+  const prior = await rows(sender);
+  const old = new Store();
+  const cold = new Store();
+  old.receive(prior, 1);
+  cold.receive(prior, 1);
+  await inbox(reader);
+  db.at(167);
+  assert.equal(await read(reader, m, 167), 'recorded');
+  assert.deepEqual(old.visible(168), []);
+  db.at(169);
+  const later = await rows(sender);
+  assert.deepEqual(later, [`${m}|0|191|t`]);
+  for (const store of [old, cold]) {
+    store.receive(later, 169);
+    store.reconcile(await sync(sender, [m]), 169);
+    assert.deepEqual(store.visible(169), []);
+    assert.deepEqual([...store.retired], [[m, 192]]);
+    assert.deepEqual(store.visible(192), []);
+    assert.equal(store.retired.size, 0);
+  }
+  assert.equal(db.sql("SELECT link('b_web')"), '1');
+  const fresh = new Store();
+  fresh.receive(await rows(db.connect('b_web')), 169);
+  assert.deepEqual(fresh.visible(169), [m]);
+  assert.deepEqual(fresh.visible(191), []);
+});
+
+test('a repeated fetch applies an earlier read deadline without a separate sync', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const store = new Store();
+  const m = uuid7(0, 1);
+  assert.equal(await send(sender, m, 'ab', 'refresh'), 't');
+  db.at(0.5);
+  const original = await rows(sender);
+  store.receive(original, 0.5);
+  await inbox(reader);
+  db.at(1);
+  assert.equal(await read(reader, m, 1), 'recorded');
+  db.at(2);
+  store.receive(await rows(sender), 2);
+  store.receive(original, 2);
+  assert.deepEqual(store.visible(25 - 1e-9), [m]);
+  assert.deepEqual(store.visible(25), []);
+});
+
+test('a default-on account reports a first-minute read before any toggle', async (t) => {
+  const db = setup(t);
+  const sender = db.connect('a_phone');
+  const reader = db.connect('b_phone');
+  const m = uuid7(0, 1);
+  assert.equal(await send(sender, m, 'ab', 'first-minute'), 't');
+  await inbox(reader);
+  const minute = "t(0) + interval '1 minute'";
+  db.at(minute);
+  assert.equal(await read(reader, m, minute), 'recorded');
+  assert.deepEqual(await status(sender), [`${m}|read`]);
 });
 
 test('an indicator stays hidden for reads near a setting change', async (t) => {
@@ -580,8 +668,8 @@ test('concurrent reads keep the earliest and a late earlier read only shortens',
   db.at(1);
   const phoneStore = new Store();
   const browserStore = new Store();
-  phoneStore.receive(await rows(phone));
-  browserStore.receive(await rows(browser));
+  phoneStore.receive(await rows(phone), 1);
+  browserStore.receive(await rows(browser), 1);
 
   db.at(100);
   const later = `SELECT report_read('${ids[0]}', t(95), 'thread')`;
@@ -725,7 +813,7 @@ test('an installation linked near expiry gets only unexpired copies and existing
   assert.equal(db.sql("SELECT link('b_web')"), '2');
   const browser = db.connect('b_web');
   const store = new Store();
-  store.receive(await rows(browser));
+  store.receive(await rows(browser), 167 + 50 / 60);
   assert.deepEqual(store.visible(167.84), [near, later].sort());
   assert.equal(db.row(near, 'hours(deadline)'), '168');
   assert.equal(db.row(later, 'hours(deadline)'), '169');
@@ -861,9 +949,9 @@ test('a restored backup fails closed and keeps the payload until the backup is d
   const senderStore = new Store();
   const readerStore = new Store();
   const companionStore = new Store();
-  senderStore.receive(await rows(sender));
-  readerStore.receive(await rows(reader));
-  companionStore.receive(await rows(db.connect('a_web')));
+  senderStore.receive(await rows(sender), 1);
+  readerStore.receive(await rows(reader), 1);
+  companionStore.receive(await rows(db.connect('a_web')), 1);
   db.at(50);
   const backup = join(db.root, 'backup.sql');
   db.tool('pg_dump', '-d', 'postgres', '-f', backup);

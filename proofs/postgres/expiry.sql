@@ -38,7 +38,7 @@ INSERT INTO clock (now) VALUES (t(0));
 CREATE TABLE public.accounts (
     person text PRIMARY KEY,
     receipts boolean NOT NULL DEFAULT true,
-    receipts_changed timestamptz NOT NULL DEFAULT t(0)
+    receipts_changed timestamptz
 );
 INSERT INTO accounts (person) VALUES ('a'), ('b'), ('c');
 
@@ -222,8 +222,8 @@ BEGIN
     IF late THEN PERFORM clear(now_ts, message_id); END IF;
     -- Show the indicator only if receipts were on continuously from before the read until
     -- now. The margin covers the tolerated device clock skew. Ties stay hidden.
-    SELECT receipts AND receipts_changed + interval '5 minutes' < seen INTO visible
-    FROM accounts WHERE person = reader;
+    SELECT receipts AND (receipts_changed IS NULL OR receipts_changed + interval '5 minutes' < seen)
+    INTO visible FROM accounts WHERE person = reader;
     UPDATE messages SET deadline = seen + interval '24 hours', read_based = true,
         receipt = CASE WHEN NOT late THEN coalesce(receipt, true) AND visible END
     WHERE id = message_id;

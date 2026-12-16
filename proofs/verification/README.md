@@ -61,13 +61,13 @@ Tested 16 December 2026 UTC on an Apple silicon Mac with macOS 27.3, Node.js 24.
 | Node.js 24.18.1                                                  | Passed                           |
 | Chromium 160.0.8195.19, Playwright                               | Passed                           |
 | WebKit 27.2, Playwright                                          | Passed                           |
-| Safari on an iPhone 17 simulator, iOS 27.2 (24B8117), Xcode 27.2 | Initial 3/4, revised 1/1         |
+| Safari on an iPhone 17 simulator, iOS 27.2 (24B8117), Xcode 27.2 | Initial 3/4, revised 2/2         |
 | Desktop Safari                                                   | Unverified                       |
 | Physical iPhone                                                  | Unverified                       |
 
 The initial simulator run failed without a retained cause. The next three passed. Three additional runs during review timed out. In the two with diagnostics, Safari requested the initial HTML but no verification script. Those attempts provide no SDK result.
 
-The revised runner first checks that Safari requests a script from a separate local readiness page. It allows a single restart of that disposable Safari instance if the readiness check stalls. It opens the verification URL once and never retries a failed scenario. A fresh simulator passed all 123 observations with this check in place. The cause of the earlier cold-start stalls remains unconfirmed. Retest on upgrades and keep actual Safari and physical iPhone testing separate.
+The revised runner first checks that Safari requests a script from a separate local readiness page. It allows a single restart of that disposable Safari instance if the readiness check stalls. It opens the verification URL once and never retries a failed scenario. Both revised runs with the pinned Node host passed all 123 observations on fresh simulators. The second run, with exact SDK cancellation checks enabled, needed the single readiness restart. A separate host-runtime cross-check also passed after a readiness restart and is excluded from the pinned counts. The cause of the earlier cold-start stalls remains unconfirmed. Retest on upgrades and keep actual Safari and physical iPhone testing separate.
 
 Wire CoreCrypto 12.0.0 was inspected without starting its WebAssembly module. Its exports include no SAS, QR or verification flow. Identity attestation is available through [X.509 credential acquisition](https://github.com/wireapp/core-crypto/blob/v12.0.0/cc-book/src/concepts/mls.md#credentials-and-key-packages), which needs an ACME service, an identity provider and trust anchors. The release also exposes `getDeviceIdentities`, `getUserIdentities` and Proteus fingerprints. Comparing those values by hand would be a new verification protocol. **Stop Wire for contact verification** unless a supported QR or matching-code flow appears or the owner approves certificate infrastructure separately.
 

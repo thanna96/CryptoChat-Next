@@ -54,6 +54,18 @@ Each test uses its own disposable cluster with a private Unix socket. Leave any 
 4. Try Theo's failed message while simulating offline behavior. Reconnect and confirm a single copy. Hide read labels and inspect the expiry explanation. Sample messages have no running deletion timer.
 5. Walk through settings and confirmation dialogs with a screen reader. Check that sender, message, status, controls and the demo warning are understandable without relying on color. Repeat at large text sizes.
 
+## Isolated verification proof
+
+The [SDK verification proof](../proofs/verification/README.md) downloads checksum-verified releases into a temporary directory and runs synthetic QR and matching-code scenarios. It is a separate local check. From the repository root, run it in Node and each browser engine.
+
+```sh
+node proofs/verification/run.mjs node
+node proofs/verification/run.mjs chromium
+node proofs/verification/run.mjs webkit
+```
+
+Its unit tests run with `npm test` without the download. Report simulator Safari, desktop Safari and physical iPhone results separately.
+
 ## iOS preflight
 
 On a Mac with Xcode installed, inspect the selected developer tools and available runtimes.

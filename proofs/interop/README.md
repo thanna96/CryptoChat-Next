@@ -1,6 +1,6 @@
 # Browser and Swift interoperability
 
-[Issue #6](https://github.com/thanna96/CryptoChat-Next/issues/6) · [Candidate evaluation](../../docs/messaging-stacks.md) · [Storage check](../bindings/README.md)
+[Issue #6](https://github.com/thanna96/CryptoChat-Next/issues/6) · [Candidate evaluation](../../docs/messaging-stacks.md) · [Storage check](../bindings/README.md) · [Browser interruption results](interruptions/README.md)
 
 **Partial result. Keep the messenger synthetic.** This exercise uses the released Wire CoreCrypto 12.0.0 browser and Swift bindings and two invented devices. Its Basic credentials have [no external identity attestation](https://github.com/wireapp/core-crypto/blob/v12.0.0/cc-book/src/concepts/mls.md#credentials-and-key-packages). A passing exchange says nothing about who controls the other device. There is no link to a user account, contact list or running demo.
 
@@ -17,7 +17,7 @@ node proofs/interop/run.mjs simulator-safari
 
 Each command stages [checksum-verified releases](../bindings/prepare.sh) outside the checkout, builds an isolated SwiftUI app and creates a new simulator. The first two commands also create fresh browser profiles. The last opens Safari in that same disposable simulator. A normal run cleans up its own simulator, profile, build and artifacts. If the process is forcibly stopped, inspect the temporary resources for that run before removing them. Do not upload raw logs or test directories.
 
-The [driver](run.mjs) moves a public key package, an MLS Welcome and encrypted application messages through a [loopback fixture](handoff.mjs). Its address changes on every run. There are no external service calls during the message exchange. Never give the fixture real user data. [Three unit tests](../../tests/interop.test.mjs) run with `npm test` on Linux and cover the handoff logic. The native exchange is a separate local check.
+The [driver](run.mjs) moves a public key package, an MLS Welcome and encrypted application messages through a [loopback fixture](handoff.mjs). Its address changes on every run. There are no external service calls during the message exchange. Never give the fixture real user data. [Six unit tests](../../tests/interop.test.mjs) run with `npm test` and cover both loopback fixtures. The SDK exchanges run separately.
 
 ## What the test checks
 
@@ -31,7 +31,7 @@ The [driver](run.mjs) moves a public key package, an MLS Welcome and encrypted a
 
 [The Swift adapter](ios/Probe.swift) stores the database key in the simulator Keychain with [when-unlocked, device-only accessibility](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly). It checks file and key presence before reopening. The missing-key control uses an empty test slot so the original entry is available for the reinstall check. The database control temporarily moves the file with the app stopped.
 
-[The browser adapter](browser/store.js) persists a non-extractable wrapping key and wrapped database key in IndexedDB using [Web Crypto key wrapping](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/wrapKey). The raw database key is briefly available to the application for the SDK call. Same-origin code can request unwrapping. This does not establish hardware-backed protection. The test exercises an empty store with the original key, then clears the wrapping record before reopening. Reopening requires exactly one matching credential for the device ID and suite. A single substituted credential under the same identifiers remains untested.
+[The browser adapter](browser/store.js) persists a non-extractable wrapping key and wrapped database key in IndexedDB using [Web Crypto key wrapping](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/wrapKey). The raw database key is briefly available to the application for the SDK call. Same-origin code can request unwrapping. This does not establish hardware-backed protection. The test exercises an empty store with the original key, then clears the wrapping record before reopening. Reopening requires exactly one matching credential for the device ID and suite. The [browser-only experiment](interruptions/README.md) also checks a substituted credential and a restored older profile.
 
 ## Results and stop conditions
 
@@ -46,4 +46,4 @@ Tested 15 December 2026 UTC on macOS with Xcode 27.2 (27B52), Swift 6.4.2, iPhon
 
 The [earlier ephemeral WebKit failure](../../docs/messaging-stacks.md#results-on-this-mac) still applies. Safari WebDriver automation was disabled on this Mac. The owner will connect a physical iPhone and configure development signing separately. No signed device result is inferred.
 
-Before choosing a stack, require supported QR and trusted-code verification with bilateral confirmation. Hold queued sends across mismatches, cancellation, lost endorsements or device changes. Repeat with desktop Safari and a physical development build. Test a real disconnection, a durable outbox, abrupt process loss between encryption and persistence, and a membership change accepted by a service just before the local transaction fails. An aborted callback demonstrates withheld output. It cannot establish crash consistency or rule out key reuse. The acknowledgement loss is simulated and restarts are orderly. It has no network delivery or membership authority. Keep [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) and [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) open.
+This simulator exchange uses orderly restarts and a discarded acknowledgement. The separate [browser interruption tests](interruptions/README.md) found that a received membership commit can outlive the sender's local change and that restoring an older profile can admit a replay. Keep [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) and [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) open. Require supported recovery, bilateral QR and trusted-code verification, and held sends across mismatches, cancellation, lost endorsements or device changes. Repeat the interruption and disconnection tests with desktop Safari, a physical development build and the intended delivery authority.

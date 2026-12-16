@@ -8,26 +8,7 @@ import { createInterface } from 'node:readline';
 const env = { PATH: process.env.PATH, LC_ALL: 'C' };
 const options = { encoding: 'utf8', env, timeout: 30000 };
 
-export function database(t) {
-  const bin = execFileSync('pg_config', ['--bindir'], options).trim();
-  // A short Unix socket path also works on macOS with its long system TMPDIR.
-  const root = mkdtempSync('/tmp/cryptochat-postgres-');
-  const data = join(root, 'data');
-  const clients = new Set();
-  let attemptedStart = false;
-  const control = (...args) =>
-    execFileSync(join(bin, 'pg_ctl'), ['-D', data, '-w', '-t', '20', ...args], options);
-
-  t.after(() => {
-    for (const child of clients) child.stdin.end();
-    // pg_ctl can time out while the server keeps starting in the background.
-    if (attemptedStart) {
-      const { status } = spawnSync(join(bin, 'pg_ctl'), ['status', '-D', data], options);
-      if (status === 0) control('stop', '-m', 'fast');
-      else if (status !== 3) throw Error('Cannot confirm that the temporary cluster stopped');
-    }
-    rmSync(root, { recursive: true, force: true });
-  });
+function initialize(data, bin) {
   execFileSync(
     join(bin, 'initdb'),
     [
@@ -42,6 +23,34 @@ export function database(t) {
     ],
     options,
   );
+}
+
+export function database(t, restore) {
+  const bin = execFileSync('pg_config', ['--bindir'], options).trim();
+  // A short Unix socket path also works on macOS with its long system TMPDIR.
+  const root = mkdtempSync('/tmp/cryptochat-postgres-');
+  const data = join(root, 'data');
+  const clients = new Set();
+  let attemptedStart = false;
+  const control = (...args) =>
+    execFileSync(join(bin, 'pg_ctl'), ['-D', data, '-w', '-t', '20', ...args], {
+      ...options,
+      stdio: 'pipe',
+    });
+
+  t.after(() => {
+    for (const child of clients) child.stdin.end();
+    // pg_ctl can time out while the server keeps starting in the background.
+    if (attemptedStart) {
+      const { status } = spawnSync(join(bin, 'pg_ctl'), ['status', '-D', data], options);
+      if (status === 0) control('stop', '-m', 'fast');
+      else if (status !== 3) throw Error('Cannot confirm that the temporary cluster stopped');
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+  // A physical restore supplies a private copy instead of running initdb.
+  if (restore) restore(data);
+  else initialize(data, bin);
   appendFileSync(
     join(data, 'postgresql.conf'),
     [
@@ -89,6 +98,9 @@ export function database(t) {
       input: '',
     });
   }
+  function verifyBackup(directory) {
+    execFileSync(join(bin, 'pg_verifybackup'), ['--quiet', directory], options);
+  }
   // Open connections end with the old server. An immediate stop simulates a crash.
   function restart(mode = 'fast') {
     control('stop', '-m', mode);
@@ -119,6 +131,7 @@ export function database(t) {
       }
     };
   }
-  t.diagnostic('PostgreSQL ' + sql('show server_version'));
-  return { sql, load, connect, tool, restart, root, data };
+  // A restored server can still be replaying WAL when pg_ctl returns.
+  if (!restore) t.diagnostic('PostgreSQL ' + sql('show server_version'));
+  return { sql, load, connect, tool, verifyBackup, restart, root, data };
 }

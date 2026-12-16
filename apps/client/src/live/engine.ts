@@ -381,10 +381,11 @@ export class LiveEngine {
     }
     if (response.me) await this.applyMe(response.me);
     if (this.state.phase !== 'ready') return;
-    if (full || response.contacts.length) {
-      await this.setContacts(mergeContacts(this.state.contacts, response.contacts, full));
-    }
+    // The local service returns the full contact list on every sync, so removals show too.
+    void full;
+    await this.setContacts(mergeContacts(this.state.contacts, response.contacts, true));
     if (this.session) {
+      await this.retryAwaitingKeys();
       for (const envelope of response.messages) await this.receive(envelope);
       for (const update of response.updates) await this.applyMessageUpdate(update);
       this.cursor = response.next;
@@ -474,21 +475,40 @@ export class LiveEngine {
       if (!existing?.receipted) void this.receipt(envelope.messageId);
       return;
     }
-    let text: string | null;
+    const base = existing ?? received(envelope, null);
+    await this.decryptInto(base, envelope.ciphertext);
+  }
+
+  /** Decrypts into the local copy. A missing room key keeps the ciphertext for a later sync. */
+  private async decryptInto(message: LocalMessage, ciphertext: unknown) {
+    const session = this.session;
+    const contact = this.contactFor(message.conversationId);
+    if (!session || !contact || message.acceptedAt === undefined) return;
+    let text: string | null = null;
+    let awaitingKey: unknown = undefined;
     try {
       text = await session.decrypt({
         roomId: contact.roomId,
         senderUserId: contact.cryptoUserId,
-        messageId: envelope.messageId,
-        acceptedAt: envelope.acceptedAt,
-        ciphertext: envelope.ciphertext,
+        messageId: message.id,
+        acceptedAt: message.acceptedAt,
+        ciphertext,
       });
-    } catch {
-      text = null;
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      // A second ciphertext for the same key material is never shown or stored.
+      if (code === 'replayed') return;
+      if (code === 'missing_key') awaitingKey = ciphertext;
     }
-    const message = existing ? { ...existing, text } : received(envelope, text);
-    await this.putMessage(message);
-    if (text !== null) void this.receipt(envelope.messageId);
+    await this.putMessage({ ...message, text, awaitingKey });
+    if (text !== null) void this.receipt(message.id);
+  }
+
+  private async retryAwaitingKeys() {
+    for (const message of Object.values(this.state.messages)) {
+      if (message.from === 'contact' && message.awaitingKey !== undefined)
+        await this.decryptInto(message, message.awaitingKey);
+    }
   }
 
   private async receipt(id: string) {
@@ -708,9 +728,12 @@ export class LiveEngine {
           );
           message = { ...message, ciphertext };
           await this.putMessage(message);
-        } catch {
+        } catch (error) {
+          const code = (error as { code?: string } | null)?.code;
           await this.putMessage({ ...message, status: 'failed', needsConfirmation: true });
-          this.set({});
+          if (code === 'changed' || code === 'unsigned_device' || code === 'not_verified')
+            this.set({ held: { ...this.state.held, [message.conversationId]: true } });
+          else this.set({});
           void this.refreshPeers();
           return;
         }

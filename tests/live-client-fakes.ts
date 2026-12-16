@@ -138,7 +138,8 @@ export function syncResponse(overrides: Partial<SyncResponse> = {}): SyncRespons
       oneTimeKeyCounts: {},
       unusedFallbackKeyTypes: [],
     },
-    contacts: [],
+    // The local service returns the full contact list on every sync.
+    contacts: [contact()],
     messages: [],
     updates: [],
     ...overrides,

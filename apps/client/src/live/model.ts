@@ -45,6 +45,11 @@ export type LocalMessage = {
   readPending?: boolean;
   /** The delivery receipt was answered by the service. */
   receipted?: boolean;
+  /**
+   * The room key had not arrived. The envelope's ciphertext is kept so decryption can be retried
+   * after the next sync. Hidden until it decrypts.
+   */
+  awaitingKey?: unknown;
 };
 
 /** Left behind when a copy is removed so a repeated envelope is never restored. */
@@ -315,7 +320,7 @@ export function chatReady(contact: Contact, held: Record<string, boolean>): bool
 export function toView(input: ViewInput): LiveView {
   const byConversation = new Map<string, LocalMessage[]>();
   for (const message of Object.values(input.messages)) {
-    if (isExpired(message, input.now)) continue;
+    if (isExpired(message, input.now) || message.awaitingKey !== undefined) continue;
     const list = byConversation.get(message.conversationId) ?? [];
     list.push(message);
     byConversation.set(message.conversationId, list);

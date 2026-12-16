@@ -36,6 +36,8 @@ If Bob first reads offline at day six, hour 23, his phone gets a full 24 hours. 
 
 ## M1 decision
 
+**Stop before M2.** The [interim review](m1-review.md) records the failed interruption and restore checks, missing physical results and remaining decisions. Keep accounts and live delivery out of the demo.
+
 The [candidate evaluation](messaging-stacks.md) records the releases, local storage tests, potential hosts and remaining risks for [#5](https://github.com/thanna96/CryptoChat-Next/issues/5). Synapse's built-in retention failed the quiet-room test. Wire CoreCrypto remains an isolated experiment. Neither approach is selected.
 
 Require three independent proofs with synthetic accounts before the [architecture decision](https://github.com/thanna96/CryptoChat-Next/issues/7).

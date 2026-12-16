@@ -94,8 +94,9 @@ export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props
                 </View>
                 <Text style={styles.copy}>
                   A message that nobody reads disappears {days(limits.unreadSeconds)} after the
-                  service accepts it. When the recipient first sees it in the open chat, it
-                  disappears for both people {days(limits.readSeconds)} later, if that is sooner.
+                  service accepts it. When the recipient first sees it in the open chat, a new timer
+                  starts: it disappears for both people {days(limits.readSeconds)} after that first
+                  read.
                 </Text>
                 <Text style={styles.copy}>
                   Turning off read indicators hides the read label. It does not change when a

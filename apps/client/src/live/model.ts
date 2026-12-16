@@ -24,8 +24,13 @@ export type LocalMessage = {
   /** Display time in milliseconds: the attempt time for mine, acceptance for theirs. */
   timeMs: number;
   acceptedAt?: number;
-  /** The service deadline as last learned. It only moves earlier. */
+  /**
+   * When this copy must be gone. Unread, it is the unread limit. The first read replaces it with
+   * the read time plus the read lifetime, which can be later. After that it only moves earlier.
+   */
   deadline?: number;
+  /** The later deadline of the first read has been adopted. No later value is accepted again. */
+  extended?: boolean;
 
   // Sent messages
   status?: OwnStatus;
@@ -68,14 +73,23 @@ export function clockNow(nowMs: number, highWater: number): number {
   return Math.max(Math.floor(nowMs / 1000), highWater);
 }
 
-/** The time this copy must be gone, combining the service deadline with the local rules. */
+/** The time this copy must be gone. */
 export function deadlineOf(message: LocalMessage): number | undefined {
-  let result = message.deadline;
-  if (message.from === 'contact' && message.acceptedAt !== undefined) {
-    result = earlier(result, message.acceptedAt + limits.unreadSeconds);
-    if (message.readAt !== undefined) result = earlier(result, message.readAt + limits.readSeconds);
-  }
-  return result;
+  if (message.deadline !== undefined) return message.deadline;
+  if (message.from === 'contact' && message.acceptedAt !== undefined)
+    return message.acceptedAt + limits.unreadSeconds;
+  return undefined;
+}
+
+/**
+ * Applies a deadline from the service. A later value is accepted exactly once, for the first
+ * read. Every other change only moves the deadline earlier.
+ */
+export function moveDeadline(message: LocalMessage, deadline: number): LocalMessage {
+  const current = deadlineOf(message);
+  if (current === undefined) return { ...message, deadline };
+  if (deadline > current && !message.extended) return { ...message, deadline, extended: true };
+  return { ...message, deadline: Math.min(current, deadline) };
 }
 
 export function isExpired(message: LocalMessage, now: number): boolean {
@@ -172,7 +186,7 @@ export function applyAccepted(message: LocalMessage, accepted: Accepted): LocalM
     ...message,
     status: advanceStatus(message.status === 'failed' ? 'queued' : message.status, 'sent'),
     acceptedAt: accepted.acceptedAt,
-    deadline: earlier(message.deadline, accepted.deadline),
+    deadline: message.extended ? earlier(message.deadline, accepted.deadline) : accepted.deadline,
     needsConfirmation: false,
     nextAttemptMs: undefined,
   };
@@ -184,8 +198,22 @@ export function applyUpdate(
   update: MessageUpdate,
   now: number,
 ): LocalMessage | null {
-  if (update.cleared || now >= update.deadline) return null;
-  const next: LocalMessage = { ...message, deadline: earlier(message.deadline, update.deadline) };
+  let next: LocalMessage;
+  if (update.cleared) {
+    // The service copy is gone. A copy this device displayed before the unread limit keeps its
+    // own read lifetime if that is later. Nothing is ever extended past the current deadline.
+    const own =
+      message.from === 'contact' &&
+      message.readAt !== undefined &&
+      message.acceptedAt !== undefined &&
+      message.readAt < message.acceptedAt + limits.unreadSeconds
+        ? message.readAt + limits.readSeconds
+        : undefined;
+    const target = Math.max(update.deadline, own ?? update.deadline);
+    next = { ...message, deadline: Math.min(deadlineOf(message) ?? target, target) };
+  } else {
+    next = moveDeadline(message, update.deadline);
+  }
   if (message.from === 'me' && update.status)
     next.status = advanceStatus(message.status, update.status);
   return isExpired(next, now) ? null : next;
@@ -203,11 +231,13 @@ export function canRecordRead(message: LocalMessage, now: number): boolean {
 export function recordRead(message: LocalMessage, deviceNow: number): LocalMessage {
   // A device clock behind the acceptance time still records a valid read at acceptance.
   const readAt = Math.max(deviceNow, message.acceptedAt ?? deviceNow);
-  return { ...message, readAt, readPending: true };
+  // The first read replaces the unread limit, even when that is later.
+  return moveDeadline({ ...message, readAt, readPending: true }, readAt + limits.readSeconds);
 }
 
+/** `expired` means other copies are gone. This copy keeps the returned deadline. */
 export function applyReadResult(message: LocalMessage, result: ReadResult): LocalMessage {
-  return { ...message, readPending: false, deadline: earlier(message.deadline, result.deadline) };
+  return { ...moveDeadline(message, result.deadline), readPending: false };
 }
 
 // ---------------------------------------------------------------------------------------------

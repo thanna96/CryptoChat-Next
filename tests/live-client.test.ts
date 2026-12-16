@@ -163,45 +163,62 @@ test('outbox timing backs off and stops after the retry window', () => {
   assert.equal(accepted.deadline, t0 + 5);
 });
 
-test('deadlines only move earlier and combine the unread and read rules', () => {
+test('the first read may move the deadline later once, then it only moves earlier', () => {
   const message = incoming();
+  const update = (deadline: number, cleared = false) => ({
+    messageId: 'm1',
+    conversationId: 'c1',
+    deadline,
+    cleared,
+  });
   assert.equal(deadlineOf(message), t0 + limits.unreadSeconds);
-  const read = recordRead(message, t0 + 100);
-  assert.equal(read.readAt, t0 + 100);
+  // A read on day six replaces the unread limit with a later read deadline.
+  const lateRead = t0 + 6 * day;
+  const read = recordRead(message, lateRead);
+  assert.equal(read.readAt, lateRead);
   assert.equal(read.readPending, true);
+  assert.equal(deadlineOf(read), lateRead + limits.readSeconds);
+  assert.ok(deadlineOf(read)! > t0 + limits.unreadSeconds);
+  // After that, a later deadline never extends the copy and an earlier one applies.
   assert.equal(
-    deadlineOf(read),
-    Math.min(t0 + limits.unreadSeconds, t0 + 100 + limits.readSeconds),
+    applyUpdate(read, update(t0 + 30 * day), t0)?.deadline,
+    lateRead + limits.readSeconds,
   );
-  // A later service deadline never extends the copy.
-  const later = applyUpdate(
-    message,
-    { messageId: 'm1', conversationId: 'c1', deadline: t0 + 30 * day, cleared: false },
+  assert.equal(applyUpdate(read, update(t0 + 10), t0)?.deadline, t0 + 10);
+  // The sender adopts the reader's later deadline exactly once.
+  const mine: LocalMessage = {
+    id: 'm1',
+    conversationId: 'c1',
+    from: 'me',
+    text: 'Invented',
+    timeMs: t0 * 1000,
+    status: 'sent',
+  };
+  const sent = applyAccepted(mine, {
+    messageId: 'm1',
+    acceptedAt: t0,
+    deadline: t0 + limits.unreadSeconds,
+  });
+  const extended = applyUpdate(
+    sent,
+    { ...update(lateRead + limits.readSeconds), status: 'read' },
     t0,
   );
-  assert.equal(later?.deadline, t0 + limits.unreadSeconds);
-  const sooner = applyUpdate(
-    message,
-    { messageId: 'm1', conversationId: 'c1', deadline: t0 + 10, cleared: false },
-    t0,
-  );
-  assert.equal(sooner?.deadline, t0 + 10);
+  assert.equal(extended?.deadline, lateRead + limits.readSeconds);
+  assert.equal(extended?.status, 'read');
   assert.equal(
-    applyUpdate(
-      message,
-      { messageId: 'm1', conversationId: 'c1', deadline: t0 + day, cleared: true },
-      t0,
-    ),
-    null,
+    applyUpdate(extended!, update(t0 + 40 * day), t0)?.deadline,
+    lateRead + limits.readSeconds,
   );
+  // A cleared copy goes at its deadline, unless this device displayed it before the unread limit.
+  assert.equal(applyUpdate(message, update(t0, true), t0), null);
+  assert.equal(applyUpdate(message, update(t0 + 50, true), t0)?.deadline, t0 + 50);
+  const readEarly = recordRead(message, t0 + 100);
   assert.equal(
-    applyUpdate(
-      message,
-      { messageId: 'm1', conversationId: 'c1', deadline: t0 + 10, cleared: false },
-      t0 + 10,
-    ),
-    null,
+    applyUpdate(readEarly, update(t0 + 200, true), t0 + 150)?.deadline,
+    t0 + 100 + limits.readSeconds,
   );
+  assert.equal(applyUpdate(message, update(t0 + 10), t0 + 10), null);
   // A clock behind acceptance still records a valid read.
   assert.equal(recordRead(message, t0 - 50).readAt, t0);
 });
@@ -518,8 +535,8 @@ test('a failed decryption stores a neutral placeholder and no receipt', async ()
   live.stop();
 });
 
-test('a cleared update removes the local copy', async () => {
-  const { live, kv } = await engine(({ path }) =>
+test('a cleared update removes the local copy at its deadline', async () => {
+  const { live, kv, clock } = await engine(({ path }) =>
     path.endsWith('/delivered') ? { status: 204 } : undefined,
   );
   await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
@@ -530,8 +547,17 @@ test('a cleared update removes the local copy', async () => {
     }),
     false,
   );
+  assert.equal(live.getState().messages.m1?.deadline, t0 + day);
+  clock.ms = (t0 + day) * 1000;
+  await live.tick();
   assert.equal(live.getState().messages.m1, undefined);
   assert.equal(kv.data.has('msg:m1'), false);
+  // The ID stays refused after deletion.
+  await live.applySync(
+    syncResponse({ messages: [envelope({ deadline: t0 + 3 * day })], serverTime: t0 + day }),
+    false,
+  );
+  assert.equal(live.getState().messages.m1, undefined);
   live.stop();
 });
 

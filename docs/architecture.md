@@ -29,10 +29,10 @@ The beta client must handle encryption and decryption automatically. Use one dur
 | Send attempted                                        | Queue locally in protected storage. After 24 hours from the original attempt, stop automatic retries and request confirmation. Check for prior acceptance before resending. |
 | Service durably accepts                               | Mark sent and start the seven-day unread window once.                                                                                                                       |
 | Recipient installation acknowledges                   | Mark delivered only on an authenticated receipt tied to that message and an eligible recipient installation.                                                                |
-| Recipient first sees the message in the active thread | Start a shared 24-hour deadline from that read, replacing the unread cutoff even on day seven. Background delivery, previews and synchronization never count.               |
+| Recipient first sees the message in the active thread | Start a shared seven-day deadline from that read, replacing the unread cutoff even on day seven. Background delivery, previews and synchronization never count.             |
 | Reconnect                                             | Reconcile the earliest valid read across tabs and the service. Never restore deleted copies or release a queued message after replacement.                                  |
 
-If Bob first reads offline at day six, hour 23, his phone gets a full 24 hours. Other copies can expire at day seven before his phone reconnects. A late read cannot bring them back. Read indicators default to on. The account-wide switch hides the indicator while expiry still synchronizes.
+If Bob first reads offline at day six, hour 23, his phone gets a full seven days. Other copies can expire at day seven before his phone reconnects. A late read cannot bring them back. Read indicators default to on. The account-wide switch hides the indicator while expiry still synchronizes.
 
 ## M1 decision
 

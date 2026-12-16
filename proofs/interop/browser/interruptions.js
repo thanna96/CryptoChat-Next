@@ -1,7 +1,9 @@
 /* global crypto, document, fetch, indexedDB, navigator */
 import * as sdk from './wire/corecrypto.js';
 import { equal, id, reject, session, text } from './exchange.js';
-export { takeWriter as anotherWriter } from './store.js';
+import { openStoreKey, takeWriter } from './store.js';
+
+export { takeWriter as anotherWriter };
 
 let peer;
 
@@ -176,8 +178,10 @@ export async function corruptWrappingRecord() {
 }
 
 export async function checkCorruption() {
+  if (!(await takeWriter())) throw Error('Writer busy');
   try {
-    await session(false);
+    const bytes = await openStoreKey(false);
+    bytes?.fill(0);
   } catch (error) {
     if (error.name === 'OperationError') return 'unwrap refused';
     throw error;

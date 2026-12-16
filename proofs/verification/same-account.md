@@ -14,6 +14,7 @@ Install the [root test dependencies](../../docs/verification.md#clean-checkout).
 node proofs/verification/run.mjs node --same-account
 node proofs/verification/run.mjs chromium --same-account
 node proofs/verification/run.mjs webkit --same-account
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer node proofs/verification/run.mjs simulator-safari --same-account
 ```
 
 Add `--details` to print every check with the trust each participant's SDK reported. Without `--same-account`, the runner uses the contact scenarios unchanged. Staging, the loopback server and the network block are the same as in the contact proof. Browsers run headless.
@@ -63,12 +64,15 @@ A request sent through `OwnUserIdentity.requestVerification` went only to the ex
 
 Tested 16 December 2026 UTC on an Apple silicon Mac with macOS 27.3, Node.js 24.18.1, npm 11.16.0 and Playwright 1.66.0. The bindings were `@matrix-org/matrix-sdk-crypto-wasm` 18.9.2, reporting Matrix Rust crypto 0.19.1 and vodozemac 0.11.2.
 
-| Environment                        | Same account: 5 scenarios, 58 checks | Contact proof: 15 scenarios, 123 checks    |
-| ---------------------------------- | ------------------------------------ | ------------------------------------------ |
-| Node.js 24.18.1                    | Passed                               | Passed, unchanged                          |
-| Chromium 160.0.8195.19, Playwright | Passed                               | Passed, unchanged                          |
-| WebKit 27.2, Playwright            | Passed                               | Passed, unchanged                          |
-| Simulator, desktop Safari, iPhone  | Not run                              | See the [contact proof](README.md#results) |
+| Environment                                            | Same account: 5 scenarios, 58 checks | Contact proof: 15 scenarios, 123 checks    |
+| ------------------------------------------------------ | ------------------------------------ | ------------------------------------------ |
+| Node.js 24.18.1                                        | Passed                               | Passed, unchanged                          |
+| Chromium 160.0.8195.19, Playwright                     | Passed                               | Passed, unchanged                          |
+| WebKit 27.2, Playwright                                | Passed                               | Passed, unchanged                          |
+| Safari on an iPhone 17 simulator, iOS 27.2, Xcode 27.2 | Passed                               | See the [contact proof](README.md#results) |
+| Desktop Safari and physical iPhone                     | Unverified                           | Unverified                                 |
+
+Safari on a fresh simulator completed the five scenarios on the pinned host runtime. A separate host-runtime cross-check passed after a single readiness restart. Only the loopback readiness page was retried. No scenario was retried. The simulator ran the browser bindings, with no native Swift integration.
 
 ## Limits
 

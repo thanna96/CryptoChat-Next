@@ -8,6 +8,36 @@ import type { CryptoRequestKind, SyncCrypto } from '@cryptochat/contracts/live';
 
 export class CryptoUnavailable extends Error {}
 
+export type CryptoRefusal =
+  /** The contact's identity is unknown or not verified by this installation. */
+  | 'not_verified'
+  /** The contact's identity changed after it was verified. A fresh verification is needed. */
+  | 'changed'
+  /** The verified contact has a device their identity did not sign. Sends stay held. */
+  | 'unsigned_device'
+  /** Verification needs exactly one device for the contact. */
+  | 'device_count'
+  /** The room key has not arrived yet. Keep the envelope and retry after the next sync. */
+  | 'missing_key'
+  /** The envelope is malformed, altered, from the wrong sender or from an unverified device. */
+  | 'undecryptable'
+  /** The same key material arrived under a different message ID or with different bytes. */
+  | 'replayed'
+  /** The store is already open in this page, or the session was closed. */
+  | 'store_busy'
+  /** The store was opened in this page and can only be deleted after a reload. */
+  | 'reload_required';
+
+/** A refusal by the adapter. `message` never contains readable message text. */
+export class CryptoRefused extends Error {
+  readonly code: CryptoRefusal;
+  constructor(code: CryptoRefusal, message: string) {
+    super(message);
+    this.name = 'CryptoRefused';
+    this.code = code;
+  }
+}
+
 /** Sends one SDK request to the service and resolves with the Matrix response body. */
 export type CryptoSend = (
   kind: CryptoRequestKind,

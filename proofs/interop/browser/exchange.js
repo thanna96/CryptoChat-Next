@@ -19,8 +19,8 @@ function requireResult(ok, step) {
   if (!ok) throw Error(step);
 }
 
-export async function session(create, { location = 'probe', client = 1, commit } = {}) {
-  requireResult(await takeWriter(), 'Writer busy');
+export async function session(create, { location = 'probe', client = 1, commit, wait } = {}) {
+  requireResult(await takeWriter({ wait }), 'Writer busy');
   const bytes = await openStoreKey(create);
   if (!bytes) return { held: 'key' };
   let key;

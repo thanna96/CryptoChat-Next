@@ -35,16 +35,16 @@ async function exercise(work, server) {
   const peer = 'peer-' + marker;
   const profile = (name, run) => withProfile(engines[which], join(work, name), server.url, run);
   const pins = new Map();
-  const enroll = (name, client, run, interruptAdd = false) =>
+  const enroll = (name, client, run, options) =>
     profile(name, async (tab) => {
-      const hash = await tab.call('open', client, true, null, interruptAdd);
+      const hash = await tab.call('open', client, true, null, options);
       assert.ok(Array.isArray(hash) && hash.length === 32);
       pins.set(name, { client, hash });
       return run(tab);
     });
-  async function restore(name, tab) {
+  async function restore(name, tab, options) {
     const { client, hash } = pins.get(name);
-    const actual = await tab.call('open', client, false, hash);
+    const actual = await tab.call('open', client, false, hash, options);
     assert.ok(Array.isArray(actual), 'Installation held at reopen');
   }
   const reopen = (name, run) =>
@@ -102,30 +102,33 @@ async function exercise(work, server) {
   await checkProfile(join(work, 'writer'), markers);
   await reopen('writer', async (tab) => {
     await expectRoom(tab, queued);
-    const successor = await tab.newTab();
-    assert.equal(await successor.call('anotherWriter'), false);
-    await tab.close();
-    await restore('writer', successor);
-    await expectRoom(successor, queued);
-    assert.equal(await successor.call('queue', web, 1), 'occupied');
-    await successor.offline(true);
-    assert.equal(await successor.call('submit', 'first'), 'offline');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const successor = await tab.newTab();
+      assert.equal(await successor.call('anotherWriter'), false);
+      await tab.close();
+      await restore('writer', successor, { wait: true });
+      await expectRoom(successor, queued);
+      tab = successor;
+    }
+    assert.equal(await tab.call('queue', web, 1), 'occupied');
+    await tab.offline(true);
+    assert.equal(await tab.call('submit', 'first'), 'offline');
     expectDelivery();
-    await expectRoom(successor, queued);
-    await successor.offline(false);
+    await expectRoom(tab, queued);
+    await tab.offline(false);
     await Promise.race([
       server.firstAccepted(),
-      successor.call('submit', 'first').then(() => {
+      tab.call('submit', 'first').then(() => {
         throw Error('Unexpected reply to the first submission');
       }),
     ]);
     expectDelivery('first');
     const disconnected = server.disconnected();
-    await successor.kill();
+    await tab.kill();
     await disconnected;
   });
   console.log(
-    'Recovered one committed offline packet, transferred the lock and lost the HTTP reply',
+    'Recovered one committed offline packet, transferred the lock three times and lost the HTTP reply',
   );
   await reopen('writer', async (tab) => {
     await expectRoom(tab, queued);
@@ -178,7 +181,7 @@ async function exercise(work, server) {
       await tab.call('createRoom');
       await tab.interrupt('membership', 'invite', pkg);
     },
-    true,
+    { interruptAdd: true },
   );
   const attempts = ['first', 'first', 'first', 'next', 'reply', 'commit'];
   expectDelivery(...attempts);

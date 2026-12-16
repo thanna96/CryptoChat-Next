@@ -25,12 +25,16 @@ async function acceptCommit(bundle) {
   if (response.status !== 204) throw Error('Commit refused');
 }
 
-export async function open(client, create, expected, interruptAdd = false) {
+export async function open(client, create, expected, { interruptAdd, wait } = {}) {
   if (create) {
     const root = await navigator.storage.getDirectory();
     if (!(await root.keys().next()).done) throw Error('Expected an empty private OPFS');
   }
-  const local = await session(create, { client, commit: interruptAdd ? acceptCommit : undefined });
+  const local = await session(create, {
+    client,
+    wait,
+    commit: interruptAdd ? acceptCommit : undefined,
+  });
   if (local.held) return local.held;
   const fingerprint = Array.from(await local.credential.publicKeyHash());
   if (fingerprint.length !== 32) throw Error('Wrong public key hash size');

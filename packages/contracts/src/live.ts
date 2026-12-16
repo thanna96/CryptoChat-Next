@@ -258,7 +258,11 @@ export type Envelope = {
   conversationId: ConversationId;
   ciphertext: unknown;
   acceptedAt: Seconds;
-  /** The copy must be gone at this time. It can only move earlier. */
+  /**
+   * The copy must be gone at this time. Unread, it is `acceptedAt + limits.unreadSeconds`. The
+   * first read replaces it with `readAt + limits.readSeconds`, which can be later. After that it
+   * only moves earlier.
+   */
   deadline: Seconds;
 };
 
@@ -266,8 +270,10 @@ export type Envelope = {
 
 /**
  * `POST /messages/:messageId/read` with `ReadRequest` → `ReadResult`. `readAt` is the device
- * time of the first display in the active conversation. The shared deadline becomes the
- * earlier of the current one and `readAt + limits.readSeconds`.
+ * time of the first display in the active conversation. The first read sets the shared deadline
+ * to `readAt + limits.readSeconds`. An earlier read reported later moves it earlier. A later
+ * read never extends it. `expired` means the other copies are already gone: the reading device
+ * keeps its own copy until the returned deadline and nothing is restored elsewhere.
  */
 export type ReadRequest = { readAt: Seconds };
 export type ReadResult = {
@@ -284,16 +290,21 @@ export type MessageUpdate = {
   /** Only for messages the caller sent. `read` appears only while the reader shows indicators. */
   status?: MessageStatus;
   deadline: Seconds;
-  /** The service copy is gone. Delete the local copy at `deadline` or now, whichever is earlier. */
+  /**
+   * The service copy is gone and will not be delivered again. Remove the local copy at
+   * `deadline`. A device that displayed the message itself before the unread limit keeps it
+   * until its own read time plus `limits.readSeconds` if that is later.
+   */
   cleared: boolean;
 };
 
 /**
  * `GET /sync?since=<cursor>&wait=<seconds>` → `SyncResponse`.
  *
- * Without `since` the response holds the full contact list and every undelivered envelope.
- * With it the call waits up to `wait` seconds for something new. To-device events and envelopes
- * are repeated until a later call presents a cursor at or past them.
+ * Every response holds the full contact list: replace the local list with it, so declined and
+ * cancelled requests disappear. Without `since` the response also holds every undelivered
+ * envelope. With it the call waits up to `wait` seconds for something new. To-device events and
+ * envelopes are repeated until a later call presents a cursor at or past them.
  */
 export type SyncResponse = {
   next: string;

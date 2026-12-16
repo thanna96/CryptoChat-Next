@@ -143,45 +143,56 @@ test('the witnessed position restores an acknowledged purge and the fence refuse
   const archive = join(source.root, 'archive');
   const witness = await source.receive(join(source.root, 'witness'));
 
+  // As in the physical recovery test: the recipient's phone fetches at hour 1 and reads
+  // offline at 2. The recipient's browser reads online at 30, which sets 198.
+  assert.equal(source.sql("SELECT link('b_web')"), '0');
   const message = uuid7(0, 1);
   assert.equal(source.sql(submit(message, 'read-and-purged'), 'a_phone'), 't');
   source.sql('UPDATE clock SET now = t(1)');
-  for (const device of ['a_web', 'a_phone', 'b_phone'])
+  for (const device of ['b_phone', 'b_web'])
     assert.equal(fetchIds(source, device), `${message}|168`);
+  source.sql('UPDATE clock SET now = t(30)');
+  assert.equal(
+    source.sql(`SELECT report_read('${message}', t(30), 'thread')`, 'b_web'),
+    'recorded',
+  );
+  source.sql('UPDATE clock SET now = t(31)');
+  for (const device of ['a_web', 'a_phone'])
+    assert.equal(fetchIds(source, device), `${message}|198`);
   source.sql('UPDATE clock SET now = t(50)');
   source.tool('pg_basebackup', '-w', '-D', backup, '--checkpoint=fast', '--wal-method=fetch');
   source.verifyBackup(backup);
 
-  // The archive holds a valid prefix that ends before the read.
+  // The archive holds a valid prefix that ends before the earlier read is reported.
   source.sql('UPDATE clock SET now = t(55)');
   await archived(source, source.sql('SELECT pg_walfile_name(pg_switch_wal())'));
 
   source.sql('UPDATE clock SET now = t(60)');
   assert.equal(
-    source.sql(`SELECT report_read('${message}', t(60), 'thread')`, 'b_phone'),
+    source.sql(`SELECT report_read('${message}', t(2), 'thread')`, 'b_phone'),
     'recorded',
   );
-  assert.equal(sync(source, 'a_phone', message), '84|t|f');
+  assert.equal(sync(source, 'a_phone', message), '170|t|f');
 
   // A second message accepted after the backup and the last archived segment.
-  const later = uuid7(85, 2);
-  source.sql('UPDATE clock SET now = t(85)');
+  const later = uuid7(170, 2);
+  source.sql('UPDATE clock SET now = t(170)');
   assert.equal(source.sql(submit(later, 'accepted-after-archive'), 'a_phone'), 't');
-  source.sql('UPDATE clock SET now = t(86)');
-  assert.equal(fetchIds(source, 'b_phone'), `${later}|253`);
+  source.sql('UPDATE clock SET now = t(171)');
+  assert.equal(fetchIds(source, 'b_phone'), `${later}|338`);
   assert.equal(
-    source.sql(`SELECT report_read('${later}', t(86), 'thread')`, 'b_phone'),
+    source.sql(`SELECT report_read('${later}', t(171), 'thread')`, 'b_phone'),
     'recorded',
   );
 
   // The purge is acknowledged only after the witness flushed it.
   const purge = source.sql(
-    'BEGIN; UPDATE clock SET now = t(90); SELECT * FROM purge(); SELECT txid_current(); COMMIT;',
+    'BEGIN; UPDATE clock SET now = t(175); SELECT * FROM purge(); SELECT txid_current(); COMMIT;',
   );
   assert.deepEqual(purge.split('\n').slice(0, 1), ['1|0']);
   const purgeXid = purge.split('\n')[1];
   const flushed = source.sql('SELECT pg_current_wal_flush_lsn()');
-  assert.equal(stored(source, message), '90|84|t|t|0');
+  assert.equal(stored(source, message), '175|170|t|t|0');
 
   source.stop('immediate');
   assert.equal((await witness.exited).code, 1);
@@ -198,28 +209,28 @@ test('the witnessed position restores an acknowledged purge and the fence refuse
     assert.match(refused(db, 'SELECT * FROM inbox()', 'a_web'), closed);
     await db.receive(join(db.root, 'witness'));
     assert.equal(db.sql(`SELECT open_after_recovery('${required.lsn}') > '${required.lsn}'`), 't');
-    assert.equal(stored(db, message), '90|84|t|t|0');
-    assert.equal(stored(db, later), '90|110|t|f|3');
-    db.sql('UPDATE clock SET now = t(100)');
+    assert.equal(stored(db, message), '175|170|t|t|0');
+    assert.equal(stored(db, later), '175|339|t|f|4');
+    db.sql('UPDATE clock SET now = t(180)');
     // Only the unexpired later message is delivered.
-    assert.equal(fetchIds(db, 'a_web'), `${later}|110`);
-    assert.equal(sync(db, 'a_web', message), '84|t|t');
+    assert.equal(fetchIds(db, 'a_web'), `${later}|339`);
+    assert.equal(sync(db, 'a_web', message), '170|t|t');
     // A retry of the later message meets its stored row and is only acknowledged.
     assert.equal(db.sql(submit(later, 'accepted-after-archive'), 'a_phone'), 't');
-    assert.equal(stored(db, later), '100|110|t|f|3');
+    assert.equal(stored(db, later), '180|339|t|f|4');
   });
 
   await t.test('an incomplete archive stays closed until loss is accepted', async (t) => {
     const db = await restore(t, recovery(backup, [archive]));
     // The stale rows would revive the payload and forget the later message.
-    assert.equal(stored(db, message), '55|168|f|f|3');
+    assert.equal(stored(db, message), '55|198|t|f|4');
     assert.equal(stored(db, later), '');
     for (const [device, statement] of [
       ['a_web', 'SELECT * FROM inbox()'],
       ['a_web', `SELECT * FROM sync(ARRAY['${message}']::uuid[])`],
       ['a_phone', 'SELECT * FROM status()'],
       ['a_phone', submit(later, 'accepted-after-archive')],
-      ['b_phone', `SELECT report_read('${later}', t(86), 'thread')`],
+      ['b_phone', `SELECT report_read('${later}', t(171), 'thread')`],
       ['b_phone', 'SELECT set_receipts(false)'],
     ])
       assert.match(refused(db, statement, device), closed);
@@ -231,20 +242,20 @@ test('the witnessed position restores an acknowledged purge and the fence refuse
     assert.match(refused(db, 'SELECT * FROM inbox()', 'a_web'), closed);
 
     // Accepting loss drops every payload and refuses IDs attempted before the cutoff.
-    assert.equal(db.sql('SELECT open_after_loss(t(91))'), '1');
+    assert.equal(db.sql('SELECT open_after_loss(t(176))'), '1');
     assert.equal(fetchIds(db, 'a_web'), '');
-    assert.equal(sync(db, 'a_web', message), '168|f|t');
+    assert.equal(sync(db, 'a_web', message), '198|t|t');
     assert.equal(db.sql(submit(later, 'accepted-after-archive'), 'a_phone'), 'f');
     assert.equal(stored(db, later), '');
-    db.sql('UPDATE clock SET now = t(92)');
-    const fresh = uuid7(92, 3);
+    db.sql('UPDATE clock SET now = t(177)');
+    const fresh = uuid7(177, 3);
     assert.equal(db.sql(submit(fresh, 'new-id-after-reopening'), 'a_phone'), 't');
 
     // Without the cutoff, as with reopen_after_restore alone, the retry becomes new.
     db.sql('UPDATE serving SET accept_from = NULL');
     assert.equal(db.sql(submit(later, 'accepted-after-archive'), 'a_phone'), 't');
-    assert.equal(stored(db, later), '92|260|f|f|3');
-    assert.equal(fetchIds(db, 'b_phone'), `${later}|260\n${fresh}|260`);
+    assert.equal(stored(db, later), '177|345|f|f|4');
+    assert.equal(fetchIds(db, 'b_phone'), `${later}|345\n${fresh}|345`);
   });
 });
 
@@ -317,8 +328,8 @@ test('acknowledgement and witness windows decide which reads survive', async (t)
   assert.equal(acknowledged.stdout, 'recorded');
   assert.match(acknowledged.stderr, /canceling wait for synchronous replication/);
   assert.match(acknowledged.stderr, /already committed locally/);
-  assert.equal(sync(source, cancelled.sender, cancelled.id), '84|t|f');
-  assert.equal(sync(source, local.sender, local.id), '84|t|f');
+  assert.equal(sync(source, cancelled.sender, cancelled.id), '228|t|f');
+  assert.equal(sync(source, local.sender, local.id), '228|t|f');
 
   witness.kill();
   source.stop('immediate');
@@ -341,7 +352,7 @@ test('acknowledgement and witness windows decide which reads survive', async (t)
   );
   t.diagnostic('Deadlines after recovery to the witness: ' + JSON.stringify(after));
   assert.deepEqual(after, {
-    witnessed: '84|t',
+    witnessed: '228|t',
     neither: '168|f',
     'local-commit': '168|f',
     'cancelled-wait': '168|f',
@@ -349,7 +360,7 @@ test('acknowledgement and witness windows decide which reads survive', async (t)
   // A reader that saw no reply retries. A reader that was told it was recorded does not.
   assert.equal(db.sql(read(witnessed), witnessed.reader), 'kept');
   assert.equal(db.sql(read(neither), neither.reader), 'recorded');
-  assert.equal(sync(db, neither.sender, neither.id), '84|t|f');
+  assert.equal(sync(db, neither.sender, neither.id), '228|t|f');
   assert.equal(sync(db, cancelled.sender, cancelled.id), '168|f|f');
   assert.equal(sync(db, local.sender, local.id), '168|f|f');
 });

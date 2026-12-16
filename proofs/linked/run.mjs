@@ -79,6 +79,13 @@ async function history(sponsor, target, outsider, substitute) {
   // the first read of another record has moved earlier.
   assert.ok((await target.sql('SELECT grants()')).split('\n').includes(sponsor.name));
   const args = [group, packets, sponsor.name, after, transfer + 1];
+  // A routing mix-up on the second item must leave both original packets retryable.
+  const mixed = [packets[0], { ...packets[1], bytes: packets[3].bytes }];
+  await assert.rejects(
+    target.call('unpack', group, mixed, sponsor.name, after, transfer + 1),
+    /Changed envelope/,
+  );
+  assert.deepEqual(await target.call('inventory'), []);
   // Poison the denied ciphertext. Any attempt to open a discarded packet
   // would now fail inside the SDK, even before a final display filter.
   for (const packet of packets.slice(2)) packet.bytes = [0];

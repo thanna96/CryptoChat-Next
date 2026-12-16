@@ -138,32 +138,36 @@ async function encrypt(name, value) {
   return Array.from(await cc.transaction((ctx) => ctx.encryptMessage(group, bytes)));
 }
 
-async function decrypt(name, bytes, from) {
-  const group = await room(name);
-  const expected = await client(from);
-  const message = await cc.transaction((ctx) => ctx.decryptMessage(group, new Uint8Array(bytes)));
+async function decrypt(ctx, group, bytes, expected) {
+  const message = await ctx.decryptMessage(group, new Uint8Array(bytes));
   check(sdk.DecryptedMessage.ApplicationMessage.instanceOf(message), 'Expected application data');
   check(await message.inner.senderClientId.equals(expected), 'Wrong sender');
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(message.inner.plaintext));
 }
 
-function keep(copy) {
+function validate(copy) {
   check(!copies.has(copy.id) && copy.text === sample(copy.id), 'Duplicate or changed message');
-  copies.set(copy.id, copy);
 }
 
 export async function send(meta, authorized) {
   if (!authorized.length || !(await matches(await room('chat'), authorized))) return null;
   const copy = { ...meta, text: sample(meta.id) };
+  validate(copy);
   const bytes = await encrypt('chat', copy);
-  keep(copy);
+  copies.set(copy.id, copy);
   return bytes;
 }
 
 export async function receive(bytes, from, id) {
-  const copy = await decrypt('chat', bytes, from);
-  check(copy.id === id, 'Wrong message');
-  keep(copy);
+  const group = await room('chat');
+  const sender = await client(from);
+  const copy = await cc.transaction(async (ctx) => {
+    const value = await decrypt(ctx, group, bytes, sender);
+    check(value.id === id, 'Wrong message');
+    validate(value);
+    return value;
+  });
+  copies.set(id, copy);
 }
 
 // The ordinary two-member MLS conversation uses fresh key packages. It conveys
@@ -181,16 +185,24 @@ export async function unpack(name, packets, from, grants, now) {
   // Check each envelope before decryption, then compare its protected contents
   // against the same fresh grant. Never import bodies based on routing labels.
   const selected = selectHistory(packets, grants, now);
-  const pending = [];
-  for (const packet of selected) {
-    const copy = await decrypt(name, packet.bytes, from);
-    check(
-      copy.id === packet.id && selectHistory([copy], grants, now).length === 1,
-      'Changed envelope',
-    );
-    pending.push(copy);
-  }
-  for (const copy of pending) keep(copy);
+  const group = await room(name);
+  const sender = await client(from);
+  // Keep SDK replay state and validation in the same transaction. A rejected
+  // batch must not consume a valid packet that a later retry will need.
+  const pending = await cc.transaction(async (ctx) => {
+    const batch = [];
+    for (const packet of selected) {
+      const copy = await decrypt(ctx, group, packet.bytes, sender);
+      check(
+        copy.id === packet.id && selectHistory([copy], grants, now).length === 1,
+        'Changed envelope',
+      );
+      validate(copy);
+      batch.push(copy);
+    }
+    return batch;
+  });
+  for (const copy of pending) copies.set(copy.id, copy);
   return pending.length;
 }
 

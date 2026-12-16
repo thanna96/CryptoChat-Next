@@ -15,13 +15,25 @@ npm run verify
 npm run export:ios
 npm ls --all
 npm audit --audit-level=high
-npm exec --no --workspace @cryptochat/client -- expo install --check
+CI=1 npm exec --no --workspace @cryptochat/client -- expo install --check
 npm run dev
 ```
 
 On Linux, install the browser libraries with Playwright's `--with-deps` option if needed. Stop Expo with Ctrl+C after testing. A local development server may use a live reload connection. The browser tests use the static export to allow only local static assets and reject new requests or sockets throughout each interaction, including startup and reload.
 
+The source job runs [Expo version validation](https://docs.expo.dev/more/expo-cli/#version-validation) after the frozen install. `CI=1` makes an incompatible version fail the check without prompting for changes. For a dependency PR, run the same command on its branch and review any differences against the installed SDK. An export can succeed with a React or React Native version outside those recommendations. Review Node types and packages outside Expo's compatibility list separately.
+
 The root pins the same fingerprint package as the client to keep npm’s dependency tree consistent. The dependency override limits the `minimatch` update to the Expo fingerprint tool. Recheck its upstream dependency, audit, both exports and the clean install before changing or removing the override. Track [the glob pattern advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [the escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4).
+
+## Isolated database proofs
+
+The source job also runs the [PostgreSQL experiments](../proofs/postgres/README.md). With PostgreSQL 16 server binaries on the path and a non-root account, repeat them locally from the repository root.
+
+```sh
+node --test --test-concurrency=1 proofs/postgres/*.test.mjs
+```
+
+Each test uses its own disposable cluster with a private Unix socket. Leave any existing database untouched. The demo and its regular test commands do not require PostgreSQL.
 
 ## Test matrix
 
@@ -41,6 +53,35 @@ The root pins the same fingerprint package as the client to keep npm’s depende
 3. Cancel Kai's simulated verification. Confirm that composing stays unavailable until a simulated match. No real identity check takes place.
 4. Try Theo's failed message while simulating offline behavior. Reconnect and confirm a single copy. Hide read labels and inspect the expiry explanation. Sample messages have no running deletion timer.
 5. Walk through settings and confirmation dialogs with a screen reader. Check that sender, message, status, controls and the demo warning are understandable without relying on color. Repeat at large text sizes.
+
+## Isolated verification proof
+
+The [SDK verification proof](../proofs/verification/README.md) downloads checksum-verified releases into a temporary directory and runs synthetic QR and matching-code scenarios. It is a separate local check. From the repository root, run it in Node and each browser engine.
+
+```sh
+node proofs/verification/run.mjs node
+node proofs/verification/run.mjs chromium
+node proofs/verification/run.mjs webkit
+```
+
+Its unit tests run with `npm test` without the download. Report simulator Safari, desktop Safari and physical iPhone results separately.
+
+## Reproducing the M1 decision
+
+The [interim review](m1-review.md) gives the decision and retest owners. Run the following additional experiments separately from the demo on a disposable test host. Use the pinned runtime, Playwright browsers and PostgreSQL 16 setup above. The SDK fixtures stage checksum-pinned packages in temporary directories. Read each proof's cleanup and platform notes before starting.
+
+| Experiment                                                      | Additional local check                                                                                                                                                                                                |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Linked history](../proofs/linked/README.md)                    | Run `node proofs/linked/run.mjs chromium` and repeat with `webkit`.                                                                                                                                                   |
+| [Companion approval](../proofs/verification/same-account.md)    | Add `--same-account` to each contact verification command above.                                                                                                                                                      |
+| [Interrupted writes](../proofs/interop/interruptions/README.md) | Run `node proofs/interop/interruptions/run.mjs chromium` and repeat with `webkit` on a supported POSIX host. The fixture forcibly exits its own test browsers. Successful reproduction includes two **STOP** results. |
+| [Browser expiry](../proofs/client-expiry/README.md)             | Run `node proofs/client-expiry/run.mjs chromium`, repeat with `webkit`, then run `node proofs/client-expiry/tab.mjs` for Chromium tab switches.                                                                       |
+| [Browser and service](../proofs/client-expiry/postgres.md)      | Run `node --test --test-concurrency=1 proofs/client-expiry/postgres.test.mjs` with both browsers and the local database binaries.                                                                                     |
+| [Database recovery](../proofs/postgres/recovery.md)             | The database test glob above includes physical backup and recovery. It needs `pg_basebackup` and `pg_verifybackup` alongside the other PostgreSQL binaries.                                                           |
+
+For [expiry in a preserved document](../proofs/client-expiry/README.md#a-preserved-document-in-ios-simulator-safari), run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer node proofs/client-expiry/safari.mjs` on an Apple silicon Mac with Xcode and an iPhone 17 simulator runtime. The test creates and removes its own simulator. It checks Safari returning from the background, independently of the Swift app's suspension test.
+
+The [Swift exchange](../proofs/interop/README.md), [simulator Safari](../proofs/verification/README.md) and [native suspension checks](../proofs/client-expiry/README.md) require the documented simulator environments. Keep evidence for desktop Safari, the simulator and signed physical iPhones separate. No product account, cloud service or release build is needed for these local checks.
 
 ## iOS preflight
 

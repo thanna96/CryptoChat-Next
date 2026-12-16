@@ -1,10 +1,11 @@
 /* global crypto, indexedDB, navigator */
 
 // One writer per profile. Hold the lock until this document is discarded.
-export function takeWriter() {
+// A designated successor can wait for the closing document to release it.
+export function takeWriter({ wait = false } = {}) {
   return new Promise((resolve, reject) => {
     navigator.locks
-      .request('synthetic-mls', { ifAvailable: true }, (lock) => {
+      .request('synthetic-mls', { ifAvailable: !wait }, (lock) => {
         resolve(Boolean(lock));
         if (lock) return new Promise(() => {});
       })

@@ -1,8 +1,13 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Avatar, colors, Icon, Tool } from './ui';
 
-type Props = { settings: () => void; contacts: () => void; inbox: () => void };
-export function Rail({ settings, contacts, inbox }: Props) {
+type Props = {
+  settings: () => void;
+  contacts: () => void;
+  inbox: () => void;
+  profileLabel?: string;
+};
+export function Rail({ settings, contacts, inbox, profileLabel = 'Your demo profile' }: Props) {
   return (
     <View id="chat-rail" style={styles.rail}>
       <View accessibilityLabel="CryptoChat" accessibilityRole="image" style={styles.logo}>
@@ -35,12 +40,12 @@ export function Rail({ settings, contacts, inbox }: Props) {
         onPress={settings}
       />
       <Pressable
-        accessibilityLabel="Your demo profile"
+        accessibilityLabel={profileLabel}
         accessibilityRole="button"
         onPress={settings}
         style={styles.profile}
       >
-        <Avatar index={8} size={36} />
+        <Avatar index={profileLabel === 'Your demo profile' ? 8 : -1} size={36} />
       </Pressable>
     </View>
   );

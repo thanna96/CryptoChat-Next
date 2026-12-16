@@ -454,6 +454,23 @@ test('narrow chat restores keyboard focus and keeps the latest message visible',
   await expect(maya).toBeFocused();
 });
 
+test('only the visible inbox row for the open conversation is current', async ({ page }) => {
+  const current = page.locator('[role="button"][aria-current="true"]');
+  await expect(current).toHaveCount(1);
+  await expect(current).toHaveAccessibleName(/^Maya Chen /);
+  await openContact(page, 'Nora Ellis');
+  await expect(current).toHaveAccessibleName(/^Nora Ellis /);
+  const search = page.getByRole('textbox', { name: 'Search chats' });
+  await search.fill('marcus');
+  await expect(current).toHaveCount(0);
+  await search.clear();
+  await expect(current).toHaveAccessibleName(/^Nora Ellis /);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await button(page, 'Back to chats').click();
+  await expect(button(page, /^Nora Ellis /)).toBeVisible();
+  await expect(current).toHaveCount(0);
+});
+
 test('a virtual screen reader hears senders once and stays inside settings', async ({ page }) => {
   const trigger = button(page, 'Open settings');
   const phrases = await spokenPhrases(page);

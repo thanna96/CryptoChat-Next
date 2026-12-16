@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const app = 'org.example.cryptochat.syntheticexpiry';
-const cover = app + '.cover';
+export const cover = app + '.cover';
 const env = { ...process.env, DEVELOPER_DIR: '/Applications/Xcode.app/Contents/Developer' };
 const execute = (tool, args, input) =>
   execFileSync(tool, args, { encoding: 'utf8', input, env }).trim();
 const xcrun = (...args) => execute('xcrun', args);
 const sim = (...args) => xcrun('simctl', ...args);
 
-async function build(folder) {
+export async function build(folder) {
   const binary = join(folder, 'Expiry');
   xcrun(
     '--sdk',

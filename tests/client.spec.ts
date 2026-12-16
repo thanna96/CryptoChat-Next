@@ -51,6 +51,12 @@ const sample = 'Synthetic check 842 — café 🌿';
 const settings = (p: Page) => button(p, 'Open settings').click();
 const closeDialog = (p: Page) => button(p, 'Close dialog').click();
 
+async function simulateOfflineByKeyboard(page: Page) {
+  await button(page, 'Open settings').press('Enter');
+  await page.getByRole('switch', { name: 'Simulate offline' }).press('Space');
+  await page.keyboard.press('Escape');
+}
+
 // Load the reader only in the test browser, outside the client bundle.
 const readerModule = new URL(import.meta.resolve('@guidepup/virtual-screen-reader/browser.js'));
 const readerUrl = 'data:text/javascript;base64,' + readFileSync(readerModule).toString('base64');
@@ -92,6 +98,7 @@ test('a keyboard journey opens a chat, searches and restores focus', async ({ pa
   await expect(messages(page).getByText('On my way now!')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(filter).toHaveValue('');
+  await expect(composer(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(nora).toBeFocused();
   await button(page, 'Search this chat').click();
@@ -102,6 +109,178 @@ test('a keyboard journey opens a chat, searches and restores focus', async ({ pa
   await button(page, 'Close search').click();
   await expect(messages(page).getByText('On my way now!')).toBeVisible();
 });
+
+test('a pending search focus cannot interrupt the next keyboard action', async ({ page }) => {
+  const trigger = button(page, 'Search this chat');
+  const close = button(page, 'Close search');
+  await trigger.focus();
+  // Keep the opening animation frame pending while the user moves on to Close.
+  await page.clock.install({ time: new Date('2026-01-01T12:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T12:00:02Z'));
+  await trigger.press('Enter');
+  await close.focus();
+  await page.clock.runFor(32);
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(trigger).toBeFocused();
+});
+
+const compactViewport = { width: 390, height: 800 };
+
+test('shrinking the default split view follows a draft only after interaction', async ({
+  page,
+}) => {
+  await page.setViewportSize(compactViewport);
+  await expect(page.getByRole('textbox', { name: 'Search chats' })).toBeVisible();
+  await expect(composer(page)).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1366, height: 880 });
+  const draft = composer(page);
+  await draft.fill('Sample 41');
+  await draft.press('ArrowLeft');
+  await page.setViewportSize(compactViewport);
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(draft).toBeFocused();
+  await page.keyboard.type('2');
+  await expect(draft).toHaveValue('Sample 421');
+});
+
+test('the default conversation keeps its search across compact resize', async ({ page }) => {
+  await button(page, 'Search this chat').press('Enter');
+  const search = page.getByRole('textbox', { name: 'Search this conversation' });
+  await expect(search).toBeFocused();
+  await search.fill('coffee');
+  await page.setViewportSize(compactViewport);
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('coffee');
+  await page.keyboard.press('Escape');
+  await expect(composer(page)).toBeFocused();
+});
+
+test('closing settings after the rail disappears returns to the current row', async ({ page }) => {
+  await button(page, 'Open settings').press('Enter');
+  await expect(dialog(page)).toBeVisible();
+  await page.setViewportSize(compactViewport);
+  await expect(page.locator('[aria-label="Your demo profile"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  const maya = button(page, /^Maya Chen/);
+  await expect(maya).toBeFocused();
+  await expect(maya).toBeInViewport();
+});
+
+test('resizing keeps the draft cursor and replaces focus when Back disappears', async ({
+  page,
+}) => {
+  await button(page, /^Nora Ellis/).press('Enter');
+  const draft = composer(page);
+  await expect(draft).toBeFocused();
+  await draft.fill('Sample 41');
+  await draft.press('ArrowLeft');
+  await page.setViewportSize(compactViewport);
+  await expect(button(page, 'Back to chats')).toBeVisible();
+  await expect(draft).toBeFocused();
+  await page.keyboard.type('2');
+  await expect(draft).toHaveValue('Sample 421');
+  await button(page, 'Back to chats').focus();
+  await page.setViewportSize({ width: 1366, height: 880 });
+  await expect(button(page, 'Back to chats')).toHaveCount(0);
+  await expect(draft).toBeFocused();
+});
+
+test.describe('compact inbox', () => {
+  test.use({ viewport: compactViewport });
+
+  test('keyboard entry names the chat without focusing an input', async ({ page }) => {
+    const maya = button(page, /^Maya Chen/);
+    await maya.press('Enter');
+    await expect(button(page, 'Maya Chen @mayachen')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(button(page, 'Back to chats')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(maya).toBeFocused();
+
+    await button(page, /^Unread/).press('Enter');
+    await button(page, /^Marcus Reed/).press('Enter');
+    await expect(button(page, 'Marcus Reed @marcusreed')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('textbox', { name: 'Search chats' })).toBeFocused();
+
+    await button(page, 'New chat').press('Enter');
+    await button(page, /^Nora Ellis/).press('Enter');
+    await expect(button(page, 'Nora Ellis @noraellis')).toBeFocused();
+  });
+
+  test('reconnecting returns to search', async ({ page }) => {
+    await simulateOfflineByKeyboard(page);
+    await button(page, 'Reconnect demo').press('Enter');
+    await expect(page.getByRole('textbox', { name: 'Search chats' })).toBeFocused();
+  });
+});
+
+for (const layout of ['compact', 'wide']) {
+  test.describe(layout, () => {
+    if (layout === 'compact') test.use({ viewport: compactViewport });
+
+    test('search controls return focus to their field or trigger', async ({ page }) => {
+      const inbox = page.getByRole('textbox', { name: 'Search chats' });
+      for (const key of ['Enter', 'Escape']) {
+        await inbox.fill('maya');
+        await button(page, 'Clear search').press(key);
+        await expect(inbox).toHaveValue('');
+        await expect(inbox).toBeFocused();
+      }
+      await button(page, 'New chat').press('Enter');
+      const contacts = page.getByRole('textbox', { name: 'Find a sample contact' });
+      await contacts.fill('nora');
+      await button(page, 'Clear search').press('Enter');
+      await expect(contacts).toHaveValue('');
+      await expect(contacts).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(button(page, 'New chat')).toBeFocused();
+      await button(page, /^Nora Ellis/).press('Enter');
+      const trigger = button(page, 'Search this chat');
+      await trigger.press('Enter');
+      await button(page, 'Close search').press('Enter');
+      await expect(trigger).toBeFocused();
+    });
+
+    test('keyboard verification keeps focus through cancellation and a match', async ({ page }) => {
+      const pending = button(page, 'Kai Park Verify before messaging');
+      await button(page, /^Kai Park/).press('Enter');
+      await expect(pending).toBeFocused();
+      await page.keyboard.press('Escape');
+      await button(page, 'New chat').press('Enter');
+      await dialog(page)
+        .getByRole('button', { name: /Kai Park/ })
+        .press('Enter');
+      await expect(pending).toBeFocused();
+      const verify = button(page, 'Verify contact');
+      await verify.press('Enter');
+      await button(page, 'Cancel').press('Enter');
+      await expect(verify).toBeFocused();
+      await expect(composer(page)).toHaveCount(0);
+      await verify.press('Enter');
+      await button(page, 'Simulate a match').press('Enter');
+      await expect(composer(page)).toBeEditable();
+      const target = layout === 'compact' ? button(page, 'Kai Park @kaipark') : composer(page);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport();
+    });
+
+    test('retry and reconnect leave focus in the conversation', async ({ page }) => {
+      await simulateOfflineByKeyboard(page);
+      await button(page, /^Theo Walker/).press('Enter');
+      await button(page, /Failed.*Retry/).press('Enter');
+      await expect(messages(page).getByText(/Queued/)).toHaveCount(1);
+      await expect(messages(page)).toBeFocused();
+      await expect(messages(page)).toBeInViewport();
+      await button(page, 'Reconnect demo').press('Enter');
+      await expect(messages(page).getByText('Delivered')).toHaveCount(1);
+      await expect(button(page, 'Theo Walker @theow')).toBeFocused();
+    });
+  });
+}
 
 test('composing is local only, keeps drafts separate and clears them on reload', async ({
   page,
@@ -273,6 +452,23 @@ test('narrow chat restores keyboard focus and keeps the latest message visible',
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await button(page, 'Back to chats').click();
   await expect(maya).toBeFocused();
+});
+
+test('only the visible inbox row for the open conversation is current', async ({ page }) => {
+  const current = page.locator('[role="button"][aria-current="true"]');
+  await expect(current).toHaveCount(1);
+  await expect(current).toHaveAccessibleName(/^Maya Chen /);
+  await openContact(page, 'Nora Ellis');
+  await expect(current).toHaveAccessibleName(/^Nora Ellis /);
+  const search = page.getByRole('textbox', { name: 'Search chats' });
+  await search.fill('marcus');
+  await expect(current).toHaveCount(0);
+  await search.clear();
+  await expect(current).toHaveAccessibleName(/^Nora Ellis /);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await button(page, 'Back to chats').click();
+  await expect(button(page, /^Nora Ellis /)).toBeVisible();
+  await expect(current).toHaveCount(0);
 });
 
 test('a virtual screen reader hears senders once and stays inside settings', async ({ page }) => {

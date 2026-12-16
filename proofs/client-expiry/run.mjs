@@ -41,7 +41,7 @@ async function exercise(client) {
         if (importedRead != null) input.grant.read = accepted + importedRead;
       }
       if (!offline) {
-        input.sync = { indicators };
+        input.sync = { indicators, assumeDelivered: true };
         if (other) input.sync.read = { source: 'companion', id, ...other, at: accepted + other.at };
         if (options.received) input.sync.read = { source: 'companion', ...options.received };
       }

@@ -1,0 +1,63 @@
+// One synthetic message per thread. This same function runs in the browser
+// and JavaScriptCore in the Swift app. Times are integer seconds.
+globalThis.advance = function (records, input, visible) {
+  const day = 86400;
+  const deadline = (copy) => (copy.read == null ? copy.accepted + 7 * day : copy.read + day);
+  const epoch = input.epoch;
+  let { guard, copy } = records;
+  if (guard?.epoch !== epoch) {
+    guard = { epoch, now: input.now, indicators: true, retired: {} };
+    copy = null;
+  }
+  const now = Math.max(input.now, guard.now);
+  guard.now = now;
+  for (const [id, until] of Object.entries(guard.retired)) {
+    // Even a last-second read has expired by now.
+    if (now >= until) delete guard.retired[id];
+  }
+  if (input.sync) guard.indicators = input.sync.indicators;
+
+  const events = {};
+  const retire = () => {
+    const until = copy.accepted + 8 * day;
+    if (until > now) guard.retired[copy.id] = until;
+    copy = null;
+  };
+  const valid = (at) =>
+    Number.isSafeInteger(at) && at >= copy.accepted && at < copy.accepted + 7 * day && at <= now;
+
+  // A grant is scoped to this installation. A new grant cannot refresh a
+  // surviving copy or bring back a record we already retired.
+  if (!copy && input.grant?.epoch === epoch) copy = { ...input.grant };
+  if (copy && (copy.epoch !== epoch || guard.retired[copy.id])) copy = null;
+  if (copy && (copy.accepted > now || (copy.read != null && !valid(copy.read)))) copy = null;
+  if (copy && now >= deadline(copy)) retire();
+
+  const other = input.sync?.read;
+  if (
+    copy &&
+    other?.id === copy.id &&
+    other.source === 'companion' &&
+    valid(other.at) &&
+    (copy.read == null || other.at < copy.read)
+  ) {
+    copy.read = other.at;
+    delete copy.pending;
+    if (now >= deadline(copy)) retire();
+  }
+
+  // The adapter first filters and renders. Only a visible recipient label
+  // in an active thread can initiate a read. Never queue a public indicator.
+  if (copy && copy.read == null && visible && input.view === 'recipient') {
+    copy.read = now;
+    copy.pending = true;
+    if (input.sync && guard.indicators) events.indicator = now;
+  }
+  if (copy?.pending && input.sync) {
+    events.expiry = { id: copy.id, at: copy.read };
+    delete copy.pending;
+  }
+  return copy
+    ? { records: { guard, copy }, events, deadline: deadline(copy) }
+    : { records: { guard }, events };
+};

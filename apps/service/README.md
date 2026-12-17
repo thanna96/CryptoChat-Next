@@ -123,12 +123,8 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - One active installation per account is enforced by a partial unique index. A replacement retires the old installation first, inside one transaction under a lock on the account row. It is idempotent on `requestId`.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller sent or fetched.
 - Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`.
-  <<<<<<< HEAD
+- A new message ID is accepted from five minutes before its attempt time until 24 hours 5 minutes after it, option (b) in `proofs/postgres/expiry.md`. A repeat of an ID the service holds, with the same bytes, returns the original acceptance at any time before the record is cleared. Every acceptance is also reported to the sender's own sync, so a lost reply is reconciled without a resubmission.
 - Rate limits are described under [Public entry points](#public-entry-points).
-  \=======
 - A block clears every undelivered envelope in the conversation and records the block time. Messages attempted before either side's latest block are refused with `expired`, so an unblock never brings them back. Reports are deleted 30 days after they were made. One report per person and contact counts within that period.
 - Account deletion removes every row about the account, including sessions, sign-in codes, its sync log and reports about it. Sign-out drops every payload addressed to the installation. The [privacy controls](../../docs/privacy.md) list what stays.
 - Request bodies containing a `\u0000` escape are refused, because PostgreSQL would log the JSON text before it.
-- Rate limits are kept in memory per process. Tests raise them through `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.
-
-> > > > > > > origin/main

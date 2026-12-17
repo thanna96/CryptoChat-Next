@@ -7,6 +7,7 @@ import {
   type MessageUpdate,
   type ReadResult,
 } from '@cryptochat/contracts/live';
+import { uuidv7Time } from './uuid.ts';
 
 /**
  * Pure rules for the live client. Times named `…At`, `deadline` and `until` are whole Unix
@@ -14,6 +15,25 @@ import {
  */
 
 export type OwnStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+
+/** Why a message of mine stopped. Each has its own next step for the person. */
+export type SendFailure =
+  /** Automatic retries ran for 24 hours from the original attempt. */
+  | 'window'
+  /** The browser could not store the message or its ciphertext, so nothing was submitted. */
+  | 'storage'
+  /** Encryption failed for a reason other than a lost connection. */
+  | 'encryption'
+  /** I blocked the contact. */
+  | 'blocked'
+  /** The conversation is not verified both ways for the current identities. */
+  | 'unverified'
+  /** The service no longer accepts this message ID. */
+  | 'expired'
+  /** The service refused the message for another reason. */
+  | 'refused'
+  /** A confirmed retry could not reach the service to check what it holds. */
+  | 'offline';
 
 export type LocalMessage = {
   id: string;
@@ -42,6 +62,13 @@ export type LocalMessage = {
   needsConfirmation?: boolean;
   /** The stored ciphertext can no longer be accepted. A confirmed retry encrypts again. */
   stale?: boolean;
+  /**
+   * The ciphertext was handed to the service at least once, so the service may hold this ID even
+   * if no reply arrived. It is reconciled under the same ID before anything is sent again.
+   */
+  submitted?: boolean;
+  /** Why it failed, for the person. Unset while it is queued or after it was accepted. */
+  failure?: SendFailure;
 
   // Received messages
   /** Device time of the first display in the active, visible thread. */
@@ -189,6 +216,8 @@ export function applyAccepted(message: LocalMessage, accepted: Accepted): LocalM
     deadline: message.extended ? earlier(message.deadline, accepted.deadline) : accepted.deadline,
     needsConfirmation: false,
     nextAttemptMs: undefined,
+    failure: undefined,
+    stale: undefined,
   };
 }
 
@@ -214,8 +243,17 @@ export function applyUpdate(
   } else {
     next = moveDeadline(message, update.deadline);
   }
-  if (message.from === 'me' && update.status)
-    next.status = advanceStatus(message.status, update.status);
+  if (message.from === 'me' && update.status) {
+    // The service holds this ID: a lost acknowledgement is reconciled here, before any retry.
+    next.status = advanceStatus(
+      message.status === 'failed' ? 'queued' : message.status,
+      update.status,
+    );
+    next.needsConfirmation = false;
+    next.nextAttemptMs = undefined;
+    next.failure = undefined;
+    next.stale = undefined;
+  }
   return isExpired(next, now) ? null : next;
 }
 
@@ -250,6 +288,14 @@ export function retryDelayMs(attempts: number, retryAfter?: number): number {
   return retryAfter ? Math.max(backoff, retryAfter * 1000) : backoff;
 }
 
+/**
+ * The time automatic retries are measured with: the device clock, never behind the highest
+ * service time seen, so a clock set back cannot lengthen the 24 hours.
+ */
+export function retryClockMs(nowMs: number, highWater: number): number {
+  return Math.max(nowMs, highWater * 1000);
+}
+
 /** Automatic retries stop `limits.retrySeconds` after the original attempt. */
 export function retryWindowOpen(firstAttemptMs: number, nowMs: number): boolean {
   return nowMs - firstAttemptMs < limits.retrySeconds * 1000;
@@ -263,25 +309,80 @@ export function idStillAcceptable(firstAttemptMs: number, nowMs: number): boolea
   return nowMs - firstAttemptMs < limits.acceptSeconds * 1000;
 }
 
-/** Schedules the next automatic attempt, or marks the message for confirmation. */
+/**
+ * Schedules the next automatic attempt, or marks the message for confirmation. `nowMs` is the
+ * device clock for scheduling. `windowNowMs` is the clock for the 24-hour rule, never behind the
+ * highest service time seen.
+ */
 export function afterTransientFailure(
   message: LocalMessage,
   nowMs: number,
   retryAfter?: number,
+  windowNowMs = nowMs,
 ): LocalMessage {
   const attempts = (message.attempts ?? 0) + 1;
   const first = message.timeMs;
-  const next = nowMs + retryDelayMs(attempts, retryAfter);
-  if (!retryWindowOpen(first, nowMs) || !retryWindowOpen(first, next)) {
+  const delay = retryDelayMs(attempts, retryAfter);
+  if (!retryWindowOpen(first, windowNowMs) || !retryWindowOpen(first, windowNowMs + delay)) {
     return {
       ...message,
       attempts,
       status: 'failed',
       needsConfirmation: true,
       nextAttemptMs: undefined,
+      failure: 'window',
     };
   }
-  return { ...message, attempts, status: 'queued', nextAttemptMs: next };
+  return { ...message, attempts, status: 'queued', nextAttemptMs: nowMs + delay };
+}
+
+/** A failed message that only a person can restart. Nothing is retried automatically. */
+export function failedFor(
+  message: LocalMessage,
+  failure: SendFailure,
+  stale = message.stale,
+): LocalMessage {
+  return {
+    ...message,
+    status: 'failed',
+    needsConfirmation: true,
+    nextAttemptMs: undefined,
+    failure,
+    stale,
+  };
+}
+
+/** The failure reason for a refusal by the service. */
+export function failureForCode(code: string): { failure: SendFailure; stale: boolean } {
+  if (code === 'blocked') return { failure: 'blocked', stale: false };
+  if (code === 'not_verified' || code === 'replacement_stale')
+    return { failure: 'unverified', stale: true };
+  if (code === 'expired') return { failure: 'expired', stale: true };
+  return { failure: 'refused', stale: true };
+}
+
+/** What a person can do about a failed message. Never contains message text. */
+export function failureText(failure: SendFailure | undefined): string {
+  switch (failure) {
+    case 'window':
+      return 'Not sent within 24 hours. Retry to send it now.';
+    case 'storage':
+      return 'This browser could not save it, so it was not sent. Retry to try again.';
+    case 'encryption':
+      return 'It could not be encrypted, so it was not sent. Retry to try again.';
+    case 'blocked':
+      return 'Not sent because you blocked this contact. Unblock them, then retry.';
+    case 'unverified':
+      return 'Not sent. Verify each other again, then retry.';
+    case 'expired':
+      return 'The service no longer accepts this attempt. Retry sends it as a new message.';
+    case 'refused':
+      return 'The local service refused it. Retry sends it as a new message.';
+    case 'offline':
+      return 'The local service did not answer, so nothing was sent. Retry when it is back.';
+    default:
+      return 'Not sent. Retry to try again.';
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -343,6 +444,22 @@ function delivery(message: LocalMessage): Delivery | undefined {
   return message.status;
 }
 
+function note(message: LocalMessage): string | undefined {
+  if (message.from !== 'me') return undefined;
+  if (message.status === 'failed') return failureText(message.failure);
+  if (message.status === 'queued' && (message.attempts ?? 0) > 0)
+    return 'Waiting for the local service. It retries automatically.';
+  return undefined;
+}
+
+/**
+ * Both people order a conversation by the sender's original attempt time, carried in the message
+ * ID, so the two transcripts match and a retried or late delivery does not reorder either one.
+ */
+export function orderOf(message: LocalMessage): number {
+  return uuidv7Time(message.id) ?? message.timeMs;
+}
+
 export function chatReady(contact: Contact, held: Record<string, boolean>): boolean {
   return contact.state === 'accepted' && contact.canMessage && !held[contact.conversationId];
 }
@@ -359,7 +476,7 @@ export function toView(input: ViewInput): LiveView {
     .filter((c) => c.state === 'accepted' || c.state === 'blocked')
     .map((contact): Conversation => {
       const list = (byConversation.get(contact.conversationId) ?? []).sort(
-        (a, b) => a.timeMs - b.timeMs || a.id.localeCompare(b.id),
+        (a, b) => orderOf(a) - orderOf(b) || a.id.localeCompare(b.id),
       );
       return {
         id: contact.conversationId,
@@ -375,6 +492,7 @@ export function toView(input: ViewInput): LiveView {
           time: m.timeMs,
           from: m.from,
           delivery: delivery(m),
+          note: note(m),
         })),
       };
     })

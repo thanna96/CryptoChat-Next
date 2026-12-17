@@ -144,6 +144,11 @@ function MessageStatus({
           </View>
         )
       )}
+      {message.note && (
+        <Text accessibilityLiveRegion="polite" style={[styles.stamp, styles.note]}>
+          {message.note}
+        </Text>
+      )}
     </View>
   );
 }
@@ -186,6 +191,7 @@ const styles = StyleSheet.create({
   read: { color: colors.accent },
   retry: { gap: 3, minHeight: 28 },
   error: { fontSize: 13, fontWeight: '600', color: colors.warning },
+  note: { flexBasis: '100%', textAlign: 'right' },
   day: {
     paddingHorizontal: 14,
     paddingVertical: 6,

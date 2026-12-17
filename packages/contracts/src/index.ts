@@ -10,6 +10,8 @@ export type SampleMessage = {
   time: number;
   from: 'me' | 'contact';
   delivery?: Delivery;
+  /** The live build's explanation for a queued or failed message, with the next step. */
+  note?: string;
 };
 
 export type Conversation = {

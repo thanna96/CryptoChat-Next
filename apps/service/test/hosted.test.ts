@@ -101,6 +101,7 @@ test('the development surfaces do not exist in hosted mode', async (t) => {
     assert.equal(response.status, 404, method + ' ' + path);
     if (method !== 'HEAD') assert.deepEqual(response.body, missing.body, path);
   }
+  assert.equal((await h.call('HEAD', '/devices')).status, 503, 'only /dev itself is missing');
   assert.equal(h.service.context.mail, null, 'no mail sink in memory');
   const before = h.service.context.clock.offset;
   await h.call('POST', '/dev/clock', { body: { advance: 3600 } });

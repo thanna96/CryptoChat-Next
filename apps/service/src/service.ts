@@ -349,11 +349,10 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       return;
     }
     // The development pages and the clock do not exist here, whatever the method.
-    if (path === '/dev' || path.startsWith('/dev/') || request.method !== 'GET') {
-      if (request.method !== 'HEAD' || path.startsWith('/dev')) {
-        send(response, 404, fail('not_found', 'Not found.').body());
-        return;
-      }
+    const dev = path === '/dev' || path.startsWith('/dev/');
+    if (dev || (request.method !== 'GET' && request.method !== 'HEAD')) {
+      send(response, 404, fail('not_found', 'Not found.').body());
+      return;
     }
     serveStatic(webRoot, path, response);
   }

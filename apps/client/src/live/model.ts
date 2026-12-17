@@ -7,6 +7,7 @@ import {
   type MessageUpdate,
   type ReadResult,
 } from '@cryptochat/contracts/live';
+import { wording } from './deployment.ts';
 import { uuidv7Time } from './uuid.ts';
 
 /**
@@ -419,9 +420,9 @@ export function failureText(failure: SendFailure | undefined): string {
     case 'expired':
       return 'The service no longer accepts this attempt. Retry sends it as a new message.';
     case 'refused':
-      return 'The local service refused it. Retry sends it as a new message.';
+      return `${wording.Service} refused it. Retry sends it as a new message.`;
     case 'offline':
-      return 'The local service did not answer, so nothing was sent. Retry when it is back.';
+      return `${wording.Service} did not answer, so nothing was sent. Retry when it is back.`;
     default:
       return 'Not sent. Retry to try again.';
   }
@@ -491,7 +492,7 @@ function note(message: LocalMessage): string | undefined {
   if (message.status === 'failed') return failureText(message.failure);
   if (message.status === 'dropped') return droppedText;
   if (message.status === 'queued' && (message.attempts ?? 0) > 0)
-    return 'Waiting for the local service. It retries automatically.';
+    return `Waiting for ${wording.service}. It retries automatically.`;
   return undefined;
 }
 

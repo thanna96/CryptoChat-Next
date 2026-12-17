@@ -14,6 +14,7 @@ import {
   type SignInGrant,
   type SyncResponse,
 } from '@cryptochat/contracts/live';
+import { wording } from './deployment.ts';
 
 /**
  * A failed call. `status` is 0 when no reply arrived, so the outcome is unknown and the same
@@ -96,7 +97,7 @@ export function createApi({
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      throw new ApiFailure(0, 'network', 'The local service did not answer.');
+      throw new ApiFailure(0, 'network', `${wording.Service} did not answer.`);
     }
     if (response.status === 204) return undefined as T;
     let parsed: unknown;
@@ -120,7 +121,7 @@ export function createApi({
     throw new ApiFailure(
       response.status,
       response.status >= 500 ? 'server' : 'invalid_request',
-      'The local service answered with status ' + response.status + '.',
+      `${wording.Service} answered with status ${response.status}.`,
     );
   }
   const id = encodeURIComponent;

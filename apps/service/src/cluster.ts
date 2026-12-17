@@ -13,6 +13,7 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 
@@ -44,8 +45,13 @@ export type Cluster = {
   socket: string;
   database: string;
   user: string;
+  /** Port of the socket and, with `tcp`, of the TLS listener on 127.0.0.1. */
+  port: number;
   stop(): void;
 };
+
+/** Tests only: also listen on 127.0.0.1 with TLS required, as a managed database would. */
+export type TcpOptions = { port: number; cert: string; key: string };
 
 const user = 'cryptochat';
 const database = 'cryptochat';
@@ -136,11 +142,13 @@ export function stopCluster(bin: string, data: string, mode: 'fast' | 'immediate
   removeSocketDirectory(recorded.socket);
 }
 
-function databaseExists(bin: string, socket: string) {
+function databaseExists(bin: string, socket: string, port = 5432) {
   const query = spawnSync(
     join(bin, 'psql'),
     [
       '-X',
+      '-p',
+      String(port),
       '-h',
       socket,
       '-U',
@@ -160,7 +168,10 @@ function databaseExists(bin: string, socket: string) {
  * Creates the cluster in `data` on first use, then starts it with its socket in a new short
  * directory under /tmp, which keeps the socket path inside the macOS 104-character limit.
  */
-export function startCluster(data: string, options: { log?: string; bin?: string } = {}): Cluster {
+export function startCluster(
+  data: string,
+  options: { log?: string; bin?: string; tcp?: TcpOptions } = {},
+): Cluster {
   const bin = options.bin ?? findPostgres();
   if (!existsSync(join(data, 'PG_VERSION'))) {
     // Initialize beside the target and move it into place, so an interrupted first start leaves
@@ -205,6 +216,18 @@ export function startCluster(data: string, options: { log?: string; bin?: string
   // A cluster left running by an earlier crash uses a socket directory that may be gone.
   stopCluster(bin, data);
   const socket = mkdtempSync('/tmp/cryptochat-pg-');
+  const port = options.tcp?.port ?? 5432;
+  let listen = `-k ${socket} -c listen_addresses=`;
+  if (options.tcp) {
+    // Only TLS connections from 127.0.0.1 are accepted over TCP. The socket stays trusted.
+    writeFileSync(
+      join(data, 'pg_hba.conf'),
+      'local all all trust\nhostssl all all 127.0.0.1/32 trust\nhost all all all reject\n',
+    );
+    listen =
+      `-k ${socket} -c listen_addresses=127.0.0.1 -c port=${port} -c ssl=on ` +
+      `-c ssl_cert_file=${options.tcp.cert} -c ssl_key_file=${options.tcp.key}`;
+  }
   execFileSync(
     join(bin, 'pg_ctl'),
     [
@@ -217,13 +240,13 @@ export function startCluster(data: string, options: { log?: string; bin?: string
       '-l',
       options.log ?? join(data, 'server.log'),
       '-o',
-      `-k ${socket} -c listen_addresses=`,
+      listen,
     ],
     { env, stdio: 'pipe' },
   );
   // Also covers a first start that stopped between creating the cluster and the database.
-  if (!databaseExists(bin, socket)) {
-    execFileSync(join(bin, 'createdb'), ['-h', socket, '-U', user, database], {
+  if (!databaseExists(bin, socket, port)) {
+    execFileSync(join(bin, 'createdb'), ['-p', String(port), '-h', socket, '-U', user, database], {
       env,
       stdio: 'pipe',
     });
@@ -234,6 +257,7 @@ export function startCluster(data: string, options: { log?: string; bin?: string
     socket,
     database,
     user,
+    port,
     stop() {
       try {
         stopCluster(bin, data);

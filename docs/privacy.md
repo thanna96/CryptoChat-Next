@@ -21,8 +21,17 @@ What sign-out, history erasure, account deletion, blocking and reporting remove 
 | Reports                                                                                                                  | Service                | 30 days                                                                                                               | The periodic sweep. Deleting the reported account removes reports about it. Reports a deleted account made stay until they expire: they never name the reporter.                             |
 | Development mail page                                                                                                    | Service process memory | A code's ten minutes, at most 100 entries, until the process stops                                                    | The next code request drops expired entries. Account deletion drops the address.                                                                                                             |
 | PostgreSQL files and write-ahead log                                                                                     | Service machine        | Deleted rows stay in table pages until vacuum and in the log until it is recycled                                     | Autovacuum and checkpoints. `npm run live:reset` removes the whole cluster. The local build keeps no backups.                                                                                |
+| Rate-limit windows in `rate_windows` (hosted mode only)                                                                  | Service                | Until the window ends, at most a day                                                                                  | The periodic sweep. Each key is a keyed hash of the rule and what it counts, never a client address or account ID.                                                                           |
 
 Retries live only in the outbox above and in memory. The web build sends no notifications. It has no push service, analytics or crash reporting.
+
+## Hosted mode
+
+The [hosting guide](hosting.md) prepares a hosted service. It is not deployed. Hosted mode keeps the same copies as above, minus the development mail page, plus copies the service cannot remove:
+
+- **Sign-in mail.** The mail provider and the recipient's mailbox hold each message: the address, the code and the time. The code is useless after ten minutes or one use. The provider keeps its own logs for its own retention period, which the [cost table](hosting.md#costs) lists.
+- **Database backups.** The managed database keeps backups and write-ahead log for its retention period, 7 days on the recommended plan. They contain deleted ciphertext, metadata, addresses of deleted accounts and username hashes until they age out. A restore must never bring deleted or expired messages back, so the guide allows restoring only to the latest point and says what to clear first otherwise ([backups](hosting.md#backups-and-the-deletion-rules)).
+- **Platform logs.** The service logs no address, code, username, message or ciphertext. The platform's own request logs can record paths, so keep them off or limited to status and timing.
 
 ## Sign-out and account deletion
 

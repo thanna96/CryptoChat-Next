@@ -15,18 +15,78 @@ export const poolSize = 10;
 /** A request waiting longer than this for a free connection fails instead of queueing on. */
 export const poolWaitMs = 10_000;
 
-export function connect(host: string, database = 'cryptochat', user = 'cryptochat'): Db {
-  const pool = new pg.Pool({
-    host,
-    database,
-    user,
-    port: 5432,
-    max: poolSize,
+/**
+ * Where the database is. A socket directory is the local build's private cluster. A URL is a TCP
+ * connection, always with TLS and a verified certificate: `sslmode` and other TLS settings in the
+ * URL are ignored, so a provider's URL cannot turn verification off.
+ */
+export type DatabaseTarget =
+  { socket: string; database?: string; user?: string } | { url: string; ca?: string };
+
+export type ConnectOptions = {
+  max?: number;
+  log?: (line: string) => void;
+};
+
+const urlTlsParameters = [
+  'ssl',
+  'sslmode',
+  'sslcert',
+  'sslkey',
+  'sslrootcert',
+  'sslpassword',
+  'uselibpqcompat',
+];
+
+/** The URL without its TLS parameters. Throws on anything but a postgres URL. */
+export function databaseUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('CRYPTOCHAT_DATABASE_URL is not a valid URL.');
+  }
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    throw new Error('CRYPTOCHAT_DATABASE_URL must start with postgres://.');
+  }
+  if (!url.hostname) throw new Error('CRYPTOCHAT_DATABASE_URL needs a host.');
+  for (const name of urlTlsParameters) url.searchParams.delete(name);
+  return url.toString();
+}
+
+export function connect(where: DatabaseTarget | string, options: ConnectOptions = {}): Db {
+  const target = typeof where === 'string' ? { socket: where } : where;
+  const common = {
+    max: options.max ?? poolSize,
     connectionTimeoutMillis: poolWaitMs,
-  });
+    // The local cluster sets these itself. A managed database may not, so every session asks.
+    statement_timeout: 30_000,
+    idle_in_transaction_session_timeout: 60_000,
+    // A failed statement is logged with placeholders only, never its parameters.
+    options: '-c log_parameter_max_length_on_error=0',
+  };
+  const pool =
+    'url' in target
+      ? new pg.Pool({
+          ...common,
+          connectionString: databaseUrl(target.url),
+          ssl: {
+            rejectUnauthorized: true,
+            minVersion: 'TLSv1.2',
+            ...(target.ca ? { ca: target.ca } : {}),
+          },
+        })
+      : new pg.Pool({
+          ...common,
+          host: target.socket,
+          database: target.database ?? 'cryptochat',
+          user: target.user ?? 'cryptochat',
+          port: 5432,
+        });
   // An idle connection that the database drops, as in a restart, would otherwise end the process.
   // The pool discards it and opens a new one for the next request.
-  pool.on('error', (error) => console.error('Database connection lost:', error.message));
+  const log = options.log ?? ((line: string) => console.error(line));
+  pool.on('error', (error) => log('Database connection lost: ' + error.message));
   return pool;
 }
 

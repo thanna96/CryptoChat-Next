@@ -25,6 +25,7 @@
     "test:web": "playwright test",
     "verify": "npm run check && npm run export:web && npm run test:web",
     "export:live": "npm run export:live --workspace @cryptochat/client",
+    "export:hosted": "npm run export:hosted --workspace @cryptochat/client",
     "live": "node scripts/live.mjs",
     "live:reset": "node scripts/live.mjs --reset",
     "test:service": "node --test --test-concurrency=1 apps/service/test/*.test.ts",

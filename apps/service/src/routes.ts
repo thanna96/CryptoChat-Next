@@ -5,9 +5,14 @@ import * as relay from './relay.ts';
 import { sync } from './sync.ts';
 import { reply } from './http.ts';
 import { apiVersion } from '@cryptochat/contracts/live';
+import type { Context } from './context.ts';
 import type { Route } from './service.ts';
 
-const health = async () => reply(200, { ok: true, apiVersion });
+/** Answers only once the database answers, so a platform routes no traffic to a broken start. */
+const health = async (context: Context) => {
+  await context.db.query('select 1');
+  return reply(200, { ok: true, apiVersion });
+};
 
 export function routes(): Route[] {
   return [

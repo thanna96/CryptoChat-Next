@@ -9,6 +9,7 @@ import type {
   SyncResponse,
 } from '@cryptochat/contracts/live';
 import { ApiFailure, type Api } from './api.ts';
+import { wording } from './deployment.ts';
 import {
   CryptoUnavailable,
   type CryptoPort,
@@ -1190,7 +1191,7 @@ export class LiveEngine {
         if (error.code === 'conflict') return 'You already have a request or chat with them.';
         if (error.code === 'username_invalid') return 'That is not a valid username.';
         if (error.code === 'rate_limited') return 'Too many requests. Try again in a moment.';
-        if (error.transient) return 'The local service did not answer. Try again.';
+        if (error.transient) return `${wording.Service} did not answer. Try again.`;
         return 'That request could not be sent.';
       }
       return 'That request could not be sent.';
@@ -1304,7 +1305,7 @@ export class LiveEngine {
       await this.api.logout();
     } catch (error) {
       if (!(error instanceof ApiFailure && error.retired))
-        return 'Sign-out needs the local service. Try again.';
+        return `Sign-out needs ${wording.service}. Try again.`;
     }
     await this.wipe(notices.signedOut);
     return null;

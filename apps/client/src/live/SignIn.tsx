@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, colors, Icon, shared } from '../components/ui';
 import { ApiFailure, type Api } from './api';
+import { hosted } from './deployment';
 import { uuidv4 } from './uuid';
 
 type Step =
@@ -42,7 +43,9 @@ function explain(error: unknown) {
   switch (error.code) {
     case 'network':
     case 'server':
-      return 'The local service did not answer. Check that it is running, then try again.';
+      return hosted
+        ? 'The service did not answer. Try again in a moment.'
+        : 'The local service did not answer. Check that it is running, then try again.';
     case 'code_invalid':
       return 'That code is not right or has expired. Request a new one.';
     case 'grant_expired':
@@ -206,21 +209,30 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
 
         {step.kind === 'code' && (
           <>
-            <Text style={shared.sub}>
-              This local build delivers codes to the development mail page, not to a real inbox.
-            </Text>
-            <Pressable
-              accessibilityRole="link"
-              onPress={() => void Linking.openURL(mailPage)}
-              style={styles.link}
-            >
-              <Text style={styles.linkText}>Open the development mail page</Text>
-            </Pressable>
+            {hosted ? (
+              <Text style={shared.sub}>
+                If this address may sign in, a code is on its way to its inbox. It works for 10
+                minutes.
+              </Text>
+            ) : (
+              <>
+                <Text style={shared.sub}>
+                  This local build delivers codes to the development mail page, not to a real inbox.
+                </Text>
+                <Pressable
+                  accessibilityRole="link"
+                  onPress={() => void Linking.openURL(mailPage)}
+                  style={styles.link}
+                >
+                  <Text style={styles.linkText}>Open the development mail page</Text>
+                </Pressable>
+              </>
+            )}
             <Field
               label="Sign-in code"
               value={code}
               onChange={setCode}
-              placeholder="Code from the mail page"
+              placeholder={hosted ? 'Code from the email' : 'Code from the mail page'}
               onSubmit={verify}
               keyboard="number-pad"
             />

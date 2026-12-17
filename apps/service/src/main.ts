@@ -1,40 +1,55 @@
-// Starts the local service from environment variables. See apps/service/README.md.
+// Starts the service from environment variables. See apps/service/README.md and docs/hosting.md.
 import { systemClock } from './clock.ts';
-import { rateLimitsFromEnv } from './context.ts';
+import { ConfigError, readConfig, type Config } from './config.ts';
 import { startService } from './service.ts';
 
-const host = process.env.CRYPTOCHAT_DB_HOST;
-if (!host) {
-  console.error(
-    'Set CRYPTOCHAT_DB_HOST to the PostgreSQL socket directory, or run `npm run live`.',
-  );
+let config: Config;
+try {
+  config = readConfig();
+} catch (error) {
+  if (!(error instanceof ConfigError)) throw error;
+  console.error(error.message);
   process.exit(1);
 }
-const port = Number(process.env.CRYPTOCHAT_PORT ?? 4400);
+const hosted = config.deployment === 'hosted';
 const service = await startService({
-  databaseHost: host,
-  database: process.env.CRYPTOCHAT_DB_NAME ?? 'cryptochat',
-  databaseUser: process.env.CRYPTOCHAT_DB_USER ?? 'cryptochat',
-  port,
-  mailSink: process.env.CRYPTOCHAT_MAIL === 'sink',
-  adjustableClock: process.env.CRYPTOCHAT_CLOCK === 'adjustable',
-  clock: systemClock(Number(process.env.CRYPTOCHAT_CLOCK_OFFSET ?? 0) || 0),
-  webRoot: process.env.CRYPTOCHAT_WEB_ROOT,
-  rateLimits: rateLimitsFromEnv(process.env.CRYPTOCHAT_RATE_LIMITS),
+  deployment: config.deployment,
+  publicOrigin: config.publicOrigin,
+  proxyHops: hosted ? config.proxyHops : undefined,
+  clientHeader: config.clientHeader,
+  listenHost: config.listenHost,
+  databaseTarget: config.database,
+  port: config.port,
+  mailSink: config.mail.kind === 'sink',
+  smtp: config.mail.kind === 'smtp' ? config.mail.smtp : undefined,
+  signIn: config.signIn,
+  adjustableClock: config.adjustableClock,
+  clock: systemClock(config.clockOffset),
+  webRoot: config.webRoot,
+  rateLimits: hosted ? undefined : config.rateLimits,
 });
-console.log(`CryptoChat service listening on ${service.url}`);
+console.log(
+  hosted
+    ? `CryptoChat service listening on ${config.listenHost}:${service.port} for ${config.publicOrigin}`
+    : `CryptoChat service listening on ${service.url}`,
+);
 
 let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
-  await service.close().catch(() => undefined);
-  process.exit(0);
+  // Stops taking connections, lets replies in flight finish, sends queued mail, then closes the
+  // database. A platform sends SIGTERM before a deploy replaces the process.
+  const code = await service.close().then(
+    () => 0,
+    () => 1,
+  );
+  process.exit(code);
 }
 process.on('SIGINT', () => void stop());
 process.on('SIGTERM', () => void stop());
 // Set by `npm run live`: its stdin pipe closing means the script is gone, even if it was killed.
-if (process.env.CRYPTOCHAT_EXIT_WITH_PARENT === '1') {
+if (config.exitWithParent) {
   process.stdin.on('end', () => void stop());
   process.stdin.on('error', () => void stop());
   process.stdin.resume();

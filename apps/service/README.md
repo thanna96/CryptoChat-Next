@@ -46,6 +46,7 @@ It can see:
 
 - Each account's normalized email address. It is stored on the account row only and is never returned by any API or written to the log. Codes and grants are keyed by an HMAC of the address.
 - Usernames, contact relationships, block flags, verification flags and generations, and reports (the reported account and the reason only).
+- When each side last blocked the other, and when each side last reported the other. A report row never names the reporter.
 - Installation kind, generation and enrollment time. Hashes of sessions, grants and sign-in codes.
 - Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, and whether the read indicator showed.
 - Public device, one-time, fallback and cross-signing keys and signatures, as the crypto SDK uploads them. It also queues to-device events, whose content is opaque.
@@ -62,4 +63,7 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - One active installation per account is enforced by a partial unique index. A replacement retires the old installation first, inside one transaction under a lock on the account row. It is idempotent on `requestId`.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller sent or fetched.
 - Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`.
+- A block clears every undelivered envelope in the conversation and records the block time. Messages attempted before either side's latest block are refused with `expired`, so an unblock never brings them back. Reports are deleted 30 days after they were made. One report per person and contact counts within that period.
+- Account deletion removes every row about the account, including sessions, sign-in codes, its sync log and reports about it. Sign-out drops every payload addressed to the installation. The [privacy controls](../../docs/privacy.md) list what stays.
+- Request bodies containing a `\u0000` escape are refused, because PostgreSQL would log the JSON text before it.
 - Rate limits are kept in memory per process. Tests raise them through `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.

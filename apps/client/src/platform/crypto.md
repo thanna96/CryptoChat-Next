@@ -40,7 +40,7 @@ The SDK does not release its IndexedDB connection on `close()`, so a store opene
 
 ## What the adapter refuses
 
-- `encrypt()` refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The room key is shared only with `errorOnUnverifiedUserProblem`. The adapter then checks that every recipient device is a verified device of that contact (`unsigned_device`, otherwise). It never encrypts for a fallback or returns text.
+- `encrypt()` first fetches the contact's current keys from the service, so an identity change that no sync has announced yet is still seen. It refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The room key is shared only with `errorOnUnverifiedUserProblem`. The adapter then checks that every recipient device is a verified device of that contact (`unsigned_device`, otherwise). It never encrypts for a fallback or returns text.
 - `decrypt()` requires `TrustRequirement.CrossSigned`, the claimed sender, an `m.text` message and a sender device that this installation verified. Otherwise it rejects with `undecryptable`.
 - **Replays.** The SDK decrypts a replayed Megolm event without error. The adapter refuses any second ciphertext at an accepted sender, session and message index (`replayed`), including the same bytes under a new message ID. The same envelope again (same message ID and bytes) decrypts again. The client store should still keep one copy per message ID. Restoring an older copy of browser storage defeats this record, as the [candidate proof](https://github.com/thanna96/CryptoChat-Next/issues/6) showed.
 - It sends no room messages, key backups or plaintext anywhere. It does not log.

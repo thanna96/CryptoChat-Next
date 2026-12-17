@@ -18,6 +18,8 @@ export type LiveService = {
   setOffset(seconds: number): Promise<number>;
   /** Moves the service clock forward. Returns the new service time in seconds. */
   advance(seconds: number): Promise<number>;
+  /** Stops the service and starts it again on the same port, database and clock. */
+  restart(): Promise<void>;
 };
 
 /** One disposable cluster and service per worker, serving the live web export. */
@@ -57,7 +59,16 @@ export const test = base.extend<{ profiles: BrowserContext[] }, { live: LiveServ
         });
         return ((await response.json()) as { now: number }).now;
       };
-      await use({ url, advance, setOffset });
+      const restart = async () => {
+        const restarted = new Promise<void>((resolve) =>
+          lines.once('line', (line) => {
+            if ('restarted' in JSON.parse(line)) resolve();
+          }),
+        );
+        child.stdin!.write('restart\n');
+        await restarted;
+      };
+      await use({ url, advance, setOffset, restart });
       const exited = once(child, 'exit');
       child.kill('SIGTERM');
       await exited;

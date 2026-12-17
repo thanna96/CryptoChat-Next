@@ -22,6 +22,13 @@ export type RateLimits = {
   request: RateRule;
   /** Contact requests from one account to one other account. */
   requestPair: RateRule;
+  /**
+   * One-time key claims from one account for one other account. A session needs one claim per
+   * new installation of the contact, so this only stops someone draining the contact's keys.
+   */
+  claimPair: RateRule;
+  /** To-device sends per account. Verification and key sharing need a handful at a time. */
+  toDevice: RateRule;
 };
 
 export const defaultRateLimits: RateLimits = {
@@ -33,7 +40,18 @@ export const defaultRateLimits: RateLimits = {
   lookup: { count: 30, seconds: 600 },
   request: { count: 30, seconds: 3600 },
   requestPair: { count: 3, seconds: 86_400 },
+  claimPair: { count: 10, seconds: 86_400 },
+  toDevice: { count: 300, seconds: 3600 },
 };
+
+/** To-device events one sender may have waiting for one installation. */
+export const toDeviceQueuePerSender = 100;
+
+/** To-device events one installation may have waiting from everyone. */
+export const toDeviceQueueTotal = 500;
+
+/** A repeated to-device transaction ID is ignored for this long, then forgotten. */
+export const toDeviceTxnSeconds = 7 * 86_400;
 
 /** Lifts every limit. For tests and checks only. */
 export const relaxedRateLimits = Object.fromEntries(
@@ -135,14 +153,44 @@ export class Limiter {
   }
 }
 
+/**
+ * Long polls one installation may hold open at once. The app holds one; a reload can briefly
+ * overlap the old page's poll with the new one.
+ */
+export const maxPollsPerInstallation = 2;
+
 /** Wakes long-polls in this process. Keyed by account ID. */
 export class Waiters extends EventEmitter {
+  /** Waiting polls per installation, oldest first, each with a way to answer it now. */
+  private polls = new Map<string, (() => void)[]>();
   constructor() {
     super();
     this.setMaxListeners(0);
   }
   wake(accounts: Iterable<string>) {
     for (const account of accounts) this.emit(account);
+  }
+  /**
+   * Registers a waiting poll. Past the limit the oldest poll of the installation is answered at
+   * once, so the newest page always gets to wait and one session cannot hold every connection.
+   * Returns the function that unregisters it.
+   */
+  poll(installationId: string, answerNow: () => void): () => void {
+    const list = this.polls.get(installationId) ?? [];
+    list.push(answerNow);
+    this.polls.set(installationId, list);
+    while (list.length > maxPollsPerInstallation) list.shift()!();
+    return () => {
+      const index = list.indexOf(answerNow);
+      if (index >= 0) list.splice(index, 1);
+      if (list.length === 0 && this.polls.get(installationId) === list) {
+        this.polls.delete(installationId);
+      }
+    };
+  }
+  /** Waiting polls of an installation. For tests. */
+  waiting(installationId: string) {
+    return this.polls.get(installationId)?.length ?? 0;
   }
 }
 

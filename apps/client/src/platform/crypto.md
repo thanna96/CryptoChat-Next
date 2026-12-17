@@ -16,6 +16,8 @@ Metro does not bundle the SDK's `.wasm` or its `import.meta.url` lookup, so the 
 2. Expo serves `public/` at the site root in development and copies it into the export.
 3. On the first `open()` the adapter adds `<script type="module" src="/vendor/dist/matrix-sdk-crypto-wasm/loader.mjs">` and calls `initAsync` with the `.wasm` URL. It needs no `eval`. It works under `script-src 'self' 'wasm-unsafe-eval'`. The server must send `.wasm` as `application/wasm`.
 
+The local service sends `script-src 'self' 'wasm-unsafe-eval'` with the live app, so the SDK loads exactly this way and no inline script runs. `vendor-crypto.mjs` checks every copied file against SHA-256 hashes pinned for this SDK version, and `export:live` checks the exported copy again, so a changed file stops the build. A version change needs new hashes in the script.
+
 The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if that changes.
 
 ## Rules for callers
@@ -26,6 +28,7 @@ The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if
 - `peer()` fetches the contact's keys from the service on every call.
 - Verification is to-device SAS between two people with exactly one device each. Otherwise `requestVerification()` rejects with `device_count`. The requester starts SAS automatically once the request is accepted. The other side accepts it automatically. Comparing still needs each person's `confirmMatch()` or `reportMismatch()`. Incoming requests that arrived before `onVerification()` was registered are delivered to the first listener. `Verification` methods are bound, so you can pass them as callbacks.
 - Errors are `CryptoRefused` with a `code`. Their messages never contain message text.
+- The adapter trusts the user and room IDs it is given. The live client takes them from the service and pins them per conversation in `src/live/pins.ts`. A conversation is used only with the IDs and username it was first seen with, and only after a verification in this installation. If the service changes them, or names one person or room in two conversations, the client pauses those conversations. It then encrypts nothing for them and shows nothing from them until they leave the contact list.
 
 ## What is persisted in IndexedDB
 
@@ -39,7 +42,7 @@ The SDK does not release its IndexedDB connection on `close()`, so a store opene
 
 ## What the adapter refuses
 
-- `encrypt()` refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The room key is shared only with `errorOnUnverifiedUserProblem`. The adapter then checks that every recipient device is a verified device of that contact (`unsigned_device`, otherwise). It never encrypts for a fallback or returns text.
+- `encrypt()` first fetches the contact's current keys from the service, so an identity change that no sync has announced yet is still seen. It refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The room key is shared only with `errorOnUnverifiedUserProblem`. The adapter then checks that every recipient device is a verified device of that contact (`unsigned_device`, otherwise). It never encrypts for a fallback or returns text.
 - `decrypt()` requires `TrustRequirement.CrossSigned`, the claimed sender, an `m.text` message and a sender device that this installation verified. Otherwise it rejects with `undecryptable`.
 - **Replays.** The SDK decrypts a replayed Megolm event without error. The adapter refuses any second ciphertext at an accepted sender, session and message index (`replayed`), including the same bytes under a new message ID. The same envelope again (same message ID and bytes) decrypts again. The client store should still keep one copy per message ID. Restoring an older copy of browser storage defeats this record, as the [candidate proof](https://github.com/thanna96/CryptoChat-Next/issues/6) showed.
 - It sends no room messages, key backups or plaintext anywhere. It does not log.

@@ -350,6 +350,9 @@ class MatrixSession {
 
   private async encrypt(roomId: string, peerUserId: string, text: string): Promise<unknown> {
     if (typeof text !== 'string') throw new TypeError('Text must be a string');
+    // Fetch the contact's keys now rather than trust the last sync, so a replacement that has not
+    // been announced to this installation yet is still seen before anything is encrypted.
+    await this.refresh([peerUserId]);
     const identity = await this.identity(peerUserId);
     if (!identity) {
       throw new CryptoRefused('not_verified', 'The contact has no published identity.');

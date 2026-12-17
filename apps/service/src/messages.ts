@@ -251,11 +251,14 @@ export async function read(
         prefs.read_indicators_changed_at < readAt - limits.skewSeconds);
     const show = row.read_at === null ? showing : row.show_read && showing;
     const expired = deadline <= now;
+    // A read implies delivery, so a read that overtakes a lost or delayed delivery receipt still
+    // shows the sender "Delivered" when the read itself is hidden.
     await tx.query(
       `update messages set read_at = $2, deadline = $3, show_read = $4,
+         delivered_at = coalesce(delivered_at, $6),
          cleared = cleared or $5, ciphertext = case when $5 then null else ciphertext end
        where id = $1`,
-      [row.id, readAt, deadline, show, expired],
+      [row.id, readAt, deadline, show, expired, now],
     );
     await notify();
     return { outcome: expired ? 'expired' : 'recorded', deadline };

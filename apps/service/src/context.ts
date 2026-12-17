@@ -159,7 +159,7 @@ export type Context = {
 export type Writer = {
   tx: Tx;
   now: number;
-  /** Records a change for an account. Takes the writer lock on first use. */
+  /** Records a change for an account. */
   change(account: string, kind: ChangeKind, ref?: string | null): Promise<number>;
   /** Draws a sequence number for a row that sync reports by itself. */
   seq(): Promise<number>;
@@ -171,14 +171,10 @@ export type ChangeKind = 'contacts' | 'keys' | 'message' | 'me' | 'to_device' | 
 export async function write<T>(context: Context, work: (writer: Writer) => Promise<T>) {
   const woken = new Set<string>();
   const result = await transaction(context.db, async (tx) => {
-    let locked = false;
-    const seq = async () => {
-      if (!locked) {
-        await lockWriter(tx);
-        locked = true;
-      }
-      return nextSeq(tx);
-    };
+    // The writer lock comes before any row lock. Taken later, a writer holding a row lock could
+    // wait for it while the holder waits for that row: a send racing a replacement deadlocked.
+    await lockWriter(tx);
+    const seq = () => nextSeq(tx);
     const writer: Writer = {
       tx,
       now: context.clock.now(),

@@ -204,19 +204,29 @@ export async function startService(options: ServiceOptions): Promise<Service> {
   const sweepMs = options.sweepMs ?? 30_000;
   const sweeps = sweepMs > 0 ? setInterval(() => void sweepSafely(context), sweepMs) : null;
 
+  let shutdown: Promise<void> | undefined;
   return {
     url: `http://127.0.0.1:${port}`,
     port,
     context,
-    async close() {
-      if (sweeps) clearInterval(sweeps);
-      closing.abort();
-      server.closeIdleConnections();
-      await new Promise<void>((done) => server.close(() => done()));
-      server.closeAllConnections();
-      await db.end();
+    close() {
+      shutdown ??= stop();
+      return shutdown;
     },
   };
+
+  async function stop() {
+    if (sweeps) clearInterval(sweeps);
+    closing.abort();
+    const closed = new Promise<void>((done) => server.close(() => done()));
+    server.closeIdleConnections();
+    // Open pages keep reusing their keep-alive connections, which would hold `close` open for as
+    // long as they poll. Give replies in flight a moment, then cut what remains.
+    const cut = setTimeout(() => server.closeAllConnections(), 1000);
+    await closed;
+    clearTimeout(cut);
+    await db.end();
+  }
 }
 
 async function sweepSafely(context: Context) {

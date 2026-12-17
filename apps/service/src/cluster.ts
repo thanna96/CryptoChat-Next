@@ -1,7 +1,19 @@
 // A private PostgreSQL cluster: owner-only Unix socket in a short directory and no TCP listener.
 // It never touches the default Homebrew cluster, `brew services` or connection variables.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 const env = { PATH: process.env.PATH ?? '', LC_ALL: 'C' };
@@ -38,20 +50,110 @@ export type Cluster = {
 const user = 'cryptochat';
 const database = 'cryptochat';
 
+type Postmaster = { pid: number; dataDir: string; socket: string };
+
+/** Reads `postmaster.pid`, which a crash can leave behind. */
+function readPostmaster(data: string): Postmaster | null {
+  const file = join(data, 'postmaster.pid');
+  if (!existsSync(file)) return null;
+  const lines = readFileSync(file, 'utf8').split('\n');
+  const pid = Number(lines[0]);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return { pid: 0, dataDir: '', socket: '' };
+  return { pid, dataDir: lines[1] ?? '', socket: lines[4] ?? '' };
+}
+
+/** The command line of a process, or null when it is gone. */
+export function commandLine(pid: number): string | null {
+  try {
+    // A process that exited but was not yet reaped has an empty command line.
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim() || null;
+  } catch {
+    // No procfs, as on macOS.
+  }
+  const ps = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', env });
+  return (ps.status === 0 && ps.stdout.trim()) || null;
+}
+
+/**
+ * What the process named in `postmaster.pid` is. After a crash and a reboot the number can belong
+ * to an unrelated process, which must never be signalled. The postmaster works in its data
+ * directory, which Linux shows as `/proc/<pid>/cwd`. Elsewhere its command line names it.
+ */
+function classify(recorded: Postmaster, data: string): 'ours' | 'gone' | 'other' | 'postgres' {
+  if (recorded.pid <= 0) return 'gone';
+  const command = commandLine(recorded.pid);
+  if (command === null || command === '') return 'gone';
+  if (!/postgres/.test(command)) return 'other';
+  try {
+    if (readlinkSync(`/proc/${recorded.pid}/cwd`) === realpathSync(data)) return 'ours';
+  } catch {
+    // No procfs, as on macOS.
+  }
+  const named = [data, recorded.dataDir].some((dir) => dir && command.includes(`-D ${dir}`));
+  return named ? 'ours' : 'postgres';
+}
+
+/** Removes a socket directory this module created, and nothing else. */
+function removeSocketDirectory(socket: string) {
+  if (/^\/tmp\/cryptochat-pg-[A-Za-z0-9]+$/.test(socket)) {
+    rmSync(socket, { recursive: true, force: true });
+  }
+}
+
 export function isRunning(bin: string, data: string) {
   if (!existsSync(join(data, 'PG_VERSION'))) return false;
+  const recorded = readPostmaster(data);
+  if (!recorded || classify(recorded, data) !== 'ours') return false;
   return (
     spawnSync(join(bin, 'pg_ctl'), ['status', '-D', data], { env, stdio: 'ignore' }).status === 0
   );
 }
 
-export function stopCluster(bin: string, data: string) {
-  if (isRunning(bin, data)) {
-    execFileSync(join(bin, 'pg_ctl'), ['stop', '-D', data, '-m', 'fast', '-w', '-t', '30'], {
+/**
+ * Stops the cluster if it runs, and clears what a crash left behind: a `postmaster.pid` naming a
+ * process that is gone or is not PostgreSQL, and the socket directory of the previous start.
+ * `immediate` stops without a checkpoint, as a crash would; the next start recovers from the log.
+ */
+export function stopCluster(bin: string, data: string, mode: 'fast' | 'immediate' = 'fast') {
+  const recorded = readPostmaster(data);
+  if (!recorded) return;
+  const owner = classify(recorded, data);
+  if (owner === 'postgres') {
+    throw Error(
+      `${join(data, 'postmaster.pid')} names a running PostgreSQL that does not use this data ` +
+        'directory. Stop that server or remove the file.',
+    );
+  }
+  if (owner === 'ours' && isRunning(bin, data)) {
+    execFileSync(join(bin, 'pg_ctl'), ['stop', '-D', data, '-m', mode, '-w', '-t', '30'], {
       env,
       stdio: 'pipe',
     });
+  } else if (owner !== 'ours') {
+    // PostgreSQL refuses to start while the file names a live process, and this one is not ours.
+    rmSync(join(data, 'postmaster.pid'), { force: true });
   }
+  removeSocketDirectory(recorded.socket);
+}
+
+function databaseExists(bin: string, socket: string) {
+  const query = spawnSync(
+    join(bin, 'psql'),
+    [
+      '-X',
+      '-h',
+      socket,
+      '-U',
+      user,
+      '-d',
+      'postgres',
+      '-tAc',
+      `select 1 from pg_database where datname = '${database}'`,
+    ],
+    { encoding: 'utf8', env },
+  );
+  if (query.status !== 0) throw Error('Could not query the local cluster: ' + query.stderr.trim());
+  return query.stdout.trim() === '1';
 }
 
 /**
@@ -60,14 +162,17 @@ export function stopCluster(bin: string, data: string) {
  */
 export function startCluster(data: string, options: { log?: string; bin?: string } = {}): Cluster {
   const bin = options.bin ?? findPostgres();
-  const fresh = !existsSync(join(data, 'PG_VERSION'));
-  if (fresh) {
-    mkdirSync(data, { recursive: true, mode: 0o700 });
+  if (!existsSync(join(data, 'PG_VERSION'))) {
+    // Initialize beside the target and move it into place, so an interrupted first start leaves
+    // no half-made cluster that the next start would take for a real one.
+    const partial = data + '.partial';
+    rmSync(partial, { recursive: true, force: true });
+    mkdirSync(partial, { recursive: true, mode: 0o700 });
     execFileSync(
       join(bin, 'initdb'),
       [
         '-D',
-        data,
+        partial,
         '-U',
         user,
         '--locale=C',
@@ -78,7 +183,7 @@ export function startCluster(data: string, options: { log?: string; bin?: string
       { env, stdio: 'pipe' },
     );
     appendFileSync(
-      join(data, 'postgresql.conf'),
+      join(partial, 'postgresql.conf'),
       [
         '',
         "listen_addresses = ''",
@@ -91,6 +196,11 @@ export function startCluster(data: string, options: { log?: string; bin?: string
         '',
       ].join('\n'),
     );
+    if (existsSync(data)) {
+      if (readdirSync(data).length) throw Error(`${data} is not empty and holds no cluster.`);
+      rmdirSync(data);
+    }
+    renameSync(partial, data);
   }
   // A cluster left running by an earlier crash uses a socket directory that may be gone.
   stopCluster(bin, data);
@@ -111,7 +221,8 @@ export function startCluster(data: string, options: { log?: string; bin?: string
     ],
     { env, stdio: 'pipe' },
   );
-  if (fresh) {
+  // Also covers a first start that stopped between creating the cluster and the database.
+  if (!databaseExists(bin, socket)) {
     execFileSync(join(bin, 'createdb'), ['-h', socket, '-U', user, database], {
       env,
       stdio: 'pipe',

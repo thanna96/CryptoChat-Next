@@ -197,6 +197,12 @@ export type Contact = {
   /** Accepted, verified both ways for the current identities, and not blocked by either side. */
   canMessage: boolean;
   updatedAt: Seconds;
+  /**
+   * When I last blocked this person, on the service clock. Absent if I never did. Every copy in
+   * the conversation from before it is gone from my side: when it changes, remove every local
+   * message, queued send and draft of the conversation. The other person is never told it.
+   */
+  clearedAt?: Seconds;
 };
 
 /**
@@ -207,11 +213,14 @@ export type Contact = {
  * (204 for decline and cancel).
  * `POST /contacts/:conversationId/verified` with `VerifiedRequest` → `Contact`. Records that the
  * caller compared identities with the peer. It is refused if `peerGeneration` is not current.
- * `POST /contacts/:conversationId/report` with `ReportRequest` → 204.
+ * `POST /contacts/:conversationId/report` with `ReportRequest` → 204. The service stores only the
+ * reported account, the reason and the time, never the reporter or any message. A repeat by the
+ * same person within the retention period adds nothing.
  */
 export type ContactRequest = { username: string };
 export type VerifiedRequest = { peerGeneration: number };
 export type ReportReason = 'spam' | 'harassment' | 'impersonation' | 'other';
+/** The whole report. Never add messages, message IDs, screenshots, excerpts or free text. */
 export type ReportRequest = { reason: ReportReason };
 
 // ---------------------------------------------------------------------------------------------

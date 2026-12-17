@@ -5,30 +5,54 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findPostgres, startCluster, stopCluster } from '../apps/service/src/cluster.ts';
+import {
+  commandLine,
+  findPostgres,
+  startCluster,
+  stopCluster,
+} from '../apps/service/src/cluster.ts';
 import { connect, migrate } from '../apps/service/src/db.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const local = join(root, '.local');
+// Tests point these elsewhere so they never touch the checkout's own .local/ or export.
+const local = process.env.CRYPTOCHAT_LOCAL_DIR || join(root, '.local');
 const data = join(local, 'postgres');
 const pidFile = join(local, 'service.pid');
-const webRoot = join(root, 'apps/client/dist/live');
+const webRoot = process.env.CRYPTOCHAT_WEB_ROOT || join(root, 'apps/client/dist/live');
 const args = new Set(process.argv.slice(2));
 const port = Number(process.env.CRYPTOCHAT_PORT ?? 4400);
 
-function stopRecordedService() {
-  if (!existsSync(pidFile)) return;
-  const pid = Number(readFileSync(pidFile, 'utf8'));
+const scriptFile = join(local, 'live.pid');
+
+/**
+ * Signals the process recorded in `file` only if its command line still names `marker`. After a
+ * crash and a restart the number can belong to an unrelated process. Waits for it to exit.
+ */
+async function stopRecorded(file, marker) {
+  if (!existsSync(file)) return;
+  const pid = Number(readFileSync(file, 'utf8'));
+  rmSync(file, { force: true });
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return;
+  const ours = () => commandLine(pid)?.includes(marker) ?? false;
+  if (!ours()) return;
   try {
-    if (pid > 0) process.kill(pid, 'SIGTERM');
+    process.kill(pid, 'SIGTERM');
   } catch {
-    // Already gone.
+    return;
   }
-  rmSync(pidFile, { force: true });
+  for (let waited = 0; waited < 15_000 && ours(); waited += 100) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  if (ours()) process.kill(pid, 'SIGKILL');
 }
 
+const serviceMarker = join(root, 'apps/service/src/main.ts');
+// npm starts this script by its relative path.
+const scriptMarker = 'scripts/live.mjs';
+
 if (args.has('--reset')) {
-  stopRecordedService();
+  await stopRecorded(scriptFile, scriptMarker);
+  await stopRecorded(pidFile, serviceMarker);
   if (existsSync(data)) {
     try {
       stopCluster(findPostgres(), data);
@@ -42,8 +66,16 @@ if (args.has('--reset')) {
   process.exit(0);
 }
 
+const running = existsSync(scriptFile) ? Number(readFileSync(scriptFile, 'utf8')) : 0;
+if (running > 0 && running !== process.pid && commandLine(running)?.includes(scriptMarker)) {
+  console.error('`npm run live` is already running for this checkout. Stop it first.');
+  process.exit(1);
+}
 mkdirSync(local, { recursive: true, mode: 0o700 });
-stopRecordedService();
+writeFileSync(scriptFile, String(process.pid));
+// A service left by a killed script still holds the port. It exits when its parent goes, but a
+// service from an older script might not.
+await stopRecorded(pidFile, serviceMarker);
 
 const fresh = !existsSync(join(data, 'PG_VERSION'));
 console.log(
@@ -66,6 +98,7 @@ function shutdown(code = 0) {
       code ||= 1;
     }
     rmSync(pidFile, { force: true });
+    rmSync(scriptFile, { force: true });
     console.log('Stopped the service and the local cluster.');
     process.exit(code);
   };
@@ -104,7 +137,7 @@ if (!stopping && (args.has('--build') || !existsSync(join(webRoot, 'index.html')
 if (!stopping) {
   child = spawn(process.execPath, [join(root, 'apps/service/src/main.ts')], {
     cwd: root,
-    stdio: ['ignore', 'inherit', 'inherit'],
+    stdio: ['pipe', 'inherit', 'inherit'],
     env: {
       ...process.env,
       CRYPTOCHAT_DB_HOST: cluster.socket,
@@ -113,6 +146,7 @@ if (!stopping) {
       CRYPTOCHAT_PORT: String(port),
       CRYPTOCHAT_MAIL: 'sink',
       CRYPTOCHAT_WEB_ROOT: webRoot,
+      CRYPTOCHAT_EXIT_WITH_PARENT: '1',
     },
   });
   writeFileSync(pidFile, String(child.pid));

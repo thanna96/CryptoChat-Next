@@ -43,6 +43,7 @@ import {
   type Marker,
   type SendFailure,
 } from './model.ts';
+import { conversationsToClear } from './privacy.ts';
 import { uuidv7 } from './uuid.ts';
 
 export type Account = {
@@ -430,6 +431,9 @@ export class LiveEngine {
   }
 
   private async setContacts(contacts: Contact[]) {
+    const { messages, drafts } = this.state;
+    const clear = conversationsToClear(this.state.contacts, contacts, messages, drafts);
+    if (clear.size) await this.clearConversations(clear);
     this.set({ contacts });
     await this.deps.kv.set('contacts', contacts);
     await this.stopUnsendable();
@@ -475,6 +479,36 @@ export class LiveEngine {
         // Keys are refreshed again on the next contact change.
       }
     }
+  }
+
+  /**
+   * Removes every local copy, queued send, pending read and draft of these conversations. Each
+   * removed message keeps a marker without a pending read, so a repeated envelope is refused and
+   * nothing is reported about it.
+   */
+  private async clearConversations(ids: Set<string>) {
+    const now = this.now();
+    const messages = { ...this.state.messages };
+    const markers = { ...this.state.markers };
+    const drafts = { ...this.state.drafts };
+    const removed: string[] = [];
+    for (const message of Object.values(this.state.messages)) {
+      if (!ids.has(message.conversationId)) continue;
+      delete messages[message.id];
+      removed.push(message.id);
+      const marker = markerFor(message, now);
+      if (marker) markers[message.id] = { until: marker.until };
+      else delete markers[message.id];
+    }
+    for (const id of ids) delete drafts[id];
+    this.state = { ...this.state, messages, markers, drafts };
+    for (const id of removed) {
+      this.backoff.delete('read:' + id);
+      this.backoff.delete('delivered:' + id);
+      await this.deps.kv.delete('msg:' + id);
+      if (markers[id]) await this.deps.kv.set('marker:' + id, markers[id]);
+    }
+    for (const id of ids) await this.deps.kv.delete('draft:' + id);
   }
 
   private contactFor(conversationId: string) {
@@ -828,7 +862,9 @@ export class LiveEngine {
           ciphertext = await session.encrypt(contact.roomId, contact.cryptoUserId, message.text);
         } catch (error) {
           if (await this.failed(error)) return;
-          const current = this.state.messages[id] ?? message;
+          // A block or removal may have cleared the conversation meanwhile.
+          const current = this.state.messages[id];
+          if (!current) return;
           if (error instanceof ApiFailure && error.transient) {
             // The connection dropped while the SDK fetched keys. Try again automatically.
             await this.remember(
@@ -847,6 +883,8 @@ export class LiveEngine {
           void this.refreshPeers();
           return;
         }
+        // A block or removal may have cleared the conversation meanwhile.
+        if (!this.state.messages[id]) return;
         // Persist the ciphertext before the first submission, so every retry, even after a
         // reload, repeats the same bytes under the same ID.
         const sealed: LocalMessage = { ...message, ciphertext, submitted: true };
@@ -865,13 +903,14 @@ export class LiveEngine {
       }
       try {
         const accepted = await this.api.send(message.conversationId, id, message.ciphertext);
-        const current = this.state.messages[id] ?? message;
-        await this.remember(applyAccepted(current, accepted));
+        // A removed copy is never written back.
+        const current = this.state.messages[id];
+        if (current) await this.remember(applyAccepted(current, accepted));
       } catch (error) {
         if (await this.failed(error)) return;
-        const current = this.state.messages[id] ?? message;
-        // A sync may have reconciled a lost reply while this attempt was out. Keep that status.
-        if (current.status !== 'queued') return;
+        const current = this.state.messages[id];
+        // Removed meanwhile, or a sync reconciled a lost reply while this attempt was out.
+        if (!current || current.status !== 'queued') return;
         if (error instanceof ApiFailure && error.transient) {
           await this.remember(
             afterTransientFailure(current, this.nowMs(), error.retryAfter, this.retryNowMs()),

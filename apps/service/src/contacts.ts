@@ -1,6 +1,14 @@
 import { usernamePattern, type Contact, type ReportReason } from '@cryptochat/contracts/live';
 import type { Caller } from './accounts.ts';
-import { cryptoUserId, newId, roomId, write, type Context, type Writer } from './context.ts';
+import {
+  cryptoUserId,
+  declineHoldSeconds,
+  newId,
+  roomId,
+  write,
+  type Context,
+  type Writer,
+} from './context.ts';
 import type { Tx } from './db.ts';
 import { fail, object, uuid } from './http.ts';
 
@@ -17,6 +25,10 @@ type Row = {
   high_verified_peer: number;
   high_verified_own: number;
   updated_at: number;
+  low_cleared_at: number | null;
+  high_cleared_at: number | null;
+  low_reported_at: number | null;
+  high_reported_at: number | null;
   peer_id: string;
   peer_username: string;
   peer_generation: number;
@@ -43,6 +55,7 @@ export function view(row: Row, me: string): ContactView {
   const myOwn = low ? row.low_verified_own : row.high_verified_own;
   const theirPeer = low ? row.high_verified_peer : row.low_verified_peer;
   const theirOwn = low ? row.high_verified_own : row.low_verified_own;
+  const clearedAt = low ? row.low_cleared_at : row.high_cleared_at;
   const peerGeneration = row.peer_generation;
   const myGeneration = row.my_generation;
   const present = peerGeneration > 0 && myGeneration > 0;
@@ -55,7 +68,7 @@ export function view(row: Row, me: string): ContactView {
       : row.requester === me
         ? 'outgoing'
         : 'incoming';
-  return {
+  const contact: ContactView = {
     conversationId: row.id,
     roomId: roomId(row.id),
     username: row.peer_username,
@@ -71,6 +84,14 @@ export function view(row: Row, me: string): ContactView {
     myBlocked,
     peerBlocked,
   };
+  // Only my own boundary. Whether and when the other person blocked me is never shown.
+  if (clearedAt !== null) contact.clearedAt = clearedAt;
+  return contact;
+}
+
+/** Neither side keeps anything attempted before its latest block. */
+export function boundary(row: { low_cleared_at: number | null; high_cleared_at: number | null }) {
+  return Math.max(row.low_cleared_at ?? 0, row.high_cleared_at ?? 0);
 }
 
 export const publicContact = (contact: ContactView): Contact => {
@@ -140,6 +161,8 @@ async function introduce(writer: Writer, row: { low: string; high: string }) {
 export async function request(context: Context, caller: Caller, body: unknown) {
   const name = normalizeUsername(object(body).username);
   context.limiter.take('request', caller.accountId);
+  // The answer tells whether the username exists, so it counts as a lookup too.
+  context.limiter.take('lookup', caller.accountId);
   return write(context, async (writer) => {
     const { tx, now } = writer;
     const peer = await tx.query<{ id: string }>('select id from accounts where username = $1', [
@@ -148,7 +171,28 @@ export async function request(context: Context, caller: Caller, body: unknown) {
     const peerId = peer.rows[0]?.id;
     if (!peerId) throw fail('not_found', 'No one has that username.');
     if (peerId === caller.accountId) throw fail('invalid_request', 'That is your own username.');
+    context.limiter.take('requestPair', caller.accountId + '>' + peerId);
     const [low, high] = [caller.accountId, peerId].sort() as [string, string];
+    const before = await tx.query('select 1 from conversations where low = $1 and high = $2', [
+      low,
+      high,
+    ]);
+    if (!before.rowCount) {
+      // After a decline, only the other person can start again. A decline of a blocked request
+      // holds without end. One answer for both, so neither reason shows.
+      const held = await tx.query(
+        'select 1 from request_holds where requester = $1 and target = $2 and (until is null or until > $3)',
+        [caller.accountId, peerId, now],
+      );
+      if (held.rowCount) {
+        throw fail('forbidden', 'You cannot send this person a request now.');
+      }
+      // Asking someone who was held from asking you lifts that hold.
+      await tx.query('delete from request_holds where requester = $1 and target = $2', [
+        peerId,
+        caller.accountId,
+      ]);
+    }
     const inserted = await tx.query<{ id: string }>(
       `insert into conversations (id, low, high, status, requester, updated_at)
        values ($1, $2, $3, 'pending', $4, $5) on conflict (low, high) do nothing returning id`,
@@ -159,10 +203,10 @@ export async function request(context: Context, caller: Caller, body: unknown) {
       [low, high],
     );
     const id = existing.rows[0]!.id;
-    const { row } = await one(tx, caller.accountId, id, true);
+    const { row, contact } = await one(tx, caller.accountId, id, true);
     if (inserted.rowCount) {
       await touch(writer, row);
-    } else if (row.status === 'pending' && row.requester === peerId) {
+    } else if (row.status === 'pending' && row.requester === peerId && !contact.peerBlocked) {
       // A request crossing one from the other person accepts it.
       await tx.query("update conversations set status = 'accepted' where id = $1", [id]);
       await touch(writer, row);
@@ -200,24 +244,66 @@ export async function act(
         if (row.status !== 'pending' || (action === 'cancel') !== mine) {
           throw fail('conflict', `There is no request to ${action}.`);
         }
+        // The block lives on this row. Cancelling must not clear it, or the blocked person
+        // could cancel and ask again. They are not told: the request simply stays pending.
+        if (action === 'cancel' && contact.peerBlocked) return null;
+        // A decline holds repeat requests for a while. Declining a request one has blocked turns
+        // the block into a hold without end, so deleting the request keeps it.
+        const blocked = !mine && contact.myBlocked;
+        if (action === 'decline' || blocked) {
+          await tx.query(
+            `insert into request_holds (requester, target, until) values ($1, $2, $3)
+             on conflict (requester, target) do update set until =
+               case when request_holds.until is null then null else excluded.until end`,
+            [
+              row.requester,
+              mine ? contact.peerId : caller.accountId,
+              blocked ? null : writer.now + declineHoldSeconds,
+            ],
+          );
+        }
+        await tx.query('delete from request_holds where until is not null and until <= $1', [
+          writer.now,
+        ]);
         await tx.query('delete from conversations where id = $1', [id]);
         await writer.change(row.low, 'contacts', id);
         await writer.change(row.high, 'contacts', id);
         return null;
       }
       case 'block':
+        await tx.query(
+          `update conversations set ${side}_blocked = true, ${side}_cleared_at = $2 where id = $1`,
+          [id, writer.now],
+        );
+        await stopQueued(writer, id, caller.accountId);
+        await touch(writer, row);
+        break;
       case 'unblock':
         // Unblocking restores the contact as it was, including verification for unchanged
-        // identities. Messages are not kept while blocked.
-        await tx.query(`update conversations set ${side}_blocked = $2 where id = $1`, [
-          id,
-          action === 'block',
-        ]);
+        // identities, but never history: the boundary set by the block stays.
+        await tx.query(`update conversations set ${side}_blocked = false where id = $1`, [id]);
         await touch(writer, row);
         break;
     }
     return publicContact((await one(tx, caller.accountId, id)).contact);
   });
+}
+
+/**
+ * A block stops queued delivery in both directions. Undelivered envelopes lose their payload and
+ * are never delivered. Only the blocker is told about its own sends: the other person's copies
+ * keep their known deadline, so nothing reveals the block.
+ */
+async function stopQueued(writer: Writer, conversationId: string, blocker: string) {
+  const { rows } = await writer.tx.query<{ id: string; sender_account: string }>(
+    `update messages set ciphertext = null, cleared = true
+     where conversation_id = $1 and delivered_at is null and not cleared
+     returning id, sender_account`,
+    [conversationId],
+  );
+  for (const message of rows) {
+    if (message.sender_account === blocker) await writer.change(blocker, 'message', message.id);
+  }
 }
 
 export async function verified(
@@ -251,6 +337,16 @@ export async function verified(
 
 const reasons = new Set<ReportReason>(['spam', 'harassment', 'impersonation', 'other']);
 
+/** Reports are deleted this long after they were made. */
+export const reportRetentionSeconds = 30 * 86_400;
+
+/** Deletes reports past the retention period. Runs with the periodic sweep. */
+export async function purgeReports(context: Context) {
+  await context.db.query('delete from reports where created_at <= $1', [
+    context.clock.now() - reportRetentionSeconds,
+  ]);
+}
+
 export async function report(
   context: Context,
   caller: Caller,
@@ -263,7 +359,13 @@ export async function report(
     throw fail('invalid_request', 'Expected a report reason.');
   }
   await write(context, async ({ tx, now }) => {
-    const { row } = await one(tx, caller.accountId, id);
+    const { row } = await one(tx, caller.accountId, id, true);
+    const side = row.low === caller.accountId ? 'low' : 'high';
+    const last = side === 'low' ? row.low_reported_at : row.high_reported_at;
+    // One report per person and contact within the retention period. The report row itself
+    // never names the reporter.
+    if (last !== null && last > now - reportRetentionSeconds) return;
+    await tx.query(`update conversations set ${side}_reported_at = $2 where id = $1`, [id, now]);
     await tx.query(
       'insert into reports (reported_account, reason, created_at) values ($1, $2, $3)',
       [row.peer_id, reason, now],

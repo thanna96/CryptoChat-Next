@@ -19,18 +19,20 @@ PostgreSQL 16 server binaries are needed. The script looks in `CRYPTOCHAT_PG_BIN
 
 ## Configuration
 
-| Name                      | Meaning                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `CRYPTOCHAT_PORT`         | Port on 127.0.0.1. Default 4400.                                             |
-| `CRYPTOCHAT_PG_BIN`       | Directory of the PostgreSQL 16 binaries.                                     |
-| `CRYPTOCHAT_MAIL`         | `sink` enables `/dev/mail` and `/dev/mail.json`. The live script sets it.    |
-| `CRYPTOCHAT_CLOCK`        | `adjustable` enables `POST /dev/clock` with `{ "advance": seconds }`.        |
-| `CRYPTOCHAT_CLOCK_OFFSET` | Seconds added to the service clock at start.                                 |
-| `CRYPTOCHAT_DB_HOST`      | Socket directory, when starting `src/main.ts` directly. The script sets it.  |
-| `CRYPTOCHAT_DB_NAME`      | Database name. Default `cryptochat`.                                         |
-| `CRYPTOCHAT_DB_USER`      | Database role. Default `cryptochat`.                                         |
-| `CRYPTOCHAT_WEB_ROOT`     | Directory of the web export. Default `apps/client/dist/live`.                |
-| `CRYPTOCHAT_RATE_LIMITS`  | Tests only: `relaxed`, or JSON such as `{"code":{"count":50,"seconds":60}}`. |
+| Name                          | Meaning                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `CRYPTOCHAT_PORT`             | Port on 127.0.0.1. Default 4400.                                             |
+| `CRYPTOCHAT_PG_BIN`           | Directory of the PostgreSQL 16 binaries.                                     |
+| `CRYPTOCHAT_MAIL`             | `sink` enables `/dev/mail` and `/dev/mail.json`. The live script sets it.    |
+| `CRYPTOCHAT_CLOCK`            | `adjustable` enables `POST /dev/clock` with `{ "advance": seconds }`.        |
+| `CRYPTOCHAT_CLOCK_OFFSET`     | Seconds added to the service clock at start.                                 |
+| `CRYPTOCHAT_DB_HOST`          | Socket directory, when starting `src/main.ts` directly. The script sets it.  |
+| `CRYPTOCHAT_DB_NAME`          | Database name. Default `cryptochat`.                                         |
+| `CRYPTOCHAT_DB_USER`          | Database role. Default `cryptochat`.                                         |
+| `CRYPTOCHAT_WEB_ROOT`         | Directory of the web export. Default `apps/client/dist/live`.                |
+| `CRYPTOCHAT_RATE_LIMITS`      | Tests only: `relaxed`, or JSON such as `{"code":{"count":50,"seconds":60}}`. |
+| `CRYPTOCHAT_LOCAL_DIR`        | Data directory of `npm run live`. Default `.local` in the checkout.          |
+| `CRYPTOCHAT_EXIT_WITH_PARENT` | `1` stops the service when its stdin closes. The live script sets it.        |
 
 The `/dev/*` pages answer only loopback clients. The service listens on 127.0.0.1 only. Development CORS allows `http://localhost:8081` and `http://127.0.0.1:8081` for the Expo dev server.
 
@@ -38,7 +40,63 @@ The `/dev/*` pages answer only loopback clients. The service listens on 127.0.0.
 
 - `.local/postgres`: the cluster, owner-only. Its Unix socket lives in a new short directory under `/tmp` while it runs, with no TCP listener.
 - `.local/postgres.log` and `.local/service.pid`.
-- Migrations are in `migrations/NNN_name.sql`. They are applied in order and recorded in `schema_migrations`.
+- Migrations are in `migrations/NNN_name.sql`. They are applied in order and recorded in `schema_migrations` with a checksum.
+
+## Migrations
+
+`migrate` in `src/db.ts` runs at every start, from the service and from `npm run live`. It applies every unrecorded file in name order inside one transaction under an advisory lock. A second service starting at once waits, then finds nothing to do. If the process or the database stops part way, nothing is applied or recorded and the next start begins again. The service refuses to start when an applied file changed or is missing from the checkout, when a `.sql` file is misnamed and when two files share a number.
+
+Rules for authors:
+
+- Add a new file with the next free number. Never edit, rename or delete a merged migration.
+- A file may arrive after a higher number was applied, when branches merge in a different order. It then runs after that file on existing databases and before it on new ones. Depend only on migrations with lower numbers, and keep each file correct in both orders.
+- Keep each file runnable in a transaction: no `begin`, `commit` or `create index concurrently`.
+- Keep a migration additive while older data exists. The upgrade test loads data in the 004 schema and checks it through the current API.
+
+## Ownership, isolation and limits
+
+The person running `npm run live` owns the environment: its data directory, its cluster and its service. Nothing is shared between checkouts. Each environment has its own cluster files, a new owner-only socket directory per start, no TCP listener, its own HMAC key and its own mail page. A session, grant or code from one environment is refused by another. Tests prove this. Two environments cannot share a port, so give the second one another `CRYPTOCHAT_PORT`. Every process runs as the same operating system user, so isolation rests on separate paths rather than on permissions.
+
+| Resource            | Limit                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| Request body        | 256 KiB. A larger declared length is refused before reading and the connection is closed.    |
+| Request bodies      | `application/json` only, so another site cannot post plain text without a preflight.         |
+| Host header         | `127.0.0.1:<port>` or `localhost:<port>`. Other names get 421, which stops DNS rebinding.    |
+| Slow clients        | Headers within 10 s, the whole request within 30 s. Long polls are responses and unaffected. |
+| Connections         | 256 open sockets per service.                                                                |
+| Database pool       | 10 connections per service of the cluster's 40. A request waiting over 10 s fails.           |
+| Statements          | 30 s per statement and 60 s idle in a transaction, set in the cluster.                       |
+| Mail page           | The newest 100 messages, in memory.                                                          |
+| Rate-limit counters | At most 50,000 in memory. Expired ones go first, then the oldest.                            |
+
+The local build has no running cost: it uses the machine it runs on and sends nothing. Hosting, real mail and their costs need the owner's approval and have no estimate yet.
+
+## Recovery and teardown
+
+Every decision is a committed row, so an unclean stop of PostgreSQL keeps it. The recovery test stops the cluster without a checkpoint and checks that retired installations stay retired, cleared and expired messages stay gone without payloads, deleted accounts stay deleted, and blocks, holds and verification flags hold.
+
+A crash can leave `postmaster.pid` and a socket directory behind. The next start stops a cluster still running from this data directory, removes a `postmaster.pid` whose process is gone or is not PostgreSQL without signalling it, and deletes the old socket directory. It refuses to touch a running PostgreSQL that uses another directory. `npm run live` records its own process and the service's, signals them only if their command lines still match, and refuses a second copy for the same directory. The service exits when the script is killed. A killed script leaves the cluster running until the next `npm run live` or `npm run live:reset`. Ctrl+C leaves only `postgres/` and `postgres.log`. `npm run live:reset` stops the script, service and cluster and deletes the directory.
+
+## Public entry points
+
+Sign-in, username checks and contact requests are open to anyone who can reach the port. These limits apply. Tests override them with `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.
+
+| Rule           | Default        | Key and store               | Purpose                                            |
+| -------------- | -------------- | --------------------------- | -------------------------------------------------- |
+| `code`         | 5 per 10 min   | Address, in the database    | Mail to one address                                |
+| `codeDay`      | 20 per day     | Address, in the database    | Mail and code guessing: at most 100 guesses a day  |
+| `codeClient`   | 30 per 10 min  | Client address, in memory   | Codes for many addresses from one client           |
+| `verify`       | 20 per 10 min  | Address, in memory          | Guessing bursts                                    |
+| `verifyClient` | 100 per 10 min | Client address, in memory   | Guessing across addresses                          |
+| `lookup`       | 30 per 10 min  | Account, in memory          | Username scraping by lookup, request or taken name |
+| `request`      | 30 per hour    | Account, in memory          | Request spam                                       |
+| `requestPair`  | 3 per day      | Pair of accounts, in memory | Request and withdraw cycles to one person          |
+
+Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart. The memory counters reset when the service restarts, which only the person running it can do. A hosted service with several processes would need a shared store. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine.
+
+A declined request stops the same person asking again for 30 days. Withdrawing a request that the other person blocked leaves the request and the block in place. Declining a request one has blocked turns the block into a hold without end. Both are rows in `request_holds`, refused with the same `forbidden` answer, and deleted with either account. The person who declined or blocked can still send a request, which lifts the hold. A crossing request does not accept one the other person blocked.
+
+Code requests answer the same for every address and never look up the account. A wrong code, a used code and an address without a code give the same answer. Lookups need a session and return the username only. A contact request carries only a username and ignores other fields. A taken username is no more informative than a lookup and counts as one.
 
 ## What the service can and cannot see
 
@@ -46,6 +104,7 @@ It can see:
 
 - Each account's normalized email address. It is stored on the account row only and is never returned by any API or written to the log. Codes and grants are keyed by an HMAC of the address.
 - Usernames, contact relationships, block flags, verification flags and generations, and reports (the reported account and the reason only).
+- When each side last blocked the other, and when each side last reported the other. A report row never names the reporter.
 - Installation kind, generation and enrollment time. Hashes of sessions, grants and sign-in codes.
 - Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, and whether the read indicator showed.
 - Public device, one-time, fallback and cross-signing keys and signatures, as the crypto SDK uploads them. It also queues to-device events, whose content is opaque.
@@ -62,5 +121,8 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - One active installation per account is enforced by a partial unique index. A replacement retires the old installation first, inside one transaction under a lock on the account row. It is idempotent on `requestId`.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller sent or fetched.
 - Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`.
-- A new message ID is accepted from five minutes before its attempt time until 24 hours 5 minutes after it, option (b) in `proofs/postgres/expiry.md`. A repeat of an ID the service holds, with the same bytes, returns the original acceptance at any time before the record is cleared, even after a block. Every acceptance is also reported to the sender's own sync, so a lost reply is reconciled without a resubmission.
-- Rate limits are kept in memory per process. Tests raise them through `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.
+- A new message ID is accepted from five minutes before its attempt time until 24 hours 5 minutes after it, option (b) in `proofs/postgres/expiry.md`. A repeat of an ID the service holds, with the same bytes, returns the original acceptance at any time before the record is cleared. Every acceptance is also reported to the sender's own sync, so a lost reply is reconciled without a resubmission.
+- Rate limits are described under [Public entry points](#public-entry-points).
+- A block clears every undelivered envelope in the conversation and records the block time. Messages attempted before either side's latest block are refused with `expired`, so an unblock never brings them back. Reports are deleted 30 days after they were made. One report per person and contact counts within that period.
+- Account deletion removes every row about the account, including sessions, sign-in codes, its sync log and reports about it. Sign-out drops every payload addressed to the installation. The [privacy controls](../../docs/privacy.md) list what stays.
+- Request bodies containing a `\u0000` escape are refused, because PostgreSQL would log the JSON text before it.

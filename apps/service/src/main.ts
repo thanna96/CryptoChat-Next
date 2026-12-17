@@ -33,3 +33,9 @@ async function stop() {
 }
 process.on('SIGINT', () => void stop());
 process.on('SIGTERM', () => void stop());
+// Set by `npm run live`: its stdin pipe closing means the script is gone, even if it was killed.
+if (process.env.CRYPTOCHAT_EXIT_WITH_PARENT === '1') {
+  process.stdin.on('end', () => void stop());
+  process.stdin.on('error', () => void stop());
+  process.stdin.resume();
+}

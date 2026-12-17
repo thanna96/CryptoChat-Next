@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from '@playwright/test';
 import { systemClock } from '../apps/service/src/clock.ts';
 import { startCluster } from '../apps/service/src/cluster.ts';
+import { relaxedRateLimits } from '../apps/service/src/context.ts';
 import { startService } from '../apps/service/src/service.ts';
 import { vendorCrypto, vendorDir } from '../apps/client/scripts/vendor-crypto.mjs';
 
@@ -211,7 +212,6 @@ async function main() {
       check('the export contains the vendor copy of the SDK', wasm.size > 1_000_000);
     }
     cluster = startCluster(join(work, 'postgres'), { log: join(work, 'postgres.log') });
-    const many = { count: 100_000, seconds: 60 };
     service = await startService({
       databaseHost: cluster.socket,
       database: cluster.database,
@@ -222,7 +222,7 @@ async function main() {
       clock: systemClock(),
       sweepMs: 0,
       webRoot: web,
-      rateLimits: { code: many, verify: many, lookup: many, request: many },
+      rateLimits: relaxedRateLimits,
     });
     const origin = service.url;
     const db = service.context.db;

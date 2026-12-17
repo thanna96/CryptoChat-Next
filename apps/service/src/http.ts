@@ -81,9 +81,18 @@ export function send(response: ServerResponse, status: number, body?: unknown) {
   response.end(text);
 }
 
-const maxBody = 256 * 1024;
+/** Largest request body in bytes. Messages and key uploads stay well below it. */
+export const maxBody = 256 * 1024;
 
 export async function readJson(request: IncomingMessage): Promise<unknown> {
+  const declared = Number(request.headers['content-length'] ?? 0);
+  if (declared > maxBody) throw fail('too_large', 'The request body is too large.');
+  const hasBody = declared > 0 || request.headers['transfer-encoding'] !== undefined;
+  // A page on another site can send a plain-text body without asking first. JSON cannot be sent
+  // across sites without a preflight, which only the development origins pass.
+  if (hasBody && !/^application\/json\s*(;|$)/i.test(request.headers['content-type'] ?? '')) {
+    throw fail('invalid_request', 'Send the body as application/json.');
+  }
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -92,8 +101,12 @@ export async function readJson(request: IncomingMessage): Promise<unknown> {
     chunks.push(chunk as Buffer);
   }
   if (size === 0) return {};
+  const text = Buffer.concat(chunks).toString('utf8');
+  // PostgreSQL refuses \u0000 in jsonb and logs the JSON text before it. Refuse it here so no
+  // request body reaches the database log.
+  if (text.includes('\\u0000')) throw fail('invalid_request', 'The body contains a NUL escape.');
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(text);
   } catch {
     throw fail('invalid_request', 'The body is not valid JSON.');
   }

@@ -64,7 +64,7 @@ npm audit --audit-level=high
 | `npm run check`        | Formatting, lint, strict TypeScript, demo behavior and CI workflow tests             |
 | `npm run verify`       | Everything above, the web export and browser tests in Chromium and Playwright WebKit |
 | `npm run export:ios`   | iOS JavaScript and assets only                                                       |
-| `npm run test:service` | Local service API tests against a disposable PostgreSQL 16 cluster                   |
+| `npm run test:service` | Local service API, migration, recovery and abuse tests on disposable clusters        |
 | `npm run test:live`    | The local build through its real interface and service, in two browser engines       |
 | `npm run ios`          | Starts Expo for a configured iOS Simulator on a Mac                                  |
 
@@ -72,6 +72,6 @@ Browser tests use a temporary loopback server on port 4173. Set `DEMO_PORT` to c
 
 ## Inside the repository
 
-The [Expo Router client](apps/client) uses [shared types](packages/contracts) and [fictional conversations](packages/fixtures). Browser and native integrations live in [platform adapters](apps/client/src/platform). The local build adds a [service](apps/service) with PostgreSQL as the single authority, a [wire contract](packages/contracts/src/live.ts) and a [crypto adapter](apps/client/src/platform/crypto.md) around the SDK. See the [architecture](docs/architecture.md) and [threat model](docs/threat-model.md) for the privacy boundaries and unresolved decisions.
+The [Expo Router client](apps/client) uses [shared types](packages/contracts) and [fictional conversations](packages/fixtures). Browser and native integrations live in [platform adapters](apps/client/src/platform). The local build adds a [service](apps/service) with PostgreSQL as the single authority, a [wire contract](packages/contracts/src/live.ts) and a [crypto adapter](apps/client/src/platform/crypto.md) around the SDK. See the [architecture](docs/architecture.md) and [threat model](docs/threat-model.md) for the privacy boundaries and unresolved decisions. The [privacy controls](docs/privacy.md) list every copy the local build keeps and what sign-out, deletion, blocking and reporting remove.
 
 Read [Contributing](CONTRIBUTING.md) for setup help and review expectations. Please [report security concerns privately](SECURITY.md). A distribution license has not been selected.

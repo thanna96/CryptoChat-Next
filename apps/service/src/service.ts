@@ -14,7 +14,16 @@ import {
   type RateLimits,
 } from './context.ts';
 import { connect, migrate, type Db } from './db.ts';
-import { ApiFailure, cors, fail, readJson, send, serveStatic, type Reply } from './http.ts';
+import {
+  ApiFailure,
+  cors,
+  fail,
+  readJson,
+  refuseFraming,
+  send,
+  serveStatic,
+  type Reply,
+} from './http.ts';
 import { mailPage } from './mail.ts';
 import { routes as appRoutes } from './routes.ts';
 
@@ -98,7 +107,13 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       if (!match) continue;
       pathMatched = true;
       if (route.method !== method) continue;
-      matched = { route, params: match.slice(1).map((part) => decodeURIComponent(part)) };
+      let params: string[];
+      try {
+        params = match.slice(1).map((part) => decodeURIComponent(part));
+      } catch {
+        throw fail('invalid_request', 'The path is not valid.');
+      }
+      matched = { route, params };
       break;
     }
     if (!matched) {
@@ -112,17 +127,25 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       : await accounts.authenticate(context, request.headers.authorization);
     const body = method === 'GET' ? {} : await readJson(request);
     const aborted = new AbortController();
-    response.on('close', () => aborted.abort());
-    closing.signal.addEventListener('abort', () => aborted.abort(), { once: true });
-    const result = await route.handle(context, {
-      method,
-      params,
-      query: url.searchParams,
-      body,
-      caller,
-      client: request.socket.remoteAddress ?? 'unknown',
-      signal: aborted.signal,
-    });
+    const abort = () => aborted.abort();
+    response.on('close', abort);
+    closing.signal.addEventListener('abort', abort, { once: true });
+    let result: Reply;
+    try {
+      result = await route.handle(context, {
+        method,
+        params,
+        query: url.searchParams,
+        body,
+        caller,
+        client: request.socket.remoteAddress ?? 'unknown',
+        signal: aborted.signal,
+      });
+    } finally {
+      // The shutdown signal lives as long as the service. A listener left on it would keep every
+      // finished request's controller in memory.
+      closing.signal.removeEventListener('abort', abort);
+    }
     if (!response.headersSent && !response.destroyed) send(response, result.status, result.body);
   }
 
@@ -137,13 +160,16 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const path = url.pathname;
-    cors(request, response);
+    const api = path === '/api' || path.startsWith('/api/');
+    // Only the API answers the development origins. The mail page and the clock never do, so no
+    // other page on those origins can read sign-in codes or move the clock.
+    if (api) cors(request, response);
     if (request.method === 'OPTIONS') {
       response.writeHead(204, { 'Cache-Control': 'no-store' });
       response.end();
       return;
     }
-    if (path === '/api' || path.startsWith('/api/')) {
+    if (api) {
       try {
         await handleApi(request, response, path.slice(4) || '/', url);
       } catch (error) {
@@ -171,6 +197,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
         return;
       }
       if (context.mail && request.method === 'GET' && path === '/dev/mail') {
+        refuseFraming(response);
         response.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',

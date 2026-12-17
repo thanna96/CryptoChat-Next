@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { Clock } from './clock.ts';
 import { lockWriter, nextSeq, transaction, type Db, type Tx } from './db.ts';
 import { ApiFailure } from './http.ts';
+import type { Mailer } from './mail.ts';
 
 export type RateRule = { count: number; seconds: number };
 export type RateLimits = {
@@ -113,20 +114,27 @@ export const rateLimited = (retryAfter: number) =>
   });
 
 /**
- * Fixed-window counters in memory for one local process. They reset when the process restarts.
- * Expired windows are dropped once the map passes `maxEntries`; if it is still full, the oldest
- * windows go first, so memory stays bounded whatever callers send.
+ * Fixed-window counters. The local build keeps them in memory for one process, so they reset when
+ * the process restarts. Expired windows are dropped once the map passes `maxEntries`; if it is
+ * still full, the oldest windows go first, so memory stays bounded whatever callers send.
+ *
+ * Given a database, the counters live in `rate_windows` instead and hold across restarts and
+ * deploys. Keys are stored as a keyed hash, so the table holds no client address or account ID.
  */
 export class Limiter {
   static maxEntries = 50_000;
   rules: RateLimits;
   clock: Clock;
   windows = new Map<string, { end: number; count: number }>();
-  constructor(rules: RateLimits, clock: Clock) {
+  store: { db: Db; secret: Buffer } | null;
+  constructor(rules: RateLimits, clock: Clock, store: { db: Db; secret: Buffer } | null = null) {
     this.rules = rules;
     this.clock = clock;
+    this.store = store;
   }
-  take(rule: keyof RateLimits, key: string) {
+  /** Counts one use, or throws `rate_limited`. Awaits only when the counters are in the database. */
+  take(rule: keyof RateLimits, key: string): void | Promise<void> {
+    if (this.store) return this.takeStored(rule, key, this.store);
     const { count, seconds } = this.rules[rule];
     const now = this.clock.now();
     const id = rule + '|' + key;
@@ -140,6 +148,41 @@ export class Limiter {
     }
     if (window.count >= count) throw rateLimited(window.end - now);
     window.count += 1;
+  }
+  private async takeStored(
+    rule: keyof RateLimits,
+    key: string,
+    store: { db: Db; secret: Buffer },
+  ): Promise<void> {
+    const { count, seconds } = this.rules[rule];
+    const now = this.clock.now();
+    const id = keyed(store.secret, 'rate:' + rule + '|' + key);
+    // One statement, so two requests at once cannot both take the last use. A refused call
+    // changes nothing, as in memory.
+    const { rows } = await store.db.query<{ window_end: number }>(
+      `insert into rate_windows as w (key, window_end, count) values ($1, $2::bigint + $3::bigint, 1)
+       on conflict (key) do update set
+         count = case when w.window_end <= $2::bigint then 1 else w.count + 1 end,
+         window_end = case when w.window_end <= $2::bigint then $2::bigint + $3::bigint
+                           else w.window_end end
+       where w.window_end <= $2::bigint or w.count < $4::integer
+       returning window_end`,
+      [id, now, seconds, count],
+    );
+    if (rows.length) return;
+    const held = await store.db.query<{ window_end: number }>(
+      'select window_end from rate_windows where key = $1',
+      [id],
+    );
+    throw rateLimited((held.rows[0]?.window_end ?? now + 1) - now);
+  }
+  /** Deletes ended windows from the database. Memory windows are pruned as they are used. */
+  async purge() {
+    if (this.store) {
+      await this.store.db.query('delete from rate_windows where window_end <= $1', [
+        this.clock.now(),
+      ]);
+    }
   }
   prune(now: number) {
     for (const [name, entry] of this.windows) {
@@ -198,10 +241,25 @@ export type Context = {
   db: Db;
   clock: Clock;
   secret: Buffer;
+  /** The development mail page's store. Null in hosted mode. */
   mail: MailSink | null;
+  /** Where sign-in codes go: the sink, SMTP or nowhere. */
+  mailer: Mailer | null;
+  /** Whether an address may receive a sign-in code and sign in. */
+  signIn: SignInPolicy;
   limiter: Limiter;
   waiters: Waiters;
+  /** Logs a failure without personal data. Hosted mode drops error messages. */
+  logFailure(what: string, error: unknown): void;
 };
+
+/** Who may sign in. Open lets anyone; otherwise only listed addresses. */
+export type SignInPolicy = { open: boolean; allowlist: ReadonlySet<string> };
+
+export const openSignIn: SignInPolicy = { open: true, allowlist: new Set() };
+
+export const mayReceiveCode = (policy: SignInPolicy, email: string) =>
+  policy.open || policy.allowlist.has(email);
 
 /** A write transaction that records sync changes and wakes their accounts after commit. */
 export type Writer = {

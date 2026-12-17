@@ -243,7 +243,7 @@ export async function keysClaim(context: Context, caller: Caller, input: unknown
       if (!account || !allowed.has(account)) continue;
       // The same for every contact, blocked or not, so the answer never shows a block.
       if (account !== caller.accountId) {
-        context.limiter.take('claimPair', caller.accountId + '>' + account);
+        await context.limiter.take('claimPair', caller.accountId + '>' + account);
       }
       const current = await currentDevice(tx, account);
       for (const [device, algorithm] of entries(wanted)) {
@@ -290,7 +290,7 @@ export async function sendToDevice(
   if (!eventType || eventType.length > 255 || !txnId || txnId.length > 255) {
     throw fail('invalid_request', 'Expected an event type and transaction ID.');
   }
-  context.limiter.take('toDevice', caller.accountId);
+  await context.limiter.take('toDevice', caller.accountId);
   await write(context, async (writer) => {
     const { tx, now } = writer;
     await tx.query('delete from to_device_txns where installation_id = $1 and created_at < $2', [

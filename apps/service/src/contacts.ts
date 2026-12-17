@@ -133,7 +133,7 @@ export function normalizeUsername(value: unknown) {
 }
 
 export async function lookup(context: Context, caller: Caller, username: string) {
-  context.limiter.take('lookup', caller.accountId);
+  await context.limiter.take('lookup', caller.accountId);
   const name = normalizeUsername(username);
   const { rows } = await context.db.query<{ username: string }>(
     'select username from accounts where username = $1',
@@ -160,9 +160,9 @@ async function introduce(writer: Writer, row: { low: string; high: string }) {
 
 export async function request(context: Context, caller: Caller, body: unknown) {
   const name = normalizeUsername(object(body).username);
-  context.limiter.take('request', caller.accountId);
+  await context.limiter.take('request', caller.accountId);
   // The answer tells whether the username exists, so it counts as a lookup too.
-  context.limiter.take('lookup', caller.accountId);
+  await context.limiter.take('lookup', caller.accountId);
   return write(context, async (writer) => {
     const { tx, now } = writer;
     const peer = await tx.query<{ id: string }>('select id from accounts where username = $1', [
@@ -171,7 +171,7 @@ export async function request(context: Context, caller: Caller, body: unknown) {
     const peerId = peer.rows[0]?.id;
     if (!peerId) throw fail('not_found', 'No one has that username.');
     if (peerId === caller.accountId) throw fail('invalid_request', 'That is your own username.');
-    context.limiter.take('requestPair', caller.accountId + '>' + peerId);
+    await context.limiter.take('requestPair', caller.accountId + '>' + peerId);
     const [low, high] = [caller.accountId, peerId].sort() as [string, string];
     const before = await tx.query('select 1 from conversations where low = $1 and high = $2', [
       low,

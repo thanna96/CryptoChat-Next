@@ -38,6 +38,8 @@ export type FakeCrypto = CryptoPort & {
   encrypted: string[];
   destroyed: string[];
   failDecrypt: Set<string>;
+  /** Errors thrown by the next encrypt calls, in order. */
+  failEncrypt: unknown[];
   peer: PeerIdentity;
   session: CryptoSession | null;
 };
@@ -47,6 +49,7 @@ export function fakeCrypto(): FakeCrypto {
     encrypted: [],
     destroyed: [],
     failDecrypt: new Set(),
+    failEncrypt: [],
     peer: { known: true, verified: true, changed: false },
     session: null,
     async open() {
@@ -59,6 +62,7 @@ export function fakeCrypto(): FakeCrypto {
         },
         onVerification: () => () => {},
         encrypt: async (_room, _peer, text) => {
+          if (port.failEncrypt.length) throw port.failEncrypt.shift();
           port.encrypted.push(text);
           counter += 1;
           return { fake: counter, body: [...text].reverse().join('') };

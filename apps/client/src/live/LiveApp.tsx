@@ -232,6 +232,13 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
               </Text>
             </View>
           )}
+          {state.alert && (
+            <View style={[shared.row, styles.offline]}>
+              <Text role="alert" style={styles.noticeText}>
+                {state.alert}
+              </Text>
+            </View>
+          )}
           {state.crypto === 'unavailable' && (
             <View style={[shared.row, styles.offline]}>
               <Text accessibilityLiveRegion="polite" style={styles.noticeText}>

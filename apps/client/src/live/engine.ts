@@ -26,17 +26,22 @@ import {
   canRecordRead,
   chatReady,
   clockNow,
+  failedFor,
+  failureForCode,
   idStillAcceptable,
   markerFor,
   mergeContacts,
   received,
   recordRead,
+  retryClockMs,
   retryDelayMs,
+  retryWindowOpen,
   sweep,
   syncBackoffMs,
   syncQuery,
   type LocalMessage,
   type Marker,
+  type SendFailure,
 } from './model.ts';
 import { uuidv7 } from './uuid.ts';
 
@@ -74,6 +79,8 @@ export type EngineState = {
   crypto: CryptoStatus;
   /** Highest service or device time observed, in seconds. Deadlines never move back with it. */
   clock: number;
+  /** A problem with the outbox the person should know about. Never contains message text. */
+  alert: string | null;
   version: number;
 };
 
@@ -99,6 +106,11 @@ export const notices = {
   deleted: 'Your account was deleted. Messages stored in this browser were removed.',
 };
 
+export const outboxAlerts = {
+  storage:
+    'This browser could not save the message, so it was not sent. Your text is still in the composer. Free some space or leave private browsing, then try again.',
+};
+
 const tickMs = 1000;
 
 export class LiveEngine {
@@ -119,6 +131,7 @@ export class LiveEngine {
     readIndicators: true,
     crypto: 'closed',
     clock: 0,
+    alert: null,
     version: 0,
   };
   private listeners = new Set<() => void>();
@@ -419,7 +432,23 @@ export class LiveEngine {
   private async setContacts(contacts: Contact[]) {
     this.set({ contacts });
     await this.deps.kv.set('contacts', contacts);
+    await this.stopUnsendable();
     void this.refreshPeers();
+  }
+
+  /**
+   * A block, a lost verification or a changed identity stops queued work at once, even while it
+   * waits for its next attempt, so lifting the block later never sends it without a person.
+   */
+  private async stopUnsendable() {
+    for (const message of Object.values(this.state.messages)) {
+      if (message.from !== 'me' || message.status !== 'queued' || this.inflight.has(message.id))
+        continue;
+      const contact = this.contactFor(message.conversationId);
+      if (!contact || chatReady(contact, this.state.held)) continue;
+      const unverified = contact.state !== 'blocked';
+      await this.fail(message, unverified ? 'unverified' : 'blocked', message.stale || unverified);
+    }
   }
 
   async refreshContacts() {
@@ -441,6 +470,7 @@ export class LiveEngine {
         const held = { ...this.state.held };
         if (peer.changed) held[contact.conversationId] = true;
         this.set({ peers: { ...this.state.peers, [contact.cryptoUserId]: peer }, held });
+        if (peer.changed) await this.stopUnsendable();
       } catch {
         // Keys are refreshed again on the next contact change.
       }
@@ -659,6 +689,17 @@ export class LiveEngine {
     const changed = await this.expire();
     if (changed) this.set({});
     this.markReads();
+    // The 24 hours end on time even while offline, so the person sees that a retry needs them.
+    const windowMs = this.retryNowMs();
+    for (const message of Object.values(this.state.messages)) {
+      if (
+        message.from === 'me' &&
+        message.status === 'queued' &&
+        !this.inflight.has(message.id) &&
+        !retryWindowOpen(message.timeMs, windowMs)
+      )
+        await this.fail(message, 'window');
+    }
     if (this.state.offline) return;
     const nowMs = this.nowMs();
     for (const message of Object.values(this.state.messages)) {
@@ -695,7 +736,7 @@ export class LiveEngine {
   }
 
   /** Queues the draft as a new message and starts delivery. */
-  async send(conversationId: string, nowMs = this.nowMs()) {
+  async send(conversationId: string, nowMs = this.retryNowMs()) {
     const text = this.state.drafts[conversationId]?.trim();
     if (!text || !this.canSend(conversationId)) return null;
     const message: LocalMessage = {
@@ -707,15 +748,54 @@ export class LiveEngine {
       status: 'queued',
       attempts: 0,
     };
-    await this.putMessage(message);
-    this.set({ drafts: { ...this.state.drafts, [conversationId]: '' } });
-    await this.deps.kv.delete('draft:' + conversationId);
+    // Clear the composer before any await, so text typed meanwhile is never erased.
+    this.set({ drafts: { ...this.state.drafts, [conversationId]: '' }, alert: null });
+    if (!(await this.remember(message))) {
+      // Nothing durable means nothing is sent: a reload would lose the outbox entry. The text
+      // goes back to the composer unless the person already typed something new.
+      await this.dropMessage(message.id, null).catch(() => {});
+      const drafts = this.state.drafts[conversationId]
+        ? this.state.drafts
+        : { ...this.state.drafts, [conversationId]: text };
+      this.set({ drafts, alert: outboxAlerts.storage });
+      return null;
+    }
+    if (!this.state.drafts[conversationId])
+      await this.deps.kv.delete('draft:' + conversationId).catch(() => {});
     await this.deliver(message.id);
     return message.id;
   }
 
-  /** Delivers one queued message: encrypt once, persist, then submit the same bytes. */
-  async deliver(id: string) {
+  /** Stores a copy in memory and in the browser. Resolves false when the browser refused it. */
+  private async remember(message: LocalMessage) {
+    try {
+      await this.putMessage(message);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Marks a message failed for a person to confirm. Memory wins if storage refuses. */
+  private async fail(message: LocalMessage, failure: SendFailure, stale = message.stale) {
+    await this.remember(failedFor(message, failure, stale));
+    this.set({});
+  }
+
+  /**
+   * Device time for attempt times and the 24-hour rule, never behind the highest service time
+   * seen. A device clock running slow then still gets new IDs the service accepts.
+   */
+  private retryNowMs() {
+    return retryClockMs(this.nowMs(), this.state.clock);
+  }
+
+  /**
+   * Delivers one queued message: encrypt once, persist, then submit the same bytes. Automatic
+   * attempts stop 24 hours after the original attempt. `confirmed` is one attempt a person asked
+   * for; it never restarts the 24 hours.
+   */
+  async deliver(id: string, confirmed = false) {
     if (this.inflight.has(id)) return;
     this.inflight.add(id);
     try {
@@ -724,46 +804,87 @@ export class LiveEngine {
       if (!message || message.from !== 'me' || message.status !== 'queued') return;
       const contact = this.contactFor(message.conversationId);
       if (!session || !contact || message.text === null) return;
+      if (!confirmed && !retryWindowOpen(message.timeMs, this.retryNowMs())) {
+        // A browser closed or offline for a day does not send old work on its own.
+        await this.fail(message, 'window');
+        return;
+      }
+      if (!chatReady(contact, this.state.held)) {
+        // Blocked, unverified or a changed identity: never forward the stored ciphertext. A
+        // ciphertext that may have reached the service is kept for reconciliation.
+        // Under a changed identity the stored bytes are stale. A confirmed retry reconciles a
+        // possible earlier acceptance before it encrypts anything again.
+        const unverified = contact.state !== 'blocked';
+        await this.fail(
+          message,
+          unverified ? 'unverified' : 'blocked',
+          message.stale || unverified,
+        );
+        return;
+      }
       if (message.ciphertext === undefined) {
+        let ciphertext: unknown;
         try {
-          const ciphertext = await session.encrypt(
-            contact.roomId,
-            contact.cryptoUserId,
-            message.text,
-          );
-          message = { ...message, ciphertext };
-          await this.putMessage(message);
+          ciphertext = await session.encrypt(contact.roomId, contact.cryptoUserId, message.text);
         } catch (error) {
+          if (await this.failed(error)) return;
+          const current = this.state.messages[id] ?? message;
+          if (error instanceof ApiFailure && error.transient) {
+            // The connection dropped while the SDK fetched keys. Try again automatically.
+            await this.remember(
+              afterTransientFailure(current, this.nowMs(), error.retryAfter, this.retryNowMs()),
+            );
+            this.set({});
+            return;
+          }
           const code = (error as { code?: string } | null)?.code;
-          await this.putMessage({ ...message, status: 'failed', needsConfirmation: true });
-          if (code === 'changed' || code === 'unsigned_device' || code === 'not_verified')
+          const unverified =
+            code === 'changed' || code === 'unsigned_device' || code === 'not_verified';
+          await this.fail(current, unverified ? 'unverified' : 'encryption');
+          if (unverified)
             this.set({ held: { ...this.state.held, [message.conversationId]: true } });
-          else this.set({});
+          if (unverified) void this.stopUnsendable();
           void this.refreshPeers();
+          return;
+        }
+        // Persist the ciphertext before the first submission, so every retry, even after a
+        // reload, repeats the same bytes under the same ID.
+        const sealed: LocalMessage = { ...message, ciphertext, submitted: true };
+        if (!(await this.remember(sealed))) {
+          // Not durable: drop the ciphertext again and submit nothing.
+          await this.fail({ ...message, ciphertext: undefined, submitted: undefined }, 'storage');
+          return;
+        }
+        message = sealed;
+      } else if (!message.submitted) {
+        message = { ...message, submitted: true };
+        if (!(await this.remember(message))) {
+          await this.fail(message, 'storage');
           return;
         }
       }
       try {
         const accepted = await this.api.send(message.conversationId, id, message.ciphertext);
         const current = this.state.messages[id] ?? message;
-        await this.putMessage(applyAccepted(current, accepted));
+        await this.remember(applyAccepted(current, accepted));
       } catch (error) {
         if (await this.failed(error)) return;
         const current = this.state.messages[id] ?? message;
+        // A sync may have reconciled a lost reply while this attempt was out. Keep that status.
+        if (current.status !== 'queued') return;
         if (error instanceof ApiFailure && error.transient) {
-          await this.putMessage(afterTransientFailure(current, this.nowMs(), error.retryAfter));
+          await this.remember(
+            afterTransientFailure(current, this.nowMs(), error.retryAfter, this.retryNowMs()),
+          );
         } else {
           const code = error instanceof ApiFailure ? error.code : 'invalid_request';
-          // An unverified or changed peer, an expired window or conflicting bytes: the stored
-          // ciphertext cannot be used again. A confirmed retry encrypts under a new ID.
-          await this.putMessage({
-            ...current,
-            status: 'failed',
-            needsConfirmation: true,
-            stale: code !== 'rate_limited',
-          });
+          // The service holds no message under this ID (a repeat would have been answered), so
+          // it was never accepted. Nothing is retried without a person.
+          const { failure, stale } = failureForCode(code);
+          await this.remember(failedFor(current, failure, stale));
           if (code === 'not_verified' || code === 'replacement_stale') {
             this.set({ held: { ...this.state.held, [current.conversationId]: true } });
+            void this.stopUnsendable();
             void this.refreshContacts();
           }
         }
@@ -774,37 +895,98 @@ export class LiveEngine {
     }
   }
 
-  /** A person confirmed another attempt for a failed message. */
+  /**
+   * Asks the service which of my messages it holds, without moving the sync cursor, and applies
+   * their status. A full sync lists every message I sent that the service still keeps, so an ID
+   * missing from it was never accepted. Resolves false when the service did not answer.
+   */
+  private async reconcile() {
+    let response: SyncResponse;
+    try {
+      response = await this.api.sync(null, 0);
+    } catch (error) {
+      await this.failed(error);
+      return false;
+    }
+    const clock = Math.max(this.state.clock, response.serverTime);
+    if (clock !== this.state.clock) this.state = { ...this.state, clock };
+    for (const update of response.updates) {
+      if (this.state.messages[update.messageId]?.from === 'me')
+        await this.applyMessageUpdate(update);
+    }
+    this.set({});
+    return true;
+  }
+
+  /**
+   * A person confirmed another attempt for a failed message. A message that may already be on
+   * the service is reconciled first, so a lost acknowledgement never becomes a second copy. A
+   * message the service never accepted is repeated under its own ID while the service still
+   * accepts it, otherwise encrypted again under a new ID as a new message. One confirmation is
+   * one attempt: it never restarts the original 24 hours and never extends a deadline.
+   */
   async retry(id: string) {
     const message = this.state.messages[id];
     if (!message || message.from !== 'me' || message.status !== 'failed') return;
-    const nowMs = this.nowMs();
-    if (message.stale || !idStillAcceptable(message.timeMs, nowMs)) {
-      if (!this.canSend(message.conversationId) || message.text === null) return;
-      // The old ID can no longer carry these bytes. Send the same text as a new message.
-      await this.dropMessage(id, null);
-      const fresh: LocalMessage = {
-        id: uuidv7(nowMs),
-        conversationId: message.conversationId,
-        from: 'me',
-        text: message.text,
-        timeMs: nowMs,
-        status: 'queued',
-        attempts: 0,
-      };
-      await this.putMessage(fresh);
-      this.set({});
-      await this.deliver(fresh.id);
+    if (message.text === null || !this.canSend(message.conversationId)) {
+      // Still blocked, unverified or without encryption: explain again, send nothing.
+      const contact = this.contactFor(message.conversationId);
+      const failure: SendFailure =
+        contact?.state === 'blocked'
+          ? 'blocked'
+          : this.state.crypto === 'ready'
+            ? 'unverified'
+            : 'encryption';
+      await this.fail(message, failure);
       return;
     }
-    await this.putMessage({
-      ...message,
+    if (message.submitted) {
+      if (!(await this.reconcile())) {
+        await this.fail(this.state.messages[id] ?? message, 'offline');
+        return;
+      }
+      const reconciled = this.state.messages[id];
+      // Accepted after all, or gone with its deadline: nothing to send.
+      if (!reconciled || reconciled.status !== 'failed') return;
+    }
+    const current = this.state.messages[id] ?? message;
+    // Never encrypted, or encrypted bytes the service may still accept: keep the ID.
+    const sameId = !current.stale && idStillAcceptable(current.timeMs, this.retryNowMs());
+    if (sameId) {
+      await this.remember({
+        ...current,
+        status: 'queued',
+        needsConfirmation: false,
+        failure: undefined,
+        nextAttemptMs: undefined,
+      });
+      this.set({});
+      await this.deliver(id, true);
+      const after = this.state.messages[id];
+      // The service refused the ID as too old: it never held it, so a new message is safe.
+      if (after?.status !== 'failed' || after.failure !== 'expired') return;
+    }
+    const latest = this.state.messages[id] ?? current;
+    if (latest.text === null) return;
+    const freshMs = this.retryNowMs();
+    const fresh: LocalMessage = {
+      id: uuidv7(freshMs),
+      conversationId: latest.conversationId,
+      from: 'me',
+      text: latest.text,
+      timeMs: freshMs,
       status: 'queued',
-      needsConfirmation: false,
-      nextAttemptMs: nowMs,
-    });
+      attempts: 0,
+    };
+    if (!(await this.remember(fresh))) {
+      await this.dropMessage(fresh.id, null).catch(() => {});
+      await this.fail(latest, 'storage');
+      return;
+    }
+    // One visible copy: the old entry goes as the new one takes its place.
+    await this.dropMessage(id, null);
     this.set({});
-    await this.deliver(id);
+    await this.deliver(fresh.id, true);
   }
 
   // -------------------------------------------------------------------------------------------

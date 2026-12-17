@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { limits } from '@cryptochat/contracts/live';
+import { routes } from '../src/routes.ts';
 import { fromEnrollment, harness, uuid7, type Harness, type Person } from './harness.ts';
 
 async function pair(t: any) {
@@ -440,4 +441,55 @@ test('an interrupted sign-in resumes safely and never displaces an installation 
   for (const session of [first.body.session, repeat.body.session]) {
     assert.equal((await h.call('GET', '/me', { session })).status, 200);
   }
+});
+
+test('every route that needs a session refuses anonymous callers and a retired installation', async (t) => {
+  const { h, ada, bea, conversation } = await pair(t);
+  const id = uuid7(h.clock.now());
+  await put(h, ada, conversation, id, { opaque: 'matrix' });
+  // One concrete path per route, so a route added later without a case fails here.
+  const samples: Record<string, string> = {
+    '/me': '/me',
+    '/me/preferences': '/me/preferences',
+    '/logout': '/logout',
+    '/account': '/account',
+    '/users': '/users/ada',
+    '/contacts': '/contacts',
+    '/contacts/action': `/contacts/${conversation}/block`,
+    '/contacts/verified': `/contacts/${conversation}/verified`,
+    '/contacts/report': `/contacts/${conversation}/report`,
+    '/crypto/keys/upload': '/crypto/keys/upload',
+    '/crypto/keys/query': '/crypto/keys/query',
+    '/crypto/keys/claim': '/crypto/keys/claim',
+    '/crypto/keys/signatures/upload': '/crypto/keys/signatures/upload',
+    '/crypto/keys/device_signing/upload': '/crypto/keys/device_signing/upload',
+    '/crypto/sendToDevice': '/crypto/sendToDevice/m.test/txn1',
+    '/sync': '/sync',
+    '/conversations/messages': `/conversations/${conversation}/messages/${uuid7(h.clock.now())}`,
+    '/messages/delivered': `/messages/${id}/delivered`,
+    '/messages/read': `/messages/${id}/read`,
+  };
+  const guarded = routes().filter((route) => !route.open);
+  const cases = guarded.map((route) => {
+    const path = Object.values(samples).find((sample) => route.pattern.test(sample));
+    assert.ok(path, `no sample for ${route.method} ${route.pattern}`);
+    return { method: route.method, path };
+  });
+  // Bea is replaced, so her old session belongs to a retired installation.
+  await replace(h, bea);
+  const body = { body: {}, readAt: h.clock.now(), readIndicators: false, reason: 'spam' };
+  for (const { method, path } of cases) {
+    const options = { body: method === 'GET' ? undefined : body };
+    const anonymous = await h.call(method, path, options);
+    assert.equal(anonymous.status, 401, `${method} ${path}`);
+    assert.equal(anonymous.body.error.code, 'unauthenticated', `${method} ${path}`);
+    const retired = await h.call(method, path, { ...options, session: bea.session });
+    assert.equal(retired.status, 401, `${method} ${path}`);
+    assert.equal(retired.body.error.code, 'installation_retired', `${method} ${path}`);
+  }
+  // Nothing the refused calls carried changed Ada's view.
+  const contact = (await h.call('GET', '/contacts', { session: ada.session })).body.find(
+    (c: any) => c.conversationId === conversation,
+  );
+  assert.equal(contact.state, 'accepted');
 });

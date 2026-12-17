@@ -14,6 +14,8 @@ const root = join(import.meta.dirname, '..', '..');
 
 export type LiveService = {
   url: string;
+  /** Sets the service clock offset in seconds. 0 restores the system time. */
+  setOffset(seconds: number): Promise<number>;
   /** Moves the service clock forward. Returns the new service time in seconds. */
   advance(seconds: number): Promise<number>;
 };
@@ -47,7 +49,15 @@ export const test = base.extend<{ profiles: BrowserContext[] }, { live: LiveServ
         });
         return ((await response.json()) as { now: number }).now;
       };
-      await use({ url, advance });
+      const setOffset = async (offset: number) => {
+        const response = await fetch(url + '/dev/clock', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ offset }),
+        });
+        return ((await response.json()) as { now: number }).now;
+      };
+      await use({ url, advance, setOffset });
       const exited = once(child, 'exit');
       child.kill('SIGTERM');
       await exited;
@@ -159,4 +169,20 @@ export async function send(page: Page, text: string) {
   const box = page.getByLabel('Message', { exact: true });
   await box.fill(text);
   await page.getByRole('button', { name: 'Send message' }).click();
+}
+
+/** Both sign up, one adds the other, the other accepts, both verify and open the chat. */
+export async function connect(left: Person, right: Person, live: LiveService) {
+  await signUp(left, live);
+  await signUp(right, live);
+  await openContacts(left.page);
+  await left.page.getByLabel('Username to add').fill(right.name);
+  await left.page.getByRole('button', { name: 'Send contact request' }).click();
+  await expect(left.page.getByText(`Request sent to @${right.name}.`)).toBeVisible();
+  await closeDialog(left.page);
+  await openContacts(right.page);
+  await right.page.getByRole('button', { name: `Accept @${left.name}` }).click();
+  await right.page.getByRole('button', { name: `Open chat with @${left.name}` }).click();
+  await openChat(left.page, right.name);
+  await verifyEachOther(left, right);
 }

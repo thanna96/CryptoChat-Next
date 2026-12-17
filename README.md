@@ -65,6 +65,7 @@ npm audit --audit-level=high
 | `npm run verify`       | Everything above, the web export and browser tests in Chromium and Playwright WebKit |
 | `npm run export:ios`   | iOS JavaScript and assets only                                                       |
 | `npm run test:service` | Local service API tests against a disposable PostgreSQL 16 cluster                   |
+| `npm run test:live`    | The local build through its real interface and service, in two browser engines       |
 | `npm run ios`          | Starts Expo for a configured iOS Simulator on a Mac                                  |
 
 Browser tests use a temporary loopback server on port 4173. Set `DEMO_PORT` to change it. For Linux browser dependencies, simulator setup, real Safari and iPhone testing, see the [verification guide](docs/verification.md).

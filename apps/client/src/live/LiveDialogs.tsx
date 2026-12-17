@@ -107,6 +107,10 @@ export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props
                   Turning off read indicators hides the read label. It does not change when a
                   message disappears.
                 </Text>
+                <Text style={styles.copy}>
+                  Because both copies share one timer, someone who notices when a message disappears
+                  can still work out roughly when it was first read.
+                </Text>
                 <Button onPress={close}>Got it</Button>
               </>
             )}

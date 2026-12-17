@@ -258,6 +258,8 @@ async function sweepSafely(context: Context) {
     await sweep(context);
     const { purgeReports } = await import('./contacts.ts');
     await purgeReports(context);
+    const { purgeUsernameHolds } = await import('./accounts.ts');
+    await purgeUsernameHolds(context);
   } catch (error) {
     console.error('Sweep failed:', (error as Error)?.message ?? error);
   }

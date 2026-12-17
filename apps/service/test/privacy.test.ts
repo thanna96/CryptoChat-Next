@@ -171,11 +171,16 @@ test('account deletion leaves no row about the account and the same address star
     404,
   );
 
-  // The same address signs in to a new, empty account. Nothing comes back.
+  // The same address signs in to a new, empty account. Nothing comes back, and the old username
+  // stays held: it answers as taken, so a new name is needed.
   const again = await h.signIn(ada.email);
   assert.equal(again.body.account, null);
   assert.equal(again.body.installation, null);
-  const fresh = await h.person('ada_del');
+  const reuse = await h.call('POST', '/account', {
+    body: { grant: again.grant, username: 'ada_del' },
+  });
+  assert.equal(reuse.body.error.code, 'username_taken');
+  const fresh = await h.person('ada_new');
   assert.notEqual(fresh.accountId, ada.accountId);
   const full = await h.call('GET', '/sync', { session: fresh.session });
   assert.deepEqual(full.body.contacts, []);

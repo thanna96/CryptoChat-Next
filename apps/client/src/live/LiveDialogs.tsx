@@ -44,6 +44,8 @@ const days = (seconds: number) => {
 
 /** Matches the service's report retention. */
 const reportRetentionDays = 30;
+/** The service holds a deleted account's username this long, for everyone. */
+const usernameHoldDays = 30;
 
 export const lifetimeLabel = `${Math.round(limits.readSeconds / 86_400)}d after read`;
 
@@ -601,7 +603,8 @@ function Settings({
             and every message it still holds, and this browser removes its copies. Your contacts’
             apps remove your conversation when they next connect, but copies they saved outside
             CryptoChat stay. Reports you made stay, without your name, until they are deleted after{' '}
-            {days(reportRetentionDays * 86_400)}. The username is released. This cannot be undone.
+            {days(reportRetentionDays * 86_400)}. Nobody, you included, can register @
+            {account.username} again for {days(usernameHoldDays * 86_400)}. This cannot be undone.
           </Text>
           <Button onPress={async () => setFeedback(await engine.deleteAccount())}>
             Delete account permanently

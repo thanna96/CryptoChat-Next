@@ -96,6 +96,8 @@ Each code allows five guesses and a new code ends the previous one. Code counts 
 
 A declined request stops the same person asking again for 30 days. Withdrawing a request that the other person blocked leaves the request and the block in place. Declining a request one has blocked turns the block into a hold without end. Both are rows in `request_holds`, refused with the same `forbidden` answer, and deleted with either account. The person who declined or blocked can still send a request, which lifts the hold. A crossing request does not accept one the other person blocked.
 
+Deleting an account holds its username for `usernameHoldSeconds` (30 days, in `src/context.ts`) for everyone, the same address included. `username_holds` keeps only a keyed hash of the name and the end of the hold. Registering a held name answers exactly as a taken one and counts against `lookup`. Lookups and contact requests answer as for a name nobody has. Reads ignore an ended hold and the periodic sweep removes it. Sign-out and replacement create no hold.
+
 Code requests answer the same for every address and never look up the account. A wrong code, a used code and an address without a code give the same answer. Lookups need a session and return the username only. A contact request carries only a username and ignores other fields. A taken username is no more informative than a lookup and counts as one.
 
 ## What the service can and cannot see

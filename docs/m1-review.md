@@ -90,7 +90,7 @@ The owner asked for a [functioning local build](decisions.md#a-functioning-local
 | Remaining required criteria in M2 to M4, with tests                                    | 5–10 working days | Parallel work on the integrated build. Provisional until the first build is measured      |
 | M5 regressions and readiness                                                           |  2–4 working days | After the above                                                                           |
 
-These replace the 40–75 day range for planning. A connected iPhone with signing, hosting and mail accounts, and an independent assessment depend on people and approvals, so they are outside the ranges. The M1 proofs continue alongside the build and their findings stay open.
+These replace the 40–75 day range for planning. Hosting, mail accounts and an independent assessment depend on people and approvals, so they are outside the ranges. The owner then [dropped physical iPhone tests](decisions.md#no-physical-iphone-tests--16-december-2026-utc), so no range includes them and text above that asks for a signed physical iPhone is waived. The owner also chose the [24 hour 5 minute service window](decisions.md#a-shared-clock-for-each-message) for retries. The M1 proofs continue alongside the build and their findings stay open.
 
 ## Local build · 16 December 2026 UTC
 

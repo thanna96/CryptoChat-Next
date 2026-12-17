@@ -221,14 +221,22 @@ test('reconnects: offline and back, a dropped long-poll, a reload with a queued 
   await test.step('a service restart mid-conversation, with a reply lost across it', async () => {
     const before = puts.length;
     let lost = 0;
+    let restarted = () => {};
+    const gate = new Promise<void>((resolve) => (restarted = resolve));
     await alice.page.route(messagePut, async (route: Route) => {
-      if (lost++ > 0) return route.continue();
-      await route.fetch();
-      await live.restart();
-      await route.abort('connectionreset');
+      if (lost++ === 0) {
+        // The service accepts; the reply is lost.
+        await route.fetch();
+        return route.abort('connectionreset');
+      }
+      // Any resubmission waits until the service has restarted.
+      await gate;
+      return route.continue();
     });
     await send(alice.page, 'Synthetic note across a restart.');
     await once(bob.page, 'Synthetic note across a restart.');
+    await live.restart();
+    restarted();
     await alice.page.unroute(messagePut);
     await roundTrip(bob, alice, 'Synthetic reply after the restart.');
     await once(alice.page, 'Synthetic note across a restart.');
@@ -270,7 +278,9 @@ test('duplicate, reordered and replayed deliveries show each message once in ord
       // An old response again, with an old cursor: every envelope repeats.
       return route.fulfill({ status: 200, contentType: 'application/json', body: replay });
     }
-    const response = await route.fetch();
+    // The page may close with a long-poll still out at the end of the test.
+    const response = await route.fetch().catch(() => null);
+    if (!response) return route.abort().catch(() => {});
     const body = (await response.json()) as { messages: unknown[] };
     if (body.messages.length) {
       body.messages = [...body.messages, ...body.messages].reverse();
@@ -294,7 +304,7 @@ test('duplicate, reordered and replayed deliveries show each message once in ord
       .allInnerTexts();
     expect(texts).toEqual([1, 2, 3, 4].map((n) => `Synthetic ordered note ${n}.`));
   }
-  await bob.page.unroute('**/api/sync?*');
+  await bob.page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('after 24 hours a queued message waits for a person, and a confirmed retry sends it once', async ({

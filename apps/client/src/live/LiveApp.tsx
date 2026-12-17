@@ -357,9 +357,14 @@ function Pending({
     verification.state !== 'cancelled' &&
     !incoming;
   const changed = state.held[conversationId] || state.peers[contact.cryptoUserId]?.changed;
+  const paused = Boolean(state.pinConflicts[conversationId]);
   let title = `Verify ${who} first`;
   let body = 'Chatting starts after both of you verify each other.';
-  if (contact.state === 'blocked') {
+  if (paused) {
+    title = `Chat with ${who} is paused`;
+    body =
+      'The service sent different account details for this conversation than before. This browser no longer sends or shows messages in it.';
+  } else if (contact.state === 'blocked') {
     title = `You blocked ${who}`;
     body = 'Unblock them from chat details to chat again.';
   } else if (state.crypto === 'unavailable') {
@@ -380,7 +385,7 @@ function Pending({
         {title}
       </Text>
       <Text style={styles.explanation}>{body}</Text>
-      {contact.state === 'blocked' ? (
+      {paused ? null : contact.state === 'blocked' ? (
         <Button onPress={() => show('details')}>Chat details</Button>
       ) : state.crypto !== 'ready' ? null : incoming ? (
         <Button

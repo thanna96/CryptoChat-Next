@@ -43,31 +43,42 @@ export async function sync(
   await write(context, clearDue);
   if (since !== null && wait > 0) {
     const until = Date.now() + wait * 1000;
-    for (;;) {
-      let wake = () => {};
-      const woken = new Promise<void>((resolve) => {
-        wake = resolve;
-      });
-      context.waiters.on(caller.accountId, wake);
-      try {
-        await assertActive(context, caller);
-        if (await pending(context, caller, since)) break;
-        const left = until - Date.now();
-        if (left <= 0 || signal.aborted) break;
-        let timer: NodeJS.Timeout | undefined;
-        const onAbort = () => wake();
-        signal.addEventListener('abort', onAbort, { once: true });
-        await Promise.race([
-          woken,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, left);
-          }),
-        ]);
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
-      } finally {
-        context.waiters.off(caller.accountId, wake);
+    let cut = false;
+    let wakeNow = () => {};
+    const unregister = context.waiters.poll(caller.installationId, () => {
+      cut = true;
+      wakeNow();
+    });
+    try {
+      for (;;) {
+        let wake = () => {};
+        const woken = new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        wakeNow = wake;
+        context.waiters.on(caller.accountId, wake);
+        try {
+          await assertActive(context, caller);
+          if (await pending(context, caller, since)) break;
+          const left = until - Date.now();
+          if (left <= 0 || signal.aborted || cut) break;
+          let timer: NodeJS.Timeout | undefined;
+          const onAbort = () => wake();
+          signal.addEventListener('abort', onAbort, { once: true });
+          await Promise.race([
+            woken,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, left);
+            }),
+          ]);
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onAbort);
+        } finally {
+          context.waiters.off(caller.accountId, wake);
+        }
       }
+    } finally {
+      unregister();
     }
     await write(context, clearDue);
   }

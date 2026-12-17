@@ -57,17 +57,21 @@ Rules for authors:
 
 The person running `npm run live` owns the environment: its data directory, its cluster and its service. Nothing is shared between checkouts. Each environment has its own cluster files, a new owner-only socket directory per start, no TCP listener, its own HMAC key and its own mail page. A session, grant or code from one environment is refused by another. Tests prove this. Two environments cannot share a port, so give the second one another `CRYPTOCHAT_PORT`. Every process runs as the same operating system user, so isolation rests on separate paths rather than on permissions.
 
-| Resource            | Limit                                                                                        |
-| ------------------- | -------------------------------------------------------------------------------------------- |
-| Request body        | 256 KiB. A larger declared length is refused before reading and the connection is closed.    |
-| Request bodies      | `application/json` only, so another site cannot post plain text without a preflight.         |
-| Host header         | `127.0.0.1:<port>` or `localhost:<port>`. Other names get 421, which stops DNS rebinding.    |
-| Slow clients        | Headers within 10 s, the whole request within 30 s. Long polls are responses and unaffected. |
-| Connections         | 256 open sockets per service.                                                                |
-| Database pool       | 10 connections per service of the cluster's 40. A request waiting over 10 s fails.           |
-| Statements          | 30 s per statement and 60 s idle in a transaction, set in the cluster.                       |
-| Mail page           | The newest 100 messages, in memory.                                                          |
-| Rate-limit counters | At most 50,000 in memory. Expired ones go first, then the oldest.                            |
+| Resource            | Limit                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| Request body        | 256 KiB. A larger declared length is refused before reading and the connection is closed.        |
+| Request bodies      | `application/json` only, so another site cannot post plain text without a preflight.             |
+| Host header         | `127.0.0.1:<port>` or `localhost:<port>`. Other names get 421, which stops DNS rebinding.        |
+| Page policy         | The app: scripts from this origin only, plus WebAssembly; inline styles. Other pages: no script. |
+| Slow clients        | Headers within 10 s, the whole request within 30 s. Long polls are responses and unaffected.     |
+| Connections         | 256 open sockets per service.                                                                    |
+| Long polls          | 2 waiting per installation. A third answers the oldest at once with an ordinary sync.            |
+| Database pool       | 10 connections per service of the cluster's 40. A request waiting over 10 s fails.               |
+| Statements          | 30 s per statement and 60 s idle in a transaction, set in the cluster.                           |
+| Mail page           | The newest 100 messages, in memory.                                                              |
+| Rate-limit counters | At most 50,000 in memory. Expired ones go first, then the oldest.                                |
+| To-device queue     | 100 waiting events per sender and 500 in all per installation. A send past either gets 429.      |
+| To-device IDs       | A repeated transaction ID is ignored for 7 days, then forgotten (`010_to_device_limits`).        |
 
 The local build has no running cost: it uses the machine it runs on and sends nothing. Hosting, real mail and their costs need the owner's approval and have no estimate yet.
 
@@ -91,6 +95,12 @@ Sign-in, username checks and contact requests are open to anyone who can reach t
 | `lookup`       | 30 per 10 min  | Account, in memory          | Username scraping by lookup, request or taken name |
 | `request`      | 30 per hour    | Account, in memory          | Request spam                                       |
 | `requestPair`  | 3 per day      | Pair of accounts, in memory | Request and withdraw cycles to one person          |
+| `claimPair`    | 10 per day     | Pair of accounts, in memory | Draining a contact's one-time keys                 |
+| `toDevice`     | 300 per hour   | Account, in memory          | Flooding contacts with to-device events            |
+
+A to-device send that would pass the queue limits is refused whole with 429 and nothing of it is kept, so the sender's crypto client sends it again under the same transaction ID once the recipient has synced. The recipient loses nothing that was queued, and events from other senders still arrive until the installation's total is reached. Events to a person who blocked the sender are dropped before the count, so the limits never show a block.
+
+A session with a contact needs one key claim per new installation of that contact, so `claimPair` only stops a contact from using up another's one-time keys. It answers 429 the same way whether or not the claimer is blocked.
 
 Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart. The memory counters reset when the service restarts, which only the person running it can do. A hosted service with several processes would need a shared store. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine.
 

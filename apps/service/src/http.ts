@@ -84,6 +84,27 @@ export function send(response: ServerResponse, status: number, body?: unknown) {
 /** Largest request body in bytes. Messages and key uploads stay well below it. */
 export const maxBody = 256 * 1024;
 
+/** Deepest nesting of objects and arrays a request body may have. */
+export const maxDepth = 64;
+
+/** Whether JSON text nests objects and arrays deeper than `limit`. Brackets in strings do not count. */
+export function nestingExceeds(text: string, limit: number): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i += 1;
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x7b || c === 0x5b) {
+      depth += 1;
+      if (depth > limit) return true;
+    } else if (c === 0x7d || c === 0x5d) depth -= 1;
+  }
+  return false;
+}
+
 export async function readJson(request: IncomingMessage): Promise<unknown> {
   const declared = Number(request.headers['content-length'] ?? 0);
   if (declared > maxBody) throw fail('too_large', 'The request body is too large.');
@@ -105,6 +126,11 @@ export async function readJson(request: IncomingMessage): Promise<unknown> {
   // PostgreSQL refuses \u0000 in jsonb and logs the JSON text before it. Refuse it here so no
   // request body reaches the database log.
   if (text.includes('\\u0000')) throw fail('invalid_request', 'The body contains a NUL escape.');
+  // Deep nesting overflows the stack when the value is stored or sent on, and the relay would
+  // pass it to the other person's client. No request needs more than a few levels.
+  if (nestingExceeds(text, maxDepth)) {
+    throw fail('invalid_request', 'The body is nested too deeply.');
+  }
   try {
     return JSON.parse(text);
   } catch {

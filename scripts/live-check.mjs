@@ -326,7 +326,7 @@ async function main() {
         });
       return p;
     }
-    const alice = await profile('alice', a);
+    let alice = await profile('alice', a);
     const bob = await profile('bob', b);
     let people = [alice, bob];
     await alice.load();
@@ -385,7 +385,13 @@ async function main() {
     );
 
     // 4. Refusals before verification.
-    const early = await alice.call('encrypt', roomId, b.userId, 'synthetic text before');
+    const early = await alice.call(
+      'encrypt',
+      roomId,
+      b.userId,
+      'synthetic text before',
+      uuid7(await api.now()),
+    );
     check('the adapter refuses to encrypt before verification', early.error === 'not_verified');
     const earlySend = await api.call(
       'PUT',
@@ -494,9 +500,9 @@ async function main() {
     // 7. Messages both ways through the service.
     async function sendFrom(from, to, label) {
       const text = longText(from.label, label);
-      const sealed = await from.call('encrypt', roomId, to.userId, text);
-      if (!('ok' in sealed)) return { text, error: sealed };
       const messageId = uuid7(await api.now());
+      const sealed = await from.call('encrypt', roomId, to.userId, text, messageId);
+      if (!('ok' in sealed)) return { text, error: sealed };
       const put = await from.call(
         'api',
         'PUT',
@@ -740,7 +746,13 @@ async function main() {
         changed.ok?.known && !changed.ok.verified && changed.ok.changed,
         json(changed),
       );
-      const held = await alice.call('encrypt', roomId, b2.userId, 'synthetic text for changed');
+      const held = await alice.call(
+        'encrypt',
+        roomId,
+        b2.userId,
+        'synthetic text for changed',
+        uuid7(await api.now()),
+      );
       check(
         'Alice’s adapter refuses to encrypt to the changed identity',
         held.error === 'changed',
@@ -778,6 +790,107 @@ async function main() {
       check(
         'the stranded envelope still never reached the new installation',
         !late.some((e) => e.messageId === stranded.messageId),
+      );
+
+      // 10b. Restored older profiles through the real service. Both closed profiles are copied,
+      // the conversation moves on, then each copy is opened next to the current profile.
+      await alice.call('close');
+      await bob2.call('close');
+      await alice.context.close();
+      await bob2.context.close();
+      const dir = (label) => join(work, 'profile-' + label);
+      await cp(dir('alice'), dir('alice-before'), { recursive: true });
+      await cp(dir('bob-replacement'), dir('bob-before'), { recursive: true });
+      alice = await profile('alice', a);
+      const bob3 = await profile('bob-replacement', b2);
+      people = [alice, bob3];
+      await alice.load();
+      await bob3.load();
+      const back2 = [await alice.open(), await bob3.open()];
+      check(
+        'both current profiles reopen and pass the rollback check',
+        back2.every((r) => r.ok),
+        json(back2),
+      );
+      await settle();
+      const after = await sendFrom(alice, bob3, 'after the copies');
+      const afterIn = await receive(after, alice, bob3);
+      check(
+        'Bob reads a message sent after the copies were taken',
+        afterIn.got.ok === after.text,
+        json(afterIn.got.error ? afterIn.got : 'ok'),
+      );
+      const retained = await bob3.call('decrypt', {
+        roomId,
+        senderUserId: a.userId,
+        messageId: after.messageId,
+        acceptedAt: afterIn.envelope.acceptedAt,
+        ciphertext: afterIn.envelope.ciphertext,
+      });
+      check(
+        'the retained ciphertext of a handled message is refused: the SDK deleted its key',
+        retained.error === 'undecryptable' && !retained.ok,
+        json(retained),
+      );
+      await bob3.call('api', 'POST', `/messages/${after.messageId}/delivered`);
+      await settle();
+      const marks = await db.query(
+        `select id, state_crypto::int as crypto, status from installations
+         where id = any($1::uuid[]) order by id`,
+        [[a.installationId, b2.installationId]],
+      );
+      check(
+        'the service holds both crypto counters above zero',
+        marks.rows.length === 2 && marks.rows.every((r) => r.crypto > 0 && r.status === 'active'),
+        json(marks.rows),
+      );
+
+      // Alice's current profile waits in a long-poll while her older copy opens.
+      alice.call('longPoll', 20);
+      while (service.context.waiters.listenerCount(a.accountId) === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const oldAlice = await profile('alice-before', a);
+      await oldAlice.load();
+      const refusedAlice = await oldAlice.open();
+      check(
+        'Alice’s older copy is refused with state_rolled_back before its SDK sends anything',
+        refusedAlice.error === 'state_rolled_back' &&
+          refusedAlice.status === 401 &&
+          (await oldAlice.call('sentKinds')).length === 0,
+        json(refusedAlice),
+      );
+      const ended = await alice.call('pollResult');
+      check(
+        'the current profile’s open long-poll ends with installation_retired',
+        ended.status === 401 && ended.error === 'installation_retired',
+        json(ended),
+      );
+      const oldBob = await profile('bob-before', b2);
+      await oldBob.load();
+      const refusedBob = await oldBob.open();
+      check(
+        'Bob’s older copy, which never saw the later message, is refused the same way',
+        refusedBob.error === 'state_rolled_back' && (await oldBob.call('sentKinds')).length === 0,
+        json(refusedBob),
+      );
+      const retiredRows = await db.query(
+        'select status from installations where id = any($1::uuid[])',
+        [[a.installationId, b2.installationId]],
+      );
+      const currentMe = await api.call('GET', '/me', { session: b2.session });
+      check(
+        'both installations are retired and every later call from either copy is refused',
+        retiredRows.rows.every((r) => r.status === 'retired') &&
+          currentMe.status === 401 &&
+          currentMe.body?.error?.code === 'installation_retired',
+        json([retiredRows.rows, currentMe]),
+      );
+      const fresh = await api.grant(a.email);
+      check(
+        'a new sign-in finds no active installation, so it enrolls fresh without a replacement',
+        fresh.installation === null,
+        json(fresh.installation),
       );
     }
 

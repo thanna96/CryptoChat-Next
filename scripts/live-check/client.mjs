@@ -40,10 +40,21 @@ const state = {
   sent: [],
   poll: null,
   received: [],
+  // The rollback check: a run per page load and the crypto counter once the adapter read it.
+  // This harness has no app store, so its app counter stays 0.
+  run: crypto.randomUUID(),
+  generation: null,
 };
+
+function stateValue() {
+  const generation = state.crypto?.generation() ?? state.generation;
+  return generation === null ? null : `${state.run}:${generation}:0`;
+}
 
 async function api(method, path, body, { signal } = {}) {
   const headers = { authorization: 'Bearer ' + state.session };
+  const reported = stateValue();
+  if (reported) headers['x-cryptochat-state'] = reported;
   if (body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(new URL('/api' + path, location.origin), {
     method,
@@ -108,7 +119,16 @@ window.harness = {
     guard(async () => {
       state.session = session;
       state.cursor = null;
-      state.crypto = await port.open({ userId, deviceId, storeName, send });
+      state.crypto = await port.open({
+        userId,
+        deviceId,
+        storeName,
+        send,
+        checkState: async (generation) => {
+          state.generation = generation;
+          await api('GET', '/me');
+        },
+      });
       state.crypto.onVerification(watch);
       return true;
     }),
@@ -167,7 +187,8 @@ window.harness = {
     };
   },
   act: (id, action) => guard(() => state.flows.get(id)[action]()),
-  encrypt: (roomId, peer, text) => guard(() => state.crypto.encrypt(roomId, peer, text)),
+  encrypt: (roomId, peer, text, messageId) =>
+    guard(() => state.crypto.encrypt(roomId, peer, text, messageId)),
   decrypt: (envelope) => guard(() => state.crypto.decrypt(envelope)),
   close: () => guard(() => state.crypto?.close()),
   destroy: (storeName) => guard(() => port.destroy(storeName)),

@@ -10,11 +10,15 @@ People type and read inside the app. The client will handle encryption and decry
 
 A private email code establishes account access. A unique public username lets someone request contact without personal text. Acceptance allows verification by a QR scan or a matching code over a trusted channel. Both people confirm before the first message. QR contact invitations are deferred.
 
+**17 December 2026 UTC.** The owner decided that a username cannot be changed in the beta. Someone who wants another name deletes the account and registers again. The old name then stays held for 30 days like any deleted name.
+
 ## One active installation per account
 
 For the first beta, choose one iPhone or one browser profile. Two people can chat across platforms. Tabs in the same profile share one installation. Concurrent companion access and selective history transfer are deferred to [#24](https://github.com/thanna96/CryptoChat-Next/issues/24).
 
 A sign-in elsewhere must never silently displace the current installation. For the first proof, treat switching as a reset. Explain the loss of history and trust before confirmation. Cancel leaves the original installation unchanged. A successful replacement retires the old installation, starts a fresh identity without history and requires both contacts to verify again. Losing the installation allows recovery of the account name under the same reset rules. The service cannot erase copies already held offline.
+
+**17 December 2026 UTC.** A message still unread when its recipient switches installations cannot be read by the new one, so the service drops it. The owner decided that the sender is told when this happens. Until that is built the message disappears from the sender's conversation without a word.
 
 ## A shared clock for each message
 
@@ -41,6 +45,16 @@ This is a development build for one machine. Sign-in codes go to a local mail si
 ## No physical iPhone tests · 16 December 2026 UTC
 
 The owner dropped tests on a physical iPhone. No criterion waits on a connected phone, development signing or a hardware result. Treat issue and review text that asks for one as waived, and never claim one. Web is the working target, checked in Chromium and Playwright WebKit. Desktop Safari stays unverified until someone runs it. The iOS JavaScript export stays in the gate. A native iPhone build needs an SDK binding and remains a separate owner decision.
+
+## No notifications in the first beta · 17 December 2026 UTC
+
+The owner decided that the first beta sends no notifications. Web push would need an outside push service. A new message shows only while the app is open. [#26](https://github.com/thanna96/CryptoChat-Next/issues/26) keeps the privacy rules for the day they are added.
+
+The owner also left two questions until the [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) findings are answered: whether a native iPhone app stays in scope, and how stored messages and keys are protected at rest.
+
+## Hosting and real mail · 17 December 2026 UTC
+
+The owner asked for a hosted build with real mail soon. Preparing the service to run hosted is now in scope: its configuration, a mail transport, limits that survive a restart and a deployment guide with costs. Choosing a provider, spending, credentials, the deployment itself and who may reach it each still need the owner's approval. Until a deployment is approved, the live build keeps running on one machine with the mail sink and invented people.
 
 ## Architecture remains provisional
 

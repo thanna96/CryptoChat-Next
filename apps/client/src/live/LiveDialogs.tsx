@@ -188,7 +188,11 @@ function Contacts({
   const add = () => {
     const name = username.trim().toLowerCase();
     if (!name) return;
-    void run(engine.addContact(name), `Request sent to @${name}.`).then(() => setUsername(''));
+    // Keep what was typed when the request fails, so a typo can be corrected.
+    void engine.addContact(name).then((problem) => {
+      setFeedback(problem ?? `Request sent to @${name}.`);
+      if (!problem) setUsername('');
+    });
   };
   return (
     <>

@@ -1219,12 +1219,14 @@ test('every call reports both counters once the crypto counter is known', async 
   assert.ok(http.calls.every((call) => stateOf(call)?.startsWith(run + ':')));
 
   // A decryption advances the crypto counter and the stored text advances the app counter
-  // before the receipt reports them.
+  // before the receipt reports them. Pinning the first contacts list already advanced it once.
+  const before = (await kv.get<number>('generation'))!;
+  assert.ok(before >= 7);
   await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
   await settle();
   const receipt = http.calls.find((c) => c.path === '/messages/m1/delivered')!;
-  assert.equal(stateOf(receipt), `${run}:5:8`);
-  assert.equal(await kv.get('generation'), 8);
+  assert.equal(stateOf(receipt), `${run}:5:${before + 1}`);
+  assert.equal(await kv.get('generation'), before + 1);
 
   live.stop();
 
@@ -1242,7 +1244,7 @@ test('every call reports both counters once the crypto counter is known', async 
   );
   const [nextRun, ...counters] = stateOf(later.http.calls[0]!)!.split(':');
   assert.notEqual(nextRun, run);
-  assert.deepEqual(counters, ['5', '8']);
+  assert.deepEqual(counters, ['5', String(before + 1)]);
   later.live.stop();
 });
 
@@ -1392,7 +1394,7 @@ test('a crash, a failed commit, a lost reply, a retry and an offline reload neve
   const [, c, a] = stateOf(back.http.calls[0]!)!.split(':');
   assert.equal(Number(c), crypto);
   assert.equal(Number(a), await kv.get('generation'));
-  assert.equal(back.live.state.account?.username, account.username);
+  assert.equal(back.live.getState().account?.username, account.username);
   back.live.stop();
   assert.deepEqual(rule.flagged, []);
 });
@@ -1445,7 +1447,7 @@ test('a tab that takes over reports what the closed tab committed, not what it l
   const [run, , app] = stateOf(second.http.calls[0]!)!.split(':');
   assert.notEqual(run, last[0]);
   assert.equal(Number(app), committed + 1);
-  assert.equal(second.live.state.account?.username, account.username);
+  assert.equal(second.live.getState().account?.username, account.username);
   second.live.stop();
   assert.deepEqual(rule.flagged, []);
 });

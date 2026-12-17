@@ -15,6 +15,7 @@ import type { Sheet } from '../components/Dialogs';
 import { Avatar, Button, colors, Icon, shared, Tool } from '../components/ui';
 import { restoreFocus } from '../platform/keyboard';
 import type { EngineState, LiveEngine } from './engine';
+import { wording } from './deployment';
 import { describeInstallation } from './SignIn';
 
 export type LiveSheet = Sheet;
@@ -115,9 +116,7 @@ export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props
               </>
             )}
           </ScrollView>
-          <Text style={styles.notice}>
-            Local development build · Security unproven · Use invented text.
-          </Text>
+          <Text style={styles.notice}>{wording.short}</Text>
         </View>
       </View>
     </Modal>

@@ -10,7 +10,8 @@
     "export:web": "node scripts/vendor-crypto.mjs --clean && expo export --platform web --output-dir dist/web",
     "export:ios": "expo export --platform ios --output-dir dist/ios",
     "web:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo start --web --localhost",
-    "export:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo export --platform web --output-dir dist/live && node scripts/vendor-crypto.mjs --verify dist/live/vendor/dist/matrix-sdk-crypto-wasm"
+    "export:live": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live expo export --platform web --output-dir dist/live && node scripts/vendor-crypto.mjs --verify dist/live/vendor/dist/matrix-sdk-crypto-wasm",
+    "export:hosted": "node scripts/vendor-crypto.mjs && EXPO_PUBLIC_CRYPTOCHAT_MODE=live EXPO_PUBLIC_CRYPTOCHAT_DEPLOYMENT=hosted expo export --platform web --output-dir dist/hosted && node scripts/vendor-crypto.mjs --verify dist/hosted/vendor/dist/matrix-sdk-crypto-wasm"
   },
   "dependencies": {
     "@cryptochat/contracts": "0.0.0",

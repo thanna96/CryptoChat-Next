@@ -23,6 +23,7 @@ import { openKv, pendingWipe } from '../platform/storage';
 import { useActiveTab } from '../platform/tabs';
 import { apiBase, createApi } from './api';
 import { LiveEngine, type EngineState } from './engine';
+import { wording } from './deployment';
 import { LiveDialogs, type LiveSheet } from './LiveDialogs';
 import { toView } from './model';
 import { SignIn } from './SignIn';
@@ -60,8 +61,7 @@ function Notice() {
     <View style={[shared.row, styles.notice]}>
       <Icon name="construct-outline" size={14} color={colors.accent} />
       <Text style={styles.noticeText}>
-        <Text style={styles.brand}>Local development build</Text> · Security is unproven. Use
-        invented names and text.
+        <Text style={styles.brand}>{wording.build}</Text> · {wording.notice}
       </Text>
     </View>
   );
@@ -228,7 +228,7 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
           {state.offline && (
             <View style={[shared.row, styles.offline]}>
               <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
-                Offline · Messages wait in the queue and send when the local service answers.
+                Offline · Messages wait in the queue and send when {wording.service} answers.
               </Text>
             </View>
           )}

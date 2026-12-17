@@ -121,7 +121,9 @@ export async function send(
     };
     const found = await existing();
     if (found) return repeat(found);
-    if (now < attempt - 300 || now > attempt + limits.acceptSeconds) {
+    // From five minutes before the attempt time until 24 hours 5 minutes after it, so automatic
+    // retries during the client's full 24 hours are never refused for being late.
+    if (now < attempt - limits.skewSeconds || now > attempt + limits.acceptSeconds) {
       throw fail('expired', 'The message is outside its acceptance window.');
     }
     const { row, contact } = await one(tx, caller.accountId, conversationId, true);
@@ -156,6 +158,9 @@ export async function send(
     );
     if (!inserted.rowCount) return repeat((await existing())!);
     await writer.change(row.peer_id, 'envelope', messageId);
+    // The sender's installations learn the acceptance through sync too, so a lost reply is
+    // reconciled without depending on a resubmission.
+    await writer.change(caller.accountId, 'message', messageId);
     return { messageId, acceptedAt: now, deadline };
   });
 }

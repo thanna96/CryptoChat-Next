@@ -22,8 +22,13 @@ export const limits = {
   readSeconds: 7 * 24 * 3600,
   /** Automatic retries stop this long after the original attempt. */
   retrySeconds: 24 * 3600,
-  /** The service accepts a message ID from five minutes before its attempt time until this long after. */
-  acceptSeconds: 24 * 3600 - 300,
+  /**
+   * The service accepts a new message ID from five minutes before its attempt time until this
+   * long after: the full retry window plus the tolerated clock skew, so no automatic retry inside
+   * the 24 hours is refused for being late. A repeat of an ID it already holds is answered with
+   * the original acceptance at any time before the record is cleared.
+   */
+  acceptSeconds: 24 * 3600 + 300,
   /** Device clocks up to this far ahead are clamped to service time. Further ahead is rejected. */
   skewSeconds: 300,
   /** Longest long-poll the client may ask for. */

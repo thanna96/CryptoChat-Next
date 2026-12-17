@@ -1,0 +1,19 @@
+# Everything the image build does not need, and everything that must never enter an image.
+.git
+**/node_modules
+**/dist
+**/.expo
+.local
+coverage
+playwright-report
+test-results
+artifacts
+*.log
+.env*
+*.key
+*.pem
+*.p8
+*.p12
+.DS_Store
+.idea
+.vscode

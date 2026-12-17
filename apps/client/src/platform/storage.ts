@@ -19,14 +19,29 @@ export async function openKv(): Promise<Kv> {
   const db = await request(opening);
   const store = (mode: IDBTransactionMode) =>
     db.transaction(storeName, mode, { durability: 'strict' }).objectStore(storeName);
+  /**
+   * A write counts only once its transaction has committed. A request can succeed in a
+   * transaction that a reload or a closing tab then aborts, which would lose an outbox entry the
+   * person already saw as queued.
+   */
+  const write = (operation: (target: IDBObjectStore) => IDBRequest) =>
+    new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(storeName, 'readwrite', { durability: 'strict' });
+      const failed = () => reject(new Error('Local storage failed.'));
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = failed;
+      transaction.onabort = failed;
+      try {
+        operation(transaction.objectStore(storeName));
+      } catch (error) {
+        transaction.abort();
+        reject(error instanceof Error ? error : new Error('Local storage failed.'));
+      }
+    });
   return {
     get: async <T>(key: string) => (await request(store('readonly').get(key))) as T | undefined,
-    set: async (key, value) => {
-      await request(store('readwrite').put(value, key));
-    },
-    delete: async (key) => {
-      await request(store('readwrite').delete(key));
-    },
+    set: (key, value) => write((target) => target.put(value, key)),
+    delete: (key) => write((target) => target.delete(key)),
     entries: async <T>(prefix: string) => {
       const range = IDBKeyRange.bound(prefix, prefix + '\uffff');
       const source = store('readonly');
@@ -36,9 +51,7 @@ export async function openKv(): Promise<Kv> {
       ]);
       return keys.map((key, i): [string, T] => [String(key).slice(prefix.length), values[i] as T]);
     },
-    clear: async () => {
-      await request(store('readwrite').clear());
-    },
+    clear: () => write((target) => target.clear()),
   };
 }
 

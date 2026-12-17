@@ -111,6 +111,8 @@ The last retry is 1 ms before the client stops. Today a refused repeat is the wo
 
 **Recommendation for the owner:** choose (b) under the seven-day rule. It keeps the promised 24 hours of automatic retrying, closes the gap for any skew the service already tolerates and adds no retention. Choose (a) if the service window must stay at 23 h 55 min, for example to restore the margin if the read lifetime ever drops below a day again. Either way, a client should treat a refused retry of an ID it may already have delivered as "possibly sent", not as a failure to resend.
 
+**Decision:** the owner chose (b) on 16 December 2026 UTC. The local build's service accepts a new ID until 24 hours 5 minutes after its attempt time (`limits.acceptSeconds` in [the live contract](../../packages/contracts/src/live.ts)), and its client reconciles an ID it may already have submitted before it sends anything again. This proof keeps `current` as its default so the measured comparison above stays reproducible.
+
 ## What the service keeps
 
 | Data                                               | Why                                                                                                                                               | Removed                                                                                                                                                                  |

@@ -627,3 +627,558 @@ test('a not_verified answer holds the conversation and fails the message for con
   assert.equal(live.canSend('c1'), false);
   live.stop();
 });
+
+// ---------------------------------------------------------------------------------------------
+// Failure handling: one visible copy, no silent retries, reconciliation before resubmission
+// ---------------------------------------------------------------------------------------------
+
+const settle = async (rounds = 10) => {
+  for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+const isPut = (c: { method: string; path: string }) =>
+  c.method === 'PUT' && c.path.startsWith('/conversations/c1/messages/');
+
+const acceptedReply = (path: string, acceptedAt = t0) => ({
+  status: 200,
+  body: {
+    messageId: path.split('/').at(-1),
+    acceptedAt,
+    deadline: acceptedAt + limits.unreadSeconds,
+  },
+});
+
+function mine(overrides: Partial<LocalMessage> = {}): LocalMessage {
+  return {
+    id: uuidv7(t0 * 1000),
+    conversationId: 'c1',
+    from: 'me',
+    text: 'Invented outbox note',
+    timeMs: t0 * 1000,
+    status: 'queued',
+    attempts: 0,
+    ...overrides,
+  };
+}
+
+/** Starts an engine whose outbox already holds `message`, as after a reload. */
+async function reloaded(message: LocalMessage, handler: Handler, nowMs: number) {
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('msg:' + message.id, message);
+  return engine(handler, { kv, now: { ms: nowMs } });
+}
+
+const mineIn = (live: LiveEngine) =>
+  Object.values(live.getState().messages).filter((m) => m.from === 'me');
+
+test('the acceptance window covers the full 24 hours plus the tolerated skew (option b)', () => {
+  assert.equal(limits.acceptSeconds, limits.retrySeconds + limits.skewSeconds);
+  const first = t0 * 1000;
+  // Every automatic retry inside the 24 hours is still acceptable under its own ID.
+  assert.ok(idStillAcceptable(first, first + limits.retrySeconds * 1000));
+  assert.ok(idStillAcceptable(first, first + (limits.retrySeconds + 299) * 1000));
+  assert.ok(!idStillAcceptable(first, first + (limits.retrySeconds + 300) * 1000));
+});
+
+test('a queued message older than 24 hours is not sent on its own after a reload', async () => {
+  const old = mine({
+    timeMs: (t0 - limits.retrySeconds - 3600) * 1000,
+    id: uuidv7((t0 - limits.retrySeconds - 3600) * 1000),
+  });
+  const { live, http } = await reloaded(
+    old,
+    ({ method, path }) => (method === 'PUT' ? acceptedReply(path) : undefined),
+    t0 * 1000,
+  );
+  await live.tick();
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 0, 'nothing is submitted without a person');
+  const failed = live.getState().messages[old.id]!;
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.failure, 'window');
+  const view = toView({ ...live.getState(), now: t0 });
+  assert.match(view.conversations[0]!.messages[0]!.note!, /24 hours/);
+
+  // Confirmed: it was never encrypted or submitted, and its ID is too old, so it goes as a new
+  // message and the old entry disappears. One visible copy.
+  await live.retry(old.id);
+  await settle();
+  const puts = http.calls.filter(isPut);
+  assert.equal(puts.length, 1);
+  assert.ok(!puts[0]!.path.endsWith(old.id));
+  assert.equal(live.getState().messages[old.id], undefined);
+  assert.equal(mineIn(live).length, 1);
+  assert.equal(mineIn(live)[0]!.status, 'sent');
+  live.stop();
+});
+
+test('the 24 hours are measured by the highest service time, even while offline', async () => {
+  const message = mine({ ciphertext: { a: 1 }, submitted: true, attempts: 3 });
+  const { live, http, clock } = await reloaded(message, () => 'network', t0 * 1000);
+  // The device clock stays behind; a sync shows the service a day later.
+  await live.applySync(syncResponse({ serverTime: t0 + limits.retrySeconds + 1 }), false);
+  assert.equal(live.getState().offline, true, 'every call fails, so the client is offline');
+  clock.ms = t0 * 1000 + 1000;
+  await live.tick();
+  await settle();
+  assert.equal(live.getState().messages[message.id]?.status, 'failed');
+  assert.equal(live.getState().messages[message.id]?.failure, 'window');
+  assert.equal(http.calls.filter(isPut).length, 0);
+  live.stop();
+});
+
+test('a confirmed retry after 24 hours reuses the ID once and does not restart the 24 hours', async () => {
+  const attempt = t0 - limits.retrySeconds - 60;
+  const message = mine({
+    id: uuidv7(attempt * 1000),
+    timeMs: attempt * 1000,
+    ciphertext: { a: 1 },
+    submitted: true,
+    attempts: 12,
+    status: 'failed',
+    needsConfirmation: true,
+    failure: 'window',
+  });
+  let fail = true;
+  const { live, http, port } = await reloaded(
+    message,
+    ({ method, path }) => {
+      if (method !== 'PUT') return undefined;
+      if (fail) return 'network';
+      return acceptedReply(path);
+    },
+    t0 * 1000,
+  );
+  await live.retry(message.id);
+  await settle();
+  // The full sync found no copy on the service, so the same bytes went once under the same ID.
+  assert.ok(http.calls.some((c) => c.path === '/sync'));
+  let puts = http.calls.filter(isPut);
+  assert.equal(puts.length, 1);
+  assert.ok(puts[0]!.path.endsWith(message.id));
+  assert.deepEqual(puts[0]!.body, { ciphertext: { a: 1 } });
+  // It failed again: straight back to confirmation, no new automatic retries.
+  assert.equal(live.getState().messages[message.id]?.status, 'failed');
+  assert.equal(live.getState().messages[message.id]?.failure, 'window');
+  await live.tick();
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 1);
+
+  fail = false;
+  await live.retry(message.id);
+  await settle();
+  puts = http.calls.filter(isPut);
+  assert.equal(puts.length, 2);
+  assert.ok(puts.every((c) => c.path.endsWith(message.id)));
+  const sent = live.getState().messages[message.id]!;
+  assert.equal(sent.status, 'sent');
+  assert.equal(sent.deadline, t0 + limits.unreadSeconds);
+  assert.equal(sent.timeMs, attempt * 1000, 'the attempt time is never moved');
+  assert.deepEqual(port.encrypted, [], 'nothing was encrypted again');
+  live.stop();
+});
+
+test('a lost acknowledgement is reconciled through sync before any resubmission', async () => {
+  const { live, http, clock } = await engine(({ method }) =>
+    method === 'PUT' ? 'network' : undefined,
+  );
+  live.setDraft('c1', 'Invented note with a lost reply');
+  const id = (await live.send('c1'))!;
+  assert.equal(live.getState().messages[id]?.status, 'queued');
+  assert.equal(live.getState().messages[id]?.submitted, true);
+  // The service had accepted it. The sender's sync reports it.
+  await live.applySync(
+    syncResponse({
+      serverTime: t0 + 1,
+      updates: [
+        {
+          messageId: id,
+          conversationId: 'c1',
+          status: 'sent',
+          deadline: t0 + limits.unreadSeconds,
+          cleared: false,
+        },
+      ],
+    }),
+    false,
+  );
+  assert.equal(live.getState().messages[id]?.status, 'sent');
+  assert.equal(live.getState().messages[id]?.deadline, t0 + limits.unreadSeconds);
+  clock.ms += 120_000;
+  await live.tick();
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 1, 'no resubmission after reconciliation');
+  live.stop();
+});
+
+test('a confirmed retry of a message the service already holds sends nothing', async () => {
+  const message = mine({
+    ciphertext: { a: 1 },
+    submitted: true,
+    status: 'failed',
+    needsConfirmation: true,
+    failure: 'window',
+  });
+  const { live, http } = await reloaded(
+    message,
+    ({ method, path }) => {
+      if (method === 'PUT') return acceptedReply(path);
+      if (path === '/sync')
+        return {
+          status: 200,
+          body: syncResponse({
+            serverTime: t0,
+            updates: [
+              {
+                messageId: message.id,
+                conversationId: 'c1',
+                status: 'delivered',
+                deadline: t0 + limits.unreadSeconds,
+                cleared: false,
+              },
+            ],
+          }),
+        };
+      return undefined;
+    },
+    t0 * 1000,
+  );
+  // The first full sync on start already reconciles it.
+  assert.equal(live.getState().messages[message.id]?.status, 'delivered');
+  await live.retry(message.id);
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 0);
+  assert.equal(mineIn(live).length, 1);
+  live.stop();
+});
+
+test('a lost connection during encryption retries automatically; an SDK refusal waits', async () => {
+  const { live, http, port, clock } = await engine(({ method, path }) =>
+    method === 'PUT' ? acceptedReply(path) : undefined,
+  );
+  port.failEncrypt.push(new ApiFailure(0, 'network', 'The local service did not answer.'));
+  live.setDraft('c1', 'Invented note during a key fetch');
+  const id = (await live.send('c1'))!;
+  let message = live.getState().messages[id]!;
+  assert.equal(message.status, 'queued');
+  assert.equal(message.ciphertext, undefined);
+  assert.equal(message.submitted, undefined);
+  assert.equal(http.calls.filter(isPut).length, 0);
+  clock.ms += 2000;
+  await live.tick();
+  await settle();
+  assert.equal(live.getState().messages[id]?.status, 'sent');
+  assert.equal(http.calls.filter(isPut).length, 1);
+
+  port.failEncrypt.push(new Error('An SDK failure'));
+  live.setDraft('c1', 'Invented note the SDK refuses');
+  const second = (await live.send('c1'))!;
+  message = live.getState().messages[second]!;
+  assert.equal(message.status, 'failed');
+  assert.equal(message.failure, 'encryption');
+  clock.ms += 120_000;
+  await live.tick();
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 1, 'no silent retry after a refusal');
+  await live.retry(second);
+  await settle();
+  assert.equal(live.getState().messages[second]?.status, 'sent');
+  assert.equal(mineIn(live).length, 2);
+  live.stop();
+});
+
+test('if the ciphertext cannot be stored, nothing is submitted', async () => {
+  const kv = memoryKv();
+  let refuse = true;
+  const set = kv.set;
+  kv.set = async (key, value) => {
+    if (refuse && key.startsWith('msg:') && (value as LocalMessage).ciphertext !== undefined)
+      throw new Error('QuotaExceededError');
+    return set(key, value);
+  };
+  const { live, http, port } = await engine(
+    ({ method, path }) => (method === 'PUT' ? acceptedReply(path) : undefined),
+    { kv },
+  );
+  live.setDraft('c1', 'Invented note that cannot be stored');
+  const id = (await live.send('c1'))!;
+  const message = live.getState().messages[id]!;
+  assert.equal(message.status, 'failed');
+  assert.equal(message.failure, 'storage');
+  assert.equal(message.ciphertext, undefined);
+  assert.equal(http.calls.filter(isPut).length, 0);
+  assert.equal((await kv.get<LocalMessage>('msg:' + id))?.ciphertext, undefined);
+
+  refuse = false;
+  await live.retry(id);
+  await settle();
+  assert.equal(live.getState().messages[id]?.status, 'sent');
+  assert.equal(port.encrypted.length, 2, 'encrypted again: the first bytes were never sent');
+  assert.equal(http.calls.filter(isPut).length, 1);
+  live.stop();
+});
+
+test('if the outbox entry cannot be stored, the draft stays and nothing is sent', async () => {
+  const kv = memoryKv();
+  const set = kv.set;
+  kv.set = async (key, value) => {
+    if (key.startsWith('msg:')) throw new Error('QuotaExceededError');
+    return set(key, value);
+  };
+  const { live, http } = await engine(() => undefined, { kv });
+  live.setDraft('c1', 'Invented note kept in the composer');
+  assert.equal(await live.send('c1'), null);
+  assert.deepEqual(mineIn(live), []);
+  assert.equal(live.getState().drafts.c1, 'Invented note kept in the composer');
+  assert.match(live.getState().alert ?? '', /could not save/);
+  assert.equal(http.calls.filter(isPut).length, 0);
+  live.stop();
+});
+
+test('queued work stops when chatting stops and needs a person afterwards', async () => {
+  const message = mine({ ciphertext: { a: 1 }, submitted: true, attempts: 1 });
+  let ready = false;
+  const { live, http, clock } = await reloaded(
+    message,
+    ({ method, path }) => {
+      if (method === 'PUT') return acceptedReply(path);
+      if (path === '/sync')
+        return {
+          status: 200,
+          body: syncResponse({ serverTime: t0, contacts: [contact({ canMessage: ready })] }),
+        };
+      if (path === '/contacts') return { status: 200, body: [contact({ canMessage: ready })] };
+      return undefined;
+    },
+    t0 * 1000,
+  );
+  // The contact blocked me or a verification lapsed: I am not told which.
+  clock.ms += 5000;
+  await live.tick();
+  await settle();
+  assert.equal(live.getState().messages[message.id]?.status, 'failed');
+  assert.equal(live.getState().messages[message.id]?.failure, 'unverified');
+  // Retry while chatting is still off explains again and sends nothing.
+  await live.retry(message.id);
+  assert.equal(live.getState().messages[message.id]?.failure, 'unverified');
+  assert.equal(http.calls.filter(isPut).length, 0);
+
+  ready = true;
+  await live.applySync(syncResponse({ serverTime: t0 + 10, contacts: [contact()] }), false);
+  clock.ms += 120_000;
+  await live.tick();
+  await settle();
+  assert.equal(live.getState().messages[message.id]?.status, 'failed', 'resuming sends nothing');
+  assert.equal(http.calls.filter(isPut).length, 0);
+  await live.retry(message.id);
+  await settle();
+  // Not on the service, and the bytes may predate a block: a new message, freshly encrypted.
+  const puts = http.calls.filter(isPut);
+  assert.equal(puts.length, 1);
+  assert.ok(!puts[0]!.path.endsWith(message.id));
+  assert.equal(mineIn(live).length, 1);
+  assert.equal(mineIn(live)[0]!.status, 'sent');
+  live.stop();
+});
+
+test('blocking removes my own queued work instead of sending it later', async () => {
+  const message = mine({ ciphertext: { a: 1 }, submitted: true, attempts: 1 });
+  const { live, http, clock } = await reloaded(
+    message,
+    ({ method, path }) => (method === 'PUT' ? acceptedReply(path) : undefined),
+    t0 * 1000,
+  );
+  await live.applySync(
+    syncResponse({ serverTime: t0, contacts: [contact({ state: 'blocked', canMessage: false })] }),
+    false,
+  );
+  assert.equal(live.getState().messages[message.id], undefined);
+  await live.applySync(syncResponse({ serverTime: t0 + 1, contacts: [contact()] }), false);
+  clock.ms += 120_000;
+  await live.tick();
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 0);
+  assert.deepEqual(mineIn(live), []);
+  live.stop();
+});
+
+test('after an identity change the old ciphertext is never forwarded', async () => {
+  const message = mine({ ciphertext: { stale: true }, submitted: true, attempts: 1 });
+  const { live, http, port, clock } = await reloaded(
+    message,
+    ({ method, path }) => (method === 'PUT' ? acceptedReply(path) : undefined),
+    t0 * 1000,
+  );
+  port.peer = { known: true, verified: false, changed: true };
+  await live.refreshPeers();
+  assert.equal(live.getState().held.c1, true);
+  clock.ms += 5000;
+  await live.tick();
+  await settle();
+  assert.equal(live.getState().messages[message.id]?.failure, 'unverified');
+  assert.equal(live.getState().messages[message.id]?.stale, true);
+  assert.equal(http.calls.filter(isPut).length, 0);
+
+  // A fresh verification clears the hold. The retry reconciles, then encrypts again.
+  port.peer = { known: true, verified: true, changed: false };
+  const held = { ...live.getState().held };
+  delete held.c1;
+  (live as unknown as { set(p: object): void }).set({ held });
+  await live.retry(message.id);
+  await settle();
+  const puts = http.calls.filter(isPut);
+  assert.equal(puts.length, 1);
+  assert.ok(!puts[0]!.path.endsWith(message.id));
+  assert.notDeepEqual(puts[0]!.body, { ciphertext: { stale: true } });
+  assert.deepEqual(port.encrypted, ['Invented outbox note']);
+  assert.equal(mineIn(live).length, 1);
+  live.stop();
+});
+
+test('a confirmed retry that cannot reach the service sends nothing', async () => {
+  const message = mine({
+    ciphertext: { a: 1 },
+    submitted: true,
+    status: 'failed',
+    needsConfirmation: true,
+    failure: 'window',
+  });
+  let down = false;
+  const { live, http } = await reloaded(
+    message,
+    ({ path }) => (down && path === '/sync' ? 'network' : undefined),
+    t0 * 1000,
+  );
+  down = true;
+  await live.retry(message.id);
+  assert.equal(live.getState().messages[message.id]?.failure, 'offline');
+  assert.equal(http.calls.filter(isPut).length, 0);
+  live.stop();
+});
+
+test('status updates for another conversation, a received message or an older state are ignored', async () => {
+  const sent = mine({ status: 'read', acceptedAt: t0, deadline: t0 + 8 * day });
+  const { live } = await reloaded(sent, () => undefined, t0 * 1000);
+  const update = (overrides: object) =>
+    live.applySync(
+      syncResponse({
+        serverTime: t0,
+        updates: [
+          {
+            messageId: sent.id,
+            conversationId: 'c1',
+            status: 'delivered',
+            deadline: t0 + 8 * day,
+            cleared: false,
+            ...overrides,
+          },
+        ],
+      }),
+      false,
+    );
+  await update({});
+  assert.equal(
+    live.getState().messages[sent.id]?.status,
+    'read',
+    'a delayed receipt never regresses',
+  );
+  await update({ conversationId: 'c2', status: 'read', deadline: t0 + 60 });
+  assert.equal(live.getState().messages[sent.id]?.deadline, t0 + 8 * day);
+  await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+  await live.applySync(
+    syncResponse({
+      serverTime: t0,
+      updates: [
+        {
+          messageId: 'm1',
+          conversationId: 'c1',
+          status: 'read',
+          deadline: t0 + day,
+          cleared: false,
+        },
+      ],
+    }),
+    false,
+  );
+  assert.equal(live.getState().messages.m1?.status, undefined, 'no status on a received copy');
+  live.stop();
+});
+
+test('both transcripts order by the original attempt time, not by arrival', () => {
+  const at = (s: number) => uuidv7(s * 1000);
+  const late = at(t0 + 1);
+  const early = at(t0);
+  const view = toView({
+    contacts: [contact()],
+    messages: {
+      // Sent first, accepted last after retries.
+      [early]: incoming({ id: early, timeMs: (t0 + 600) * 1000, acceptedAt: t0 + 600 }),
+      [late]: incoming({ id: late, timeMs: (t0 + 2) * 1000, acceptedAt: t0 + 2 }),
+    },
+    drafts: {},
+    favorites: {},
+    held: {},
+    offline: false,
+    readIndicators: true,
+    now: t0 + 700,
+  });
+  assert.deepEqual(
+    view.conversations[0]!.messages.map((m) => m.id),
+    [early, late],
+  );
+});
+
+test('a device clock behind the service still gets an acceptable attempt time', async () => {
+  const { live, http } = await engine(({ method, path }) =>
+    method === 'PUT' ? acceptedReply(path, t0 + 3600) : undefined,
+  );
+  await live.applySync(syncResponse({ serverTime: t0 + 3600 }), false);
+  live.setDraft('c1', 'Invented note from a slow clock');
+  const id = (await live.send('c1'))!;
+  assert.equal(uuidv7Time(id), (t0 + 3600) * 1000);
+  assert.equal(http.calls.filter(isPut).length, 1);
+  live.stop();
+});
+
+test('text typed while a send is being stored is kept', async () => {
+  const kv = memoryKv();
+  const set = kv.set;
+  let typed: (() => void) | null = null;
+  kv.set = async (key, value) => {
+    // The person types the next message while the first one is being stored.
+    if (key.startsWith('msg:') && typed) {
+      const type = typed;
+      typed = null;
+      type();
+    }
+    return set(key, value);
+  };
+  const { live } = await engine(() => undefined, { kv });
+  live.setDraft('c1', 'Invented first note');
+  typed = () => live.setDraft('c1', 'Invented second note');
+  await live.send('c1');
+  assert.equal(live.getState().drafts.c1, 'Invented second note');
+  live.stop();
+});
+
+test('a block stops queued work at once, so an unblock before the next attempt sends nothing', async () => {
+  const message = mine({ ciphertext: { a: 1 }, submitted: true, attempts: 4 });
+  const { live, http, clock } = await reloaded(
+    { ...message, nextAttemptMs: t0 * 1000 + 60_000 },
+    ({ method, path }) => (method === 'PUT' ? acceptedReply(path) : undefined),
+    t0 * 1000,
+  );
+  await live.applySync(
+    syncResponse({ serverTime: t0, contacts: [contact({ canMessage: false })] }),
+    false,
+  );
+  assert.equal(live.getState().messages[message.id]?.status, 'failed');
+  await live.applySync(syncResponse({ serverTime: t0 + 1, contacts: [contact()] }), false);
+  clock.ms += 120_000;
+  await live.tick();
+  await settle();
+  assert.equal(live.getState().messages[message.id]?.status, 'failed');
+  assert.equal(http.calls.filter(isPut).length, 0);
+  live.stop();
+});

@@ -137,13 +137,16 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const path = url.pathname;
-    cors(request, response);
+    const api = path === '/api' || path.startsWith('/api/');
+    // Only the API answers the development origins. The mail page and the clock never do, so no
+    // other page on those origins can read sign-in codes or move the clock.
+    if (api) cors(request, response);
     if (request.method === 'OPTIONS') {
       response.writeHead(204, { 'Cache-Control': 'no-store' });
       response.end();
       return;
     }
-    if (path === '/api' || path.startsWith('/api/')) {
+    if (api) {
       try {
         await handleApi(request, response, path.slice(4) || '/', url);
       } catch (error) {

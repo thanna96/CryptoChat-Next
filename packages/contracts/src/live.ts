@@ -295,7 +295,14 @@ export type ReadResult = {
   deadline: Seconds;
 };
 
-export type MessageStatus = 'sent' | 'delivered' | 'read';
+/**
+ * `dropped`: the recipient's installation was replaced or signed out before delivery, so the
+ * service dropped its copy (`cleared` is true). The sender's copy keeps `deadline`, which is never
+ * moved for this. A message a block stopped is reported dropped only after such a replacement or
+ * sign-out, as any other undelivered message is, so the status never reveals the block. Account
+ * deletion reports nothing: the conversation goes.
+ */
+export type MessageStatus = 'sent' | 'delivered' | 'read' | 'dropped';
 
 /** A change to a message the caller sent or received. */
 export type MessageUpdate = {

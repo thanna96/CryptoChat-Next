@@ -718,7 +718,7 @@ test('the 24 hours are measured by the highest service time, even while offline'
   const { live, http, clock } = await reloaded(message, () => 'network', t0 * 1000);
   // The device clock stays behind; a sync shows the service a day later.
   await live.applySync(syncResponse({ serverTime: t0 + limits.retrySeconds + 1 }), false);
-  live.getState().offline;
+  assert.equal(live.getState().offline, true, 'every call fails, so the client is offline');
   clock.ms = t0 * 1000 + 1000;
   await live.tick();
   await settle();

@@ -120,6 +120,11 @@ test('hosted mode refuses an incomplete or unsafe configuration', () => {
   refuses({ ...hostedEnv, CRYPTOCHAT_DATABASE_URL: 'mysql://db.example.invalid/x' }, /postgres/);
   refuses({ ...hostedEnv, CRYPTOCHAT_DB_HOST: '/tmp/s' }, /not both/);
   refuses({ ...hostedEnv, CRYPTOCHAT_DEPLOYMENT: 'production' }, /local. or .hosted/);
+  refuses({ ...hostedEnv, CRYPTOCHAT_DATABASE_CA: 'not a certificate' }, /PEM certificate/);
+  refuses({ ...hostedEnv, CRYPTOCHAT_DATABASE_CA_FILE: '/nonexistent/ca.pem' }, /cannot be read/);
+  const pemText = '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n';
+  const withCa = readConfig({ ...hostedEnv, CRYPTOCHAT_DATABASE_CA: pemText });
+  assert.equal('url' in withCa.database && withCa.database.ca, pemText);
 });
 
 test('the service refuses development options in hosted mode, whatever the caller', () => {

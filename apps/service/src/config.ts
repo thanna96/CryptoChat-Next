@@ -60,14 +60,22 @@ function secret(env: NodeJS.ProcessEnv, name: string): string | undefined {
   return env[name] || undefined;
 }
 
+/** A certificate authority as PEM text in `<name>`, or in the file `<name>_FILE`. */
 function pem(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const file = env[name];
-  if (!file) return undefined;
-  try {
-    return readFileSync(file, 'utf8');
-  } catch {
-    throw new ConfigError(`${name} cannot be read.`);
+  const file = env[name + '_FILE'];
+  let text = env[name] || undefined;
+  if (file) {
+    if (text) throw new ConfigError(`Set ${name} or ${name}_FILE, not both.`);
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      throw new ConfigError(`${name}_FILE cannot be read.`);
+    }
   }
+  if (text !== undefined && !text.includes('-----BEGIN CERTIFICATE-----')) {
+    throw new ConfigError(`${name} must hold a PEM certificate.`);
+  }
+  return text;
 }
 
 /** Checks a public origin: HTTPS, a host name, nothing after it. Returns it in canonical form. */
@@ -125,6 +133,7 @@ export const hostedSettings = [
   'CRYPTOCHAT_SMTP_USER',
   'CRYPTOCHAT_SMTP_PASSWORD',
   'CRYPTOCHAT_SMTP_PASSWORD_FILE',
+  'CRYPTOCHAT_SMTP_CA',
   'CRYPTOCHAT_SMTP_CA_FILE',
   'CRYPTOCHAT_MAIL_FROM',
 ] as const;
@@ -200,7 +209,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
     database = {
       url,
-      ca: pem(env, 'CRYPTOCHAT_DATABASE_CA_FILE'),
+      ca: pem(env, 'CRYPTOCHAT_DATABASE_CA'),
     };
   } else if (env.CRYPTOCHAT_DB_HOST) {
     database = {
@@ -244,7 +253,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
         user,
         password,
         from,
-        ca: pem(env, 'CRYPTOCHAT_SMTP_CA_FILE'),
+        ca: pem(env, 'CRYPTOCHAT_SMTP_CA'),
       },
     };
   } else if (env.CRYPTOCHAT_MAIL === 'sink') {

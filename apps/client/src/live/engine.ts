@@ -216,13 +216,18 @@ export class LiveEngine {
    * message stored, removed or cleared. Calls after this report the new value.
    */
   private async advanceApp() {
-    const next = this.appGeneration + 1;
     try {
+      // Another tab of this profile may have advanced it since this one loaded.
+      const next = Math.max(this.appGeneration, await this.storedGeneration()) + 1;
       await this.deps.kv.set('generation', next);
       this.appGeneration = Math.max(this.appGeneration, next);
     } catch {
       // Not durable: keep reporting the committed value.
     }
+  }
+
+  private async storedGeneration(): Promise<number> {
+    return (await this.deps.kv.get<number>('generation')) ?? 0;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -385,6 +390,9 @@ export class LiveEngine {
         // Nothing reads or sends crypto state until the service accepts both counters.
         checkState: async (generation) => {
           this.cryptoGeneration = generation;
+          // A tab that waited for another to close reads what that tab committed, not what it
+          // loaded at start, so its first report is never lower than the last one.
+          this.appGeneration = Math.max(this.appGeneration, await this.storedGeneration());
           await this.api.me();
         },
       });
@@ -510,7 +518,10 @@ export class LiveEngine {
     }
     const pinned = pinContacts(this.pins, contacts);
     this.pins = pinned.pins;
-    if (pinned.changed) await this.deps.kv.set('pins', pinned.pins);
+    if (pinned.changed) {
+      await this.deps.kv.set('pins', pinned.pins);
+      await this.advanceApp();
+    }
     const pinConflicts = Object.fromEntries([...pinned.conflicts].map((id) => [id, true]));
     this.set({ pinConflicts, held: { ...this.state.held, ...pinConflicts } });
     return pinned.contacts;
@@ -1231,6 +1242,7 @@ export class LiveEngine {
     if (this.pins) {
       this.pins = pinVerified(this.pins, contact.conversationId, peerUserId);
       await this.deps.kv.set('pins', this.pins);
+      await this.advanceApp();
     }
     try {
       const updated = await this.api.verified(contact.conversationId, contact.peerGeneration);

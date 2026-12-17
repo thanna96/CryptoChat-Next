@@ -17,6 +17,7 @@ import {
   sha256,
   token,
   write,
+  usernameHoldSeconds,
   type Context,
   type Writer,
 } from './context.ts';
@@ -116,6 +117,13 @@ function forgetMail(context: Context, drop: (message: { to: string; at: number }
   if (!context.mail) return;
   const kept = context.mail.messages.filter((message) => !drop(message));
   context.mail.messages.splice(0, context.mail.messages.length, ...kept);
+}
+
+const usernameKey = (secret: Buffer, username: string) => keyed(secret, 'username:' + username);
+
+/** Removes username holds that have ended. Reads ignore them already, so a late sweep is harmless. */
+export async function purgeUsernameHolds(context: Context) {
+  await context.db.query('delete from username_holds where until <= $1', [context.clock.now()]);
 }
 
 const maxCodeAttempts = 5;
@@ -222,7 +230,12 @@ export async function createAccount(context: Context, body: unknown) {
     // A taken answer reveals that a username exists, as a lookup does, so it counts as one.
     context.limiter.take('lookup', account.id);
     const taken = await tx.query('select 1 from accounts where username = $1', [username]);
-    if (taken.rowCount) throw fail('username_taken', 'That username is taken.');
+    // A held name answers exactly as a live one, so nobody learns that an account was deleted.
+    const held = await tx.query(
+      'select 1 from username_holds where name_hash = $1 and until > $2',
+      [usernameKey(context.secret, username), now],
+    );
+    if (taken.rowCount || held.rowCount) throw fail('username_taken', 'That username is taken.');
     await tx.query('update accounts set username = $2 where id = $1', [account.id, username]);
     return { username };
   });
@@ -470,10 +483,19 @@ export async function logout(context: Context, caller: Caller) {
 export async function deleteAccount(context: Context, caller: Caller) {
   const email = await write(context, async (writer) => {
     const { tx } = writer;
-    const account = await tx.query<{ email: string; email_hash: string }>(
-      'select email, email_hash from accounts where id = $1 for update',
+    const account = await tx.query<{ email: string; email_hash: string; username: string | null }>(
+      'select email, email_hash, username from accounts where id = $1 for update',
       [caller.accountId],
     );
+    // Held for everyone, the person deleting included. Only a keyed hash and the end are kept.
+    const username = account.rows[0]?.username;
+    if (username) {
+      await tx.query(
+        `insert into username_holds (name_hash, until) values ($1, $2)
+         on conflict (name_hash) do update set until = greatest(username_holds.until, excluded.until)`,
+        [usernameKey(context.secret, username), writer.now + usernameHoldSeconds],
+      );
+    }
     // Earlier key notices about the account in anyone's sync log. Retiring below adds one fresh
     // notice per contact so their crypto clients forget its devices.
     await tx.query("delete from changes where kind = 'keys' and ref = $1", [caller.userId]);

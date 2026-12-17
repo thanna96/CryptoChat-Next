@@ -43,6 +43,9 @@ export const relaxedRateLimits = Object.fromEntries(
 /** A declined request holds further requests from the same person for this long. */
 export const declineHoldSeconds = 30 * 86_400;
 
+/** A deleted account's username stays unavailable to everyone for this long. */
+export const usernameHoldSeconds = 30 * 86_400;
+
 /**
  * Reads `CRYPTOCHAT_RATE_LIMITS` for local tests: `relaxed` lifts every limit, or a JSON object
  * such as `{"code":{"count":50,"seconds":60}}` overrides the named rules. Unset keeps the defaults.

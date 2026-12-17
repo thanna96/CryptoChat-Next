@@ -1,6 +1,7 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import {
   limits,
+  stateHeaderPattern,
   usernamePattern,
   type Enrollment,
   type InstallationKind,
@@ -367,8 +368,13 @@ async function announceInstallation(writer: Writer, accountId: string) {
  * Retires an installation. Everything addressed to it is deleted and never re-addressed: its
  * undelivered envelopes (cleared), queued to-device events, device and one-time keys and the account's
  * cross-signing keys. Every verification involving the account is cleared in both directions.
+ *
+ * On a replacement or sign-out (`deleting` false) each undelivered message is marked dropped and
+ * its sender is told, keeping the deadline it had. That includes one a block already stopped, so a
+ * blocked sender sees exactly what anyone else sees. Account deletion removes the conversations
+ * instead, so it keeps the earlier clearing.
  */
-export async function retire(writer: Writer, installationId: string) {
+export async function retire(writer: Writer, installationId: string, deleting = false) {
   const { tx, now } = writer;
   const { rows } = await tx.query<{ account_id: string }>(
     `update installations set status = 'retired', retired_at = $2
@@ -378,12 +384,19 @@ export async function retire(writer: Writer, installationId: string) {
   const accountId = rows[0]?.account_id;
   if (!accountId) return;
   // The payload is dropped and the row cleared so the sender learns the copy is gone.
-  const undelivered = await tx.query<{ id: string; sender_account: string }>(
-    `update messages set ciphertext = null, cleared = true, deadline = least(deadline, $2)
-     where recipient_installation = $1 and delivered_at is null and not cleared
-     returning id, sender_account`,
-    [installationId, now],
-  );
+  const undelivered = deleting
+    ? await tx.query<{ id: string; sender_account: string }>(
+        `update messages set ciphertext = null, cleared = true, deadline = least(deadline, $2)
+         where recipient_installation = $1 and delivered_at is null and not cleared
+         returning id, sender_account`,
+        [installationId, now],
+      )
+    : await tx.query<{ id: string; sender_account: string }>(
+        `update messages set ciphertext = null, cleared = true, dropped = true
+         where recipient_installation = $1 and delivered_at is null and deadline > $2
+         returning id, sender_account`,
+        [installationId, now],
+      );
   for (const message of undelivered.rows) {
     await writer.change(message.sender_account, 'message', message.id);
   }
@@ -436,6 +449,83 @@ export async function authenticate(context: Context, header: string | undefined)
     userId: cryptoUserId(row.account_id),
     deviceId: cryptoDeviceId(row.installation_id),
   };
+}
+
+// --- Rollback check ----------------------------------------------------------------------------
+
+/** Runs remembered per installation. Older runs are forgotten first. */
+const keptRuns = 32;
+
+/**
+ * Applies the `stateHeader` of one authenticated call. A run the service has not seen that reports
+ * a counter below the installation's highest is a restored older copy of the browser storage. The
+ * installation is retired as a replacement would retire it, so the account needs a fresh identity,
+ * keeps no history and its contacts must verify again. A run already seen may report lower values
+ * when an earlier request arrives late, so those only raise the marks.
+ */
+export async function checkState(
+  context: Context,
+  caller: Caller,
+  header: string | string[] | undefined,
+) {
+  if (header === undefined) return;
+  const match = typeof header === 'string' ? stateHeaderPattern.exec(header) : null;
+  if (!match) throw fail('invalid_request', 'Expected the state header as run:crypto:app.');
+  const [run, crypto, app] = [match[1]!, match[2]!, match[3]!];
+  const { rows } = await context.db.query<{ settled: boolean }>(
+    `select (r.run_id is not null and i.state_crypto >= $3::bigint and i.state_app >= $4::bigint)
+       as settled
+     from installations i
+     left join installation_runs r on r.installation_id = i.id and r.run_id = $2
+     where i.id = $1`,
+    [caller.installationId, run, crypto, app],
+  );
+  if (rows[0]?.settled) return;
+  const outcome = await write(context, async (writer) => {
+    const { tx } = writer;
+    // The same lock as sign-out and replacement, so a retirement never races either.
+    await tx.query('select 1 from accounts where id = $1 for update', [caller.accountId]);
+    const current = await tx.query<{ status: string; lower: boolean; known: boolean }>(
+      `select i.status,
+         (i.state_crypto > $3::bigint or i.state_app > $4::bigint) as lower,
+         exists (select 1 from installation_runs r where r.installation_id = i.id and r.run_id = $2)
+           as known
+       from installations i where i.id = $1 for update`,
+      [caller.installationId, run, crypto, app],
+    );
+    const row = current.rows[0];
+    if (!row || row.status !== 'active') return 'retired' as const;
+    if (!row.known && row.lower) {
+      await retire(writer, caller.installationId);
+      return 'rolled_back' as const;
+    }
+    await tx.query(
+      `update installations set state_crypto = greatest(state_crypto, $2::bigint),
+         state_app = greatest(state_app, $3::bigint) where id = $1`,
+      [caller.installationId, crypto, app],
+    );
+    if (!row.known) {
+      await tx.query('insert into installation_runs (installation_id, run_id) values ($1, $2)', [
+        caller.installationId,
+        run,
+      ]);
+      await tx.query(
+        `delete from installation_runs where installation_id = $1 and id not in (
+           select id from installation_runs where installation_id = $1 order by id desc limit $2)`,
+        [caller.installationId, keptRuns],
+      );
+    }
+    return 'ok' as const;
+  });
+  if (outcome === 'rolled_back') {
+    throw fail(
+      'state_rolled_back',
+      'This browser’s storage is older than what it reported before. The installation was retired.',
+    );
+  }
+  if (outcome === 'retired') {
+    throw fail('installation_retired', 'This installation was replaced or signed out.');
+  }
 }
 
 export async function me(context: Context, caller: Caller): Promise<Me> {
@@ -507,7 +597,7 @@ export async function deleteAccount(context: Context, caller: Caller) {
     // Earlier key notices about the account in anyone's sync log. Retiring below adds one fresh
     // notice per contact so their crypto clients forget its devices.
     await tx.query("delete from changes where kind = 'keys' and ref = $1", [caller.userId]);
-    await retire(writer, caller.installationId);
+    await retire(writer, caller.installationId, true);
     const peers = await tx.query<{ peer: string }>(
       `select case when low = $1 then high else low end as peer from conversations
        where low = $1 or high = $1`,

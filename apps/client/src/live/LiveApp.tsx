@@ -25,7 +25,7 @@ import { apiBase, createApi } from './api';
 import { LiveEngine, type EngineState } from './engine';
 import { wording } from './deployment';
 import { LiveDialogs, type LiveSheet } from './LiveDialogs';
-import { toView } from './model';
+import { droppedCount, droppedSummary, toView } from './model';
 import { SignIn } from './SignIn';
 
 const base = apiBase(process.env.EXPO_PUBLIC_CRYPTOCHAT_API);
@@ -98,7 +98,7 @@ function Engine() {
       .then(async (kv) => {
         if (cancelled) return;
         created = new LiveEngine({
-          api: (session) => createApi({ base, session }),
+          api: (session, state) => createApi({ base, session, state }),
           kv,
           port: createCryptoPort(),
           wipe: pendingWipe,
@@ -128,17 +128,22 @@ function Session({ engine }: { engine: LiveEngine }) {
   const signInApi = useMemo(() => createApi({ base }), []);
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const update = () => engine.setVisible(document.visibilityState === 'visible');
+    // A read needs a visible tab that has focus, so a thread left open behind another window
+    // does not count.
+    const update = () =>
+      engine.setVisible(document.visibilityState === 'visible' && document.hasFocus());
     const online = () => engine.reconnect();
     document.addEventListener('visibilitychange', update);
     window.addEventListener('pageshow', update);
     window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
     window.addEventListener('online', online);
     update();
     return () => {
       document.removeEventListener('visibilitychange', update);
       window.removeEventListener('pageshow', update);
       window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
       window.removeEventListener('online', online);
     };
   }, [engine]);
@@ -289,6 +294,7 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
                   input={composer}
                   tool={tool}
                   setTool={setTool}
+                  onPresented={(ids) => engine.setPresented(current.id, ids)}
                   pending={
                     contact && (
                       <Pending
@@ -352,6 +358,7 @@ function Pending({
     !incoming;
   const changed = state.held[conversationId] || state.peers[contact.cryptoUserId]?.changed;
   const paused = Boolean(state.pinConflicts[conversationId]);
+  const dropped = paused ? 0 : droppedCount(state.messages, conversationId, engine.now());
   let title = `Verify ${who} first`;
   let body = 'Chatting starts after both of you verify each other.';
   if (paused) {
@@ -379,6 +386,11 @@ function Pending({
         {title}
       </Text>
       <Text style={styles.explanation}>{body}</Text>
+      {dropped > 0 && (
+        <Text role="status" style={styles.explanation}>
+          {droppedSummary(dropped)}
+        </Text>
+      )}
       {paused ? null : contact.state === 'blocked' ? (
         <Button onPress={() => show('details')}>Chat details</Button>
       ) : state.crypto !== 'ready' ? null : incoming ? (

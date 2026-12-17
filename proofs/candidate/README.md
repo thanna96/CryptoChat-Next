@@ -4,6 +4,8 @@
 
 **STOP.** The Matrix Rust crypto WASM binding passed the journey, restart, forced exits and hostile delivery in Chromium and persistent Playwright WebKit. It reproduced the rollback failure seen with Wire and added message key reuse. A restored older sender encrypted different text at a message index it had already used. A restored older receiver showed a message again. The supported API also cannot delete a received message key. After the app deleted its copy, both devices still decrypted the retained ciphertext, including after a restart. Expiry is only partly enforceable with supported means. By the [M1 stop rule](../../docs/m1-review.md#first-beta-decision--16-december-2026-utc), do not integrate this candidate.
 
+The findings below stand as recorded. The [follow-up in the live build](#follow-up-in-the-live-build--16-december-2026-utc) answers them with the same SDK: message keys are now deleted after use, and a restored copy is refused before it can send or read. It lists what stays exposed.
+
 Each synthetic person has exactly one installation: one persistent browser profile with the SDK's IndexedDB store. Identifiers use `example.invalid`. No account, homeserver, credential or hosted service is involved.
 
 ## Reproduce
@@ -87,6 +89,50 @@ The public `OlmMachine` methods with deletion-like names are `clearRoomPendingKe
 - **Reset.** Clearing every IndexedDB database for the origin from a page that had not opened the SDK removed the app database and both SDK databases. The ciphertext then failed with `MissingRoomKey`. The reopened installation had no cross-signing keys, so contacts would need to verify again. In both engines no marker was found in Bob's closed profile afterward.
 
 An app can delete its own text, rotate the sender's session per message or per deadline and refuse to display an expired message. It cannot delete a received session or message key short of discarding the whole identity and every conversation. A Megolm session key decrypts every later index in that session. Every retained copy of the ciphertext remains readable on both devices for as long as each keeps its store. This includes the relay's copy, backups, a restored snapshot and any captured traffic. Expiry would need a delivery authority that is the only holder of ciphertext, deletes it at the deadline from every live store, replica, log and backup and never serves it again after a restore. It would also need the browser to discard deleted records promptly. Even then, an operator or network copy outlives the deadline. Stock Synapse retention [already failed](../../docs/messaging-stacks.md#the-decision-that-rules-out-stock-retention). This candidate is **partly enforceable** with supported means and fails the stop rule.
+
+## Follow-up in the live build · 16 December 2026 UTC
+
+The live build's [crypto adapter](../../apps/client/src/platform/crypto.md) still uses Matrix Rust crypto WASM 18.9.2 and only its public API. It no longer uses Megolm. Each message is encrypted for the contact's one verified device with the SDK's `Device.encryptToDeviceEvent` (Olm) and decrypted with `receiveSyncChangesMsc4186` under `TrustRequirement.CrossSigned`. The encrypted payload binds the conversation and message ID. No protocol was added and nothing falls back to readable text.
+
+### Received message keys · fixed for handled messages
+
+Olm deletes a message key as it decrypts. In both engines a copy of Bob's profile with the adapter's own record removed, reopened in a fresh browser, still refused retained ciphertext he had already decrypted, so the SDK, not the app, refuses it. With the record in place a handled envelope stays refused after a reload. The sender cannot decrypt its own ciphertext. A one-off Node.js run against the same SDK package, not part of the committed checks, also saw the SDK refuse a replayed first message sent with a one-time key and with a fallback key. Retained copies of handled messages are no longer readable by either installation.
+
+Remaining exposure:
+
+- Ciphertext not yet decrypted stays readable to the recipient's store, including a message that expired undelivered. Deleting it on time on the service still matters.
+- A crash after the SDK decrypted a message but before the app stored the text loses that message on the recipient. Olm cannot decrypt it again, so the interface shows it as unreadable. With Megolm it was readable again.
+- A service that delivers ciphertext under another message ID or conversation consumes the key. The message is refused and never shown under the wrong ID, but it is lost.
+- Old ratchet state may remain in browser files after it changes. Marker scans like the ones above were not repeated for Olm.
+
+### Older profile restored · mitigated
+
+Neither the SDK nor anything in the same profile can tell a restored copy from the original. The live build adds a check outside it. The adapter and the app each keep a counter that rises with every change. The client reports both, with a fresh run ID per page load, on every call to the local service. A new run reporting a lower counter is a restored copy. The service retires that installation as if it was replaced, ends its long poll, drops its undelivered envelopes and resets its contacts' verification. The adapter waits for this check before the SDK loads.
+
+The adapter also records each Olm position it sent and received, read from the wire format. That catches a restore of only the SDK databases, which Playwright WebKit's per-database SQLite files make practical.
+
+| Check on this Mac                                                                 | Chromium | Playwright WebKit |
+| --------------------------------------------------------------------------------- | -------- | ----------------- |
+| Full receiver restore refused before the SDK sends anything                       | Pass     | Pass              |
+| Full sender restore refused before the SDK sends anything                         | Pass     | Pass              |
+| Sender SDK databases restored: reused chain index refused, nothing leaves         | Pass     | Pass              |
+| Receiver SDK databases restored: handled message refused                          | Pass     | Pass              |
+| Through the service: old copies of both profiles retired, current long poll ended | Pass     | Pass              |
+| Through the interface: restored profile wiped and returned to sign-in             | Pass     | Pass              |
+
+The first four rows are in `node apps/client/scripts/crypto-check.mjs chromium|webkit` (90 checks each). The fifth is in `node scripts/live-check.mjs chromium|webkit` (57 checks each). The last is `tests/live/rollback.live.ts`. Without the check the same copies behaved as found above: the older receiver read a message handled after the copy was taken, and the older sender encrypted at a chain index it had already used.
+
+Remaining exposure:
+
+- A copy run outside this client can still decrypt any message it had not yet decrypted when the copy was taken.
+- Detection is only as fresh as the last report. A change made offline and restored before the next report is caught only if the SDK databases alone were restored.
+- A restored profile with no counter advance since its last report is not detected. It holds nothing newer than the service saw, so it cannot reuse a reported position.
+- A restored copy shows its stored conversation until the service answers. It receives nothing new.
+- The service is trusted to keep the counters. A service that forgets or lies about them disables the check.
+
+Desktop Safari and native bindings were not run. Physical iPhone tests are out of scope.
+
+On 17 December 2026 the owner [accepted](../../docs/decisions.md#trade-offs-in-the-answers-to-6--17-december-2026-utc) the trade-offs above: Olm per message, a message lost if the browser stops between decrypting and saving it, retirement of a restored profile, detection only as fresh as the last report, and undelivered Megolm messages from earlier builds shown as unreadable. Accepting them proves nothing. The exposures listed here remain.
 
 ## What this shows and does not show
 

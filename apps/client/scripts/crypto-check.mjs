@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -20,6 +20,7 @@ import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, webkit } from '@playwright/test';
 import { createRelay } from '../../../proofs/verification/relay.mjs';
+import { olmContent, olmPosition } from '../src/platform/crypto/helpers.ts';
 import { vendorCrypto } from './vendor-crypto.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,7 @@ if (!engines[engineName]) {
 
 const ALICE = '@alice:example.invalid';
 const BOB = '@bob:example.invalid';
+const CAROL = '@carol:example.invalid';
 const ROOM = '!synthetic-conversation:example.invalid';
 const MARKER = 'synthetic-marker-' + randomUUID().slice(0, 8);
 const lines = [
@@ -64,9 +66,30 @@ const types = {
 const relay = createRelay();
 const traffic = [];
 
+// Devices whose cross-signing uploads the relay drops, as a service listing a device that the
+// account's identity never signed.
+const unsignedDevices = new Set();
+// Key claims the relay fails, as an interrupted Olm session setup.
+let failClaims = 0;
+// Cross-signing identities uploaded by Alice's and Bob's own installations.
+const identityUploads = () =>
+  traffic.filter(
+    (t) =>
+      t.kind === 'signing_keys_upload' &&
+      [ALICE, BOB].includes(t.user) &&
+      !unsignedDevices.has(t.device),
+  ).length;
+
 function relayRequest({ user, device, kind, body, route }) {
   const sender = { user, device };
-  traffic.push({ user, kind, text: JSON.stringify(body) });
+  traffic.push({ user, device, kind, text: JSON.stringify(body) });
+  if (unsignedDevices.has(device) && ['signing_keys_upload', 'signatures_upload'].includes(kind)) {
+    return {};
+  }
+  if (kind === 'keys_claim' && failClaims > 0) {
+    failClaims -= 1;
+    throw new Error('Synthetic claim failure');
+  }
   switch (kind) {
     case 'keys_upload':
       return relay.keysUpload(sender, body);
@@ -93,6 +116,18 @@ function relaySync({ user, device }) {
     oneTimeKeyCounts: { signed_curve25519: oneTimeKeyCount },
     unusedFallbackKeyTypes: ['signed_curve25519'],
   };
+}
+
+// Stands in for the service's rollback check: the highest crypto counter per store. A lower
+// value at open is a restored older copy. See `stateHeader` in packages/contracts/src/live.ts.
+const highs = new Map();
+const stateLog = [];
+function stateCheck({ store, generation, open }) {
+  const high = highs.get(store) ?? 0;
+  stateLog.push({ store, generation, open });
+  if (open && generation < high) return { ok: false };
+  highs.set(store, Math.max(high, generation));
+  return { ok: true };
 }
 
 // -- Server ----------------------------------------------------------------------------------
@@ -136,7 +171,12 @@ async function startServer(exportDir) {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
         const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        const result = path === '/__relay/sync' ? relaySync(payload) : relayRequest(payload);
+        const result =
+          path === '/__relay/sync'
+            ? relaySync(payload)
+            : path === '/__relay/state'
+              ? stateCheck(payload)
+              : relayRequest(payload);
         return response
           .writeHead(200, { 'Content-Type': 'application/json' })
           .end(JSON.stringify(result ?? {}));
@@ -245,8 +285,8 @@ async function main() {
     const engine = engines[engineName];
     const page = exportMode ? '/crypto-check-probe' : '/';
 
-    async function profile(label) {
-      const context = await engine.launchPersistentContext(join(work, label), { headless: true });
+    async function profile(label, dir = label) {
+      const context = await engine.launchPersistentContext(join(work, dir), { headless: true });
       contexts.push(context);
       await context.route('**/*', (route) =>
         new URL(route.request().url()).origin === server.origin ? route.continue() : route.abort(),
@@ -269,6 +309,22 @@ async function main() {
       };
       person.call = (method, ...args) =>
         tab.evaluate(([m, a]) => window.harness[m](...a), [method, args]);
+      person.dir = join(work, dir);
+      person.closeProfile = () => context.close();
+      return person;
+    }
+
+    // Copies a closed profile directory, as a backup tool or a person copying files would.
+    const copyProfile = async (from, to) => {
+      await rm(join(work, to), { recursive: true, force: true });
+      await cp(join(work, from), join(work, to), { recursive: true });
+    };
+    // Closes a person's browser and opens it again from a profile directory.
+    async function reopen(person, dir) {
+      await person.closeProfile();
+      const next = await profile(person.label, dir);
+      Object.assign(person, next);
+      await person.load();
       return person;
     }
 
@@ -328,18 +384,203 @@ async function main() {
 
     async function exchange(label, from, fromUser, to, toUser) {
       const text = longText(fromUser) + '\n' + label;
-      const sent = await from.call('encrypt', ROOM, toUser, text);
+      const messageId = randomUUID();
+      const sent = await from.call('encrypt', ROOM, toUser, text, messageId);
       if (!('ok' in sent)) return { error: sent };
-      const item = envelope(fromUser, sent.ok);
-      // Before syncing, the room key may still be on its way.
-      const early = await to.call('decrypt', item);
+      const item = envelope(fromUser, sent.ok, messageId);
       await settle();
       const got = await to.call('decrypt', item);
-      return { text, got: got.ok, envelope: item, early, error: got.ok ? undefined : got };
+      return { text, got: got.ok, envelope: item, error: got.ok ? undefined : got };
     }
+    const positionOf = (content) =>
+      Object.values(olmContent(content).ciphertext).map((m) => olmPosition(m))[0];
 
     const stores = { alice: 'alice-' + randomUUID(), bob: 'bob-' + randomUUID() };
     const ids = { alice: 'ALICEDEV', bob: 'BOBDEV' };
+
+    // 8b. Restored copies of closed profiles. A full copy holds every database of the origin, as
+    // copying the profile folder does. A partial restore puts back only the SDK's two databases,
+    // as a tool restoring single files could in WebKit, where each database is its own file.
+    async function restores() {
+      const dirs = { alice: 'alice', bob: 'bob' };
+      const user = { alice: ALICE, bob: BOB };
+      const openAs = (person, who, options = {}) =>
+        person.call('open', {
+          userId: user[who],
+          deviceId: ids[who],
+          storeName: stores[who],
+          ...options,
+        });
+      const sdkDatabases = (who) => [
+        stores[who] + '::matrix-sdk-crypto',
+        stores[who] + '::matrix-sdk-crypto-meta',
+      ];
+      const sentBy = (who) => traffic.filter((t) => t.user === user[who]).length;
+      // Closes the person's browser, copies the folder, and opens the person again from `dir`.
+      async function swap(person, who, copyTo, dir = dirs[who]) {
+        await person.call('close');
+        await person.closeProfile();
+        if (copyTo) await copyProfile(dirs[who], copyTo);
+        dirs[who] = dir;
+        await reopen(person, dir);
+      }
+      async function side(who, dir) {
+        const person = await profile(who + '-' + dir, dir);
+        await person.load();
+        return person;
+      }
+
+      // A. Retained ciphertext. A copy of Bob with the adapter's guard removed shows the SDK's
+      // own verdict on a message Bob already handled.
+      const kept = await exchange('retained', alice, ALICE, bob, BOB);
+      check('the retained message was read once', kept.got === kept.text, json(kept.error));
+      await swap(bob, 'bob', 'bob-guardless');
+      await openAs(bob, 'bob');
+      {
+        const copy = await side('bob', 'bob-guardless');
+        await copy.call('deleteDatabase', stores.bob + '::cryptochat-guard');
+        const opened = await openAs(copy, 'bob', { check: false });
+        const sdk = await copy.call('decrypt', kept.envelope);
+        check(
+          'retained ciphertext: the SDK itself refuses a message it already decrypted',
+          opened.ok && sdk.error === 'undecryptable' && !sdk.ok,
+          json([opened, sdk]),
+        );
+        await copy.closeProfile();
+      }
+
+      // B. Full restore of the receiver.
+      await swap(bob, 'bob', 'bob-before');
+      check('Bob reopens with the service check', (await openAs(bob, 'bob')).ok);
+      const later = await exchange('after the copy', alice, ALICE, bob, BOB);
+      check('Bob read a message after the copy', later.got === later.text, json(later.error));
+      await swap(bob, 'bob', 'bob-now', 'bob-before');
+      const before = sentBy('bob');
+      const refused = await openAs(bob, 'bob');
+      check(
+        'full restore of the receiver: the older copy is refused before the SDK sends anything',
+        refused.error === 'state_rolled_back' && sentBy('bob') === before,
+        json(refused),
+      );
+      {
+        const opened = await openAs(bob, 'bob', { check: false });
+        const reread = await bob.call('decrypt', later.envelope);
+        check(
+          'remaining exposure: run without the check, the older copy reads a message handled after it was taken',
+          opened.ok && reread.ok === later.text,
+          json(reread.error),
+        );
+        const earlier = await bob.call('decrypt', kept.envelope);
+        check(
+          'the older copy still cannot read a message handled before it was taken',
+          earlier.error === 'undecryptable' && !earlier.ok,
+          json(earlier),
+        );
+      }
+      await swap(bob, 'bob', null, 'bob-now');
+      check('the current copy of Bob opens with the check', (await openAs(bob, 'bob')).ok);
+
+      // C. Full restore of the sender.
+      await swap(alice, 'alice', 'alice-before');
+      check('Alice reopens with the service check', (await openAs(alice, 'alice')).ok);
+      const sent = await exchange('sent after the copy', alice, ALICE, bob, BOB);
+      check('Bob read Alice’s message', sent.got === sent.text, json(sent.error));
+      const used = positionOf(sent.envelope.ciphertext);
+      await swap(alice, 'alice', 'alice-now', 'alice-before');
+      const quiet = sentBy('alice');
+      const stopped = await openAs(alice, 'alice');
+      check(
+        'full restore of the sender: the older copy is refused before the SDK sends anything',
+        stopped.error === 'state_rolled_back' && sentBy('alice') === quiet,
+        json(stopped),
+      );
+      {
+        await openAs(alice, 'alice', { check: false });
+        const again = await alice.call('encrypt', ROOM, BOB, 'synthetic other text', randomUUID());
+        const position = again.ok && positionOf(again.ok);
+        check(
+          'what the check prevents: run without it, the older copy encrypts at a used chain index',
+          position && position.ratchetKey === used.ratchetKey && position.index === used.index,
+          json([position, used]),
+        );
+      }
+      await swap(alice, 'alice', null, 'alice-now');
+      check('the current copy of Alice opens with the check', (await openAs(alice, 'alice')).ok);
+
+      // D. Partial restore of the sender's SDK databases, in a copy of Alice's profile.
+      await swap(alice, 'alice', 'alice-partial');
+      {
+        const copy = await side('alice', 'alice-partial');
+        const saved = await copy.call('snapshot', sdkDatabases('alice'), 'sdk');
+        await openAs(copy, 'alice', { check: false });
+        const first = await copy.call('encrypt', ROOM, BOB, 'synthetic first text', randomUUID());
+        await copy.load();
+        const put = await copy.call('restore', 'sdk');
+        const opened = await openAs(copy, 'alice', { check: false });
+        const mark = traffic.length;
+        const reuse = await copy.call('encrypt', ROOM, BOB, 'synthetic second text', randomUUID());
+        const after = await copy.call('encrypt', ROOM, BOB, 'synthetic third text', randomUUID());
+        check(
+          'partial restore of the sender: the guard refuses the reused chain index before anything leaves',
+          saved.ok > 0 &&
+            first.ok &&
+            put.ok?.length === 2 &&
+            opened.ok &&
+            reuse.error === 'rolled_back' &&
+            !reuse.ok &&
+            !traffic.slice(mark).some((t) => t.kind === 'to_device'),
+          json([saved, put, opened, reuse]),
+        );
+        check(
+          'the rolled back session refuses every later call',
+          after.error === 'rolled_back',
+          json(after),
+        );
+        await copy.closeProfile();
+      }
+      await openAs(alice, 'alice');
+
+      // E. Partial restore of the receiver's SDK databases, in a copy of Bob's profile.
+      await swap(bob, 'bob', 'bob-partial');
+      await bob.call('close');
+      await bob.closeProfile();
+      {
+        const copy = await side('bob', 'bob-partial');
+        await copy.call('snapshot', sdkDatabases('bob'), 'sdk');
+        await openAs(copy, 'bob', { check: false });
+        const text = 'synthetic text for the partial restore';
+        const id = randomUUID();
+        const out = await alice.call('encrypt', ROOM, BOB, text, id);
+        const item = envelope(ALICE, out.ok, id);
+        const read = await copy.call('decrypt', item);
+        await copy.load();
+        await copy.call('restore', 'sdk');
+        await openAs(copy, 'bob', { check: false });
+        const same = await copy.call('decrypt', item);
+        const renamed = await copy.call('decrypt', envelope(ALICE, out.ok));
+        check(
+          'partial restore of the receiver: the guard refuses a handled message again',
+          read.ok === text &&
+            same.error === 'undecryptable' &&
+            renamed.error === 'replayed' &&
+            !same.ok &&
+            !renamed.ok,
+          json([read.error, same, renamed]),
+        );
+        await copy.load();
+        await copy.call('deleteDatabase', stores.bob + '::cryptochat-guard');
+        await openAs(copy, 'bob', { check: false });
+        const bare = await copy.call('decrypt', item);
+        check(
+          'without the guard, the restored SDK databases read the handled message again',
+          bare.ok === text,
+          json(bare.error),
+        );
+        await copy.closeProfile();
+      }
+      await reopen(bob, dirs.bob);
+      check('Bob opens again after the partial restore checks', (await openAs(bob, 'bob')).ok);
+    }
 
     // 1. Open and key upload.
     relay.register(ALICE, ids.alice);
@@ -373,10 +614,16 @@ async function main() {
     );
 
     // 2. Refusal before verification.
-    const early = await alice.call('encrypt', ROOM, BOB, 'synthetic text before verification');
+    const early = await alice.call(
+      'encrypt',
+      ROOM,
+      BOB,
+      'synthetic text before verification',
+      randomUUID(),
+    );
     check('encrypt is refused before verification', early.error === 'not_verified', json(early));
     check(
-      'no room key was shared before verification',
+      'nothing encrypted left before verification',
       !traffic.some((t) => t.kind === 'to_device' && t.text.includes('m.room.encrypted')),
     );
 
@@ -436,7 +683,13 @@ async function main() {
         peers.every((p) => p.ok && !p.ok.verified),
         json(peers),
       );
-      const refused = await bob.call('encrypt', ROOM, ALICE, 'synthetic text after cancel');
+      const refused = await bob.call(
+        'encrypt',
+        ROOM,
+        ALICE,
+        'synthetic text after cancel',
+        randomUUID(),
+      );
       check('encrypt is still refused', refused.error === 'not_verified', json(refused));
     }
 
@@ -486,12 +739,20 @@ async function main() {
     await verify(alice, ALICE, bob, BOB, 'verification');
 
     // 6. Encrypt and decrypt both ways.
+    const uses = (who) => ({
+      claims: traffic.filter((t) => t.user === who && t.kind === 'keys_claim').length,
+      toDevice: traffic.filter((t) => t.user === who && t.kind === 'to_device').length,
+    });
+    const usedBefore = { alice: uses(ALICE), bob: uses(BOB) };
+    const usedSince = (who, key) => {
+      const now = uses(who);
+      return {
+        claims: now.claims - usedBefore[key].claims,
+        toDevice: now.toDevice - usedBefore[key].toDevice,
+      };
+    };
     const toBob = await exchange('first', alice, ALICE, bob, BOB);
-    check(
-      'a message whose room key has not arrived is refused as missing_key',
-      toBob.early?.error === 'missing_key',
-      json(toBob.early),
-    );
+    const firstUse = usedSince(ALICE, 'alice');
     check(
       'Bob decrypts Alice’s long multiline Unicode text exactly',
       toBob.got === toBob.text,
@@ -509,52 +770,191 @@ async function main() {
         !json(toBob.envelope?.ciphertext).includes(MARKER),
     );
     check(
-      'the ciphertext is a Megolm event content',
-      toBob.envelope?.ciphertext?.algorithm === 'm.megolm.v1.aes-sha2',
+      'the ciphertext is Olm content for Bob’s one installation, not a Megolm room event',
+      toBob.envelope?.ciphertext?.algorithm === 'm.olm.v1.curve25519-aes-sha2' &&
+        Object.keys(toBob.envelope.ciphertext.ciphertext).length === 1,
+      json(Object.keys(toBob.envelope?.ciphertext ?? {})),
+    );
+    const replyUse = usedSince(BOB, 'bob');
+    for (let i = 0; i < 10; i += 1) {
+      await exchange('ordinary ' + i, alice, ALICE, bob, BOB);
+      await exchange('ordinary reply ' + i, bob, BOB, alice, ALICE);
+    }
+    const conversationUse = { alice: usedSince(ALICE, 'alice'), bob: usedSince(BOB, 'bob') };
+    console.log('limits: ' + json({ firstUse, replyUse, conversationUse }));
+    check(
+      'a first message claims one key and sends no to-device event',
+      firstUse.claims === 1 && firstUse.toDevice === 0,
+      json(firstUse),
+    );
+    check(
+      'the reply and 20 more messages claim no key and send no to-device event',
+      replyUse.claims === 0 &&
+        conversationUse.alice.claims === 1 &&
+        conversationUse.bob.claims === 0 &&
+        conversationUse.alice.toDevice === 0 &&
+        conversationUse.bob.toDevice === 0,
+      json({ replyUse, conversationUse }),
+    );
+    check(
+      'no room key or other encrypted to-device event was sent',
+      !traffic.some((t) => t.kind === 'to_device' && t.text.includes('m.olm.v1')),
+      json(traffic.filter((t) => t.kind === 'to_device').map((t) => t.text.slice(0, 80))),
     );
 
-    // 7. Tampering, forgery and replay.
+    // 7. Tampering, forgery, binding and replay.
     {
       const original = toBob.envelope;
-      const flip = (cipher) => {
-        const at = Math.floor(cipher.length / 2);
-        return cipher.slice(0, at) + (cipher[at] === 'A' ? 'B' : 'A') + cipher.slice(at + 1);
+      const flip = (content) => {
+        const [recipient, message] = Object.entries(content.ciphertext)[0];
+        const body = message.body;
+        const at = Math.floor(body.length / 2);
+        const changed = body.slice(0, at) + (body[at] === 'A' ? 'B' : 'A') + body.slice(at + 1);
+        return { ...content, ciphertext: { [recipient]: { ...message, body: changed } } };
       };
       // A fresh message, altered before Bob ever sees the genuine one: the SDK's own verdict.
       const text = 'synthetic text that will be altered';
-      const sent = await alice.call('encrypt', ROOM, BOB, text);
-      await settle();
-      const tampered = await bob.call(
-        'decrypt',
-        envelope(ALICE, { ...sent.ok, ciphertext: flip(sent.ok.ciphertext) }),
-      );
+      const id = randomUUID();
+      const sent = await alice.call('encrypt', ROOM, BOB, text, id);
+      const tampered = await bob.call('decrypt', envelope(ALICE, flip(sent.ok), id));
       check('altered ciphertext is rejected', tampered.error === 'undecryptable', json(tampered));
-      const genuine = await bob.call('decrypt', envelope(ALICE, sent.ok));
+      const genuine = await bob.call('decrypt', envelope(ALICE, sent.ok, id));
       check(
         'the genuine message still decrypts after the altered copy',
         genuine.ok === text,
         json(genuine.error),
       );
-      const late = await bob.call(
-        'decrypt',
-        envelope(ALICE, {
-          ...original.ciphertext,
-          ciphertext: flip(original.ciphertext.ciphertext),
-        }),
-      );
-      check(
-        'an altered copy of an accepted message is refused',
-        late.error && !late.ok,
-        json(late),
-      );
       check('the rejection carries no text', !json(tampered).includes(MARKER));
       const forged = await bob.call('decrypt', { ...envelope(BOB, original.ciphertext) });
-      check('a forged sender is rejected', forged.error && !forged.ok, json(forged));
+      check('a forged sender is rejected', forged.error === 'undecryptable', json(forged));
+      // A third verified contact. A message from Alice delivered inside Carol's conversation.
+      const carol = await profile('carol');
+      await carol.load();
+      people.push(carol);
+      relay.register(CAROL, 'CAROLDEV');
+      const openC = await carol.call('open', {
+        userId: CAROL,
+        deviceId: 'CAROLDEV',
+        storeName: 'carol-' + randomUUID(),
+      });
+      check('a third person opens a store', openC.ok, json(openC));
+      await settle();
+      await verify(bob, BOB, carol, CAROL, 'third contact');
+      const crossId = randomUUID();
+      const crossText = 'synthetic text sent to Bob by Alice';
+      const cross = await alice.call('encrypt', ROOM, BOB, crossText, crossId);
+      const asCarol = await bob.call('decrypt', {
+        ...envelope(CAROL, cross.ok, crossId),
+        roomId: '!carol-conversation:example.invalid',
+      });
+      check(
+        'a verified contact’s message delivered in another verified contact’s conversation is refused',
+        asCarol.error === 'undecryptable' && !asCarol.ok,
+        json(asCarol),
+      );
+      const asAlice = await bob.call('decrypt', envelope(ALICE, cross.ok, crossId));
+      check(
+        'the refusal cost no key: the same message still decrypts in its own conversation',
+        asAlice.ok === crossText,
+        json(asAlice),
+      );
+      // Bob has no Olm session with Carol yet. A failed session setup refuses, sends nothing
+      // and leaves nothing readable, and the next attempt sets the session up.
+      failClaims = 1;
+      const quiet = traffic.filter((t) => t.user === BOB && t.kind === 'to_device').length;
+      const setupText = 'synthetic text while the session setup fails';
+      const failedSetup = await bob.call('encrypt', ROOM, CAROL, setupText, randomUUID());
+      check(
+        'a failed Olm session setup refuses with no ciphertext and no text',
+        !('ok' in failedSetup) && !json(failedSetup).includes('synthetic') && failClaims === 0,
+        json(failedSetup),
+      );
+      check(
+        'nothing left Bob and no readable text reached the relay',
+        traffic.filter((t) => t.user === BOB && t.kind === 'to_device').length === quiet &&
+          !traffic.some((t) => t.text.includes(setupText)),
+      );
+      const setupId = randomUUID();
+      const retried = await bob.call('encrypt', ROOM, CAROL, setupText, setupId);
+      const readByCarol = await carol.call('decrypt', envelope(BOB, retried.ok, setupId));
+      check(
+        'the next attempt sets the session up and Carol reads it',
+        readByCarol.ok === setupText,
+        json([retried.error, readByCarol.error]),
+      );
+      people.splice(people.indexOf(carol), 1);
+      retired.push({ user: CAROL, device: 'CAROLDEV' });
+      await carol.closeProfile();
+
+      // A device the service lists under Bob that Bob's identity never signed.
+      const extra = await profile('bob-extra');
+      await extra.load();
+      unsignedDevices.add('BOBEXTRA');
+      relay.register(BOB, 'BOBEXTRA');
+      await extra.call('open', {
+        userId: BOB,
+        deviceId: 'BOBEXTRA',
+        storeName: 'bob-extra-' + randomUUID(),
+      });
+      const claimsBefore = traffic.filter((t) => t.kind === 'keys_claim').length;
+      const toDeviceBefore = traffic.filter((t) => t.kind === 'to_device').length;
+      const listed = await alice.call(
+        'encrypt',
+        ROOM,
+        BOB,
+        'synthetic text with an extra device',
+        randomUUID(),
+      );
+      check(
+        'two listed devices, one never signed by the identity: encrypt is refused',
+        listed.error === 'unsigned_device' && !json(listed).includes('synthetic text'),
+        json(listed),
+      );
+      check(
+        'the refusal claimed no key and sent nothing',
+        traffic.filter((t) => t.kind === 'keys_claim').length === claimsBefore &&
+          traffic.filter((t) => t.kind === 'to_device').length === toDeviceBefore,
+      );
+      relay.remove(BOB, 'BOBEXTRA');
+      retired.push({ user: BOB, device: 'BOBEXTRA' });
+      await extra.closeProfile();
+      await settle();
+      const restoredOne = await exchange('after the extra device left', alice, ALICE, bob, BOB);
+      check(
+        'once the service lists one device again, messages flow',
+        restoredOne.got === restoredOne.text,
+        json(restoredOne.error),
+      );
+      // Binding: the payload names its conversation and message ID inside the encryption.
+      const boundId = randomUUID();
+      const bound = await alice.call('encrypt', ROOM, BOB, 'synthetic bound text', boundId);
+      const moved = await bob.call('decrypt', {
+        ...envelope(ALICE, bound.ok, boundId),
+        roomId: '!another-conversation:example.invalid',
+      });
+      check(
+        'a ciphertext delivered under another conversation is not shown',
+        moved.error === 'undecryptable' && !moved.ok,
+        json(moved),
+      );
+      const renamed = await alice.call(
+        'encrypt',
+        ROOM,
+        BOB,
+        'synthetic renamed text',
+        randomUUID(),
+      );
+      const relabelled = await bob.call('decrypt', envelope(ALICE, renamed.ok, randomUUID()));
+      check(
+        'a ciphertext delivered under another message ID is not shown',
+        relabelled.error === 'undecryptable' && !relabelled.ok,
+        json(relabelled),
+      );
       const again = await bob.call('decrypt', original);
       check(
-        'the same envelope again decrypts to the same text',
-        again.ok === toBob.text,
-        json(again.error),
+        'the same envelope again is refused: the SDK deleted its key on the first decryption',
+        again.error === 'undecryptable' && !again.ok,
+        json(again),
       );
       const replay = await bob.call('decrypt', envelope(ALICE, original.ciphertext));
       check(
@@ -562,11 +962,22 @@ async function main() {
         replay.error === 'replayed',
         json(replay),
       );
+      const own = await alice.call('decrypt', envelope(BOB, original.ciphertext));
+      check(
+        'the sender cannot decrypt its own ciphertext',
+        own.error === 'undecryptable' && !own.ok,
+        json(own),
+      );
       const garbage = await bob.call(
         'decrypt',
-        envelope(ALICE, { algorithm: 'm.megolm.v1.aes-sha2' }),
+        envelope(ALICE, { algorithm: 'm.olm.v1.curve25519-aes-sha2' }),
       );
       check('malformed ciphertext is rejected', garbage.error === 'undecryptable', json(garbage));
+      const megolm = await bob.call(
+        'decrypt',
+        envelope(ALICE, { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'AwgA', session_id: 'S' }),
+      );
+      check('Megolm content is no longer accepted', megolm.error === 'undecryptable', json(megolm));
     }
 
     // 8. Reload and continue.
@@ -581,10 +992,7 @@ async function main() {
         reopened.every((r) => r.ok),
         json(reopened),
       );
-      check(
-        'reopening uploads no new cross-signing identity',
-        traffic.filter((t) => t.kind === 'signing_keys_upload').length === 2,
-      );
+      check('reopening uploads no new cross-signing identity', identityUploads() === 2);
       await settle();
       const peers = [await alice.call('peer', BOB), await bob.call('peer', ALICE)];
       check(
@@ -601,13 +1009,16 @@ async function main() {
       );
       const old = await bob.call('decrypt', toBob.envelope);
       check(
-        'an earlier envelope still decrypts after the reload',
-        old.ok === toBob.text,
-        json(old.error),
+        'a handled envelope stays unreadable after the reload',
+        old.error === 'undecryptable' && !old.ok,
+        json(old),
       );
       const replay = await bob.call('decrypt', envelope(ALICE, toBob.envelope.ciphertext));
-      check('the replay record survives the reload', replay.error === 'replayed', json(replay));
+      check('the guard record survives the reload', replay.error === 'replayed', json(replay));
     }
+
+    // 8b. Forward secrecy and restored profiles.
+    await restores();
 
     // 9. Identity change: Bob enrolls a new installation.
     {
@@ -632,15 +1043,30 @@ async function main() {
       });
       check(
         'Bob’s new installation opens with a new identity',
-        opened.ok && traffic.filter((t) => t.kind === 'signing_keys_upload').length === 3,
+        opened.ok && identityUploads() === 3,
         json(opened),
       );
       // Alice has not synced since. Encrypting must still notice the new identity.
-      const beforeSync = await alice.call('encrypt', ROOM, BOB, 'synthetic text before a sync');
+      const aliceTraffic = () =>
+        traffic.filter((t) => t.user === ALICE && ['to_device', 'keys_claim'].includes(t.kind))
+          .length;
+      const quietBefore = aliceTraffic();
+      const beforeSync = await alice.call(
+        'encrypt',
+        ROOM,
+        BOB,
+        'synthetic text before a sync',
+        randomUUID(),
+      );
       check(
         'encrypt right after the contact replaced, before any sync, is refused',
         beforeSync.error === 'changed' && !json(beforeSync).includes('synthetic text'),
         json(beforeSync),
+      );
+      check(
+        'no ciphertext left Alice for the replaced device',
+        aliceTraffic() === quietBefore,
+        json(traffic.slice(-3)),
       );
       const remaining = await bob.call('databases');
       check(
@@ -655,7 +1081,13 @@ async function main() {
         changed.ok?.known && !changed.ok.verified && changed.ok.changed,
         json(changed),
       );
-      const held = await alice.call('encrypt', ROOM, BOB, 'synthetic text for a changed identity');
+      const held = await alice.call(
+        'encrypt',
+        ROOM,
+        BOB,
+        'synthetic text for a changed identity',
+        randomUUID(),
+      );
       check('encrypt to the changed identity is refused', held.error === 'changed', json(held));
       const fresh = await bob.call('peer', ALICE);
       check(
@@ -674,7 +1106,7 @@ async function main() {
       const lost = await bob.call('decrypt', toBob.envelope);
       check(
         'the new installation cannot read the old history',
-        (lost.error === 'missing_key' || lost.error === 'undecryptable') && !lost.ok,
+        lost.error === 'undecryptable' && !lost.ok,
         json(lost),
       );
     }

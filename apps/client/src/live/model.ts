@@ -15,7 +15,11 @@ import { uuidv7Time } from './uuid.ts';
  * seconds. Times named `…Ms` are milliseconds. Nothing here performs I/O.
  */
 
-export type OwnStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+/**
+ * `dropped`: the service dropped its copy undelivered because the recipient's installation was
+ * replaced or signed out. Final. The sender's copy stays until its deadline and is never resent.
+ */
+export type OwnStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'dropped';
 
 /** Why a message of mine stopped. Each has its own next step for the person. */
 export type SendFailure =
@@ -201,7 +205,14 @@ export function received(envelope: Envelope, text: string | null): LocalMessage 
   };
 }
 
-const rank: Record<OwnStatus, number> = { failed: 0, queued: 0, sent: 1, delivered: 2, read: 3 };
+const rank: Record<OwnStatus, number> = {
+  failed: 0,
+  queued: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+  dropped: 4,
+};
 
 /** Applies a later status without ever moving backwards. */
 export function advanceStatus(current: OwnStatus | undefined, next: OwnStatus): OwnStatus {
@@ -254,6 +265,8 @@ export function applyUpdate(
     next.nextAttemptMs = undefined;
     next.failure = undefined;
     next.stale = undefined;
+    // Encrypted for an installation that is gone: nothing is ever sent again under this ID.
+    if (next.status === 'dropped') next.ciphertext = undefined;
   }
   return isExpired(next, now) ? null : next;
 }
@@ -362,6 +375,35 @@ export function failureForCode(code: string): { failure: SendFailure; stale: boo
   return { failure: 'refused', stale: true };
 }
 
+/**
+ * Shown under a dropped message of mine. True for a replacement and a sign-out alike, and says
+ * nothing a reset verification does not already show. The transcript only shows once both people
+ * verified again, so the next step is a new message.
+ */
+export const droppedText =
+  'Their installation was replaced or signed out before this was delivered, so it was dropped. To send it, write it again as a new message.';
+
+/** Shown while the chat is locked, when some of my messages in it were dropped. */
+export function droppedSummary(count: number): string {
+  const what = count === 1 ? '1 message you sent was' : `${count} messages you sent were`;
+  return `${what} not delivered: their installation was replaced or signed out first.`;
+}
+
+/** My dropped messages in a conversation that are still before their deadline. */
+export function droppedCount(
+  messages: Record<string, LocalMessage>,
+  conversationId: string,
+  now: number,
+): number {
+  return Object.values(messages).filter(
+    (m) =>
+      m.conversationId === conversationId &&
+      m.from === 'me' &&
+      m.status === 'dropped' &&
+      !isExpired(m, now),
+  ).length;
+}
+
 /** What a person can do about a failed message. Never contains message text. */
 export function failureText(failure: SendFailure | undefined): string {
   switch (failure) {
@@ -448,6 +490,7 @@ function delivery(message: LocalMessage): Delivery | undefined {
 function note(message: LocalMessage): string | undefined {
   if (message.from !== 'me') return undefined;
   if (message.status === 'failed') return failureText(message.failure);
+  if (message.status === 'dropped') return droppedText;
   if (message.status === 'queued' && (message.attempts ?? 0) > 0)
     return `Waiting for ${wording.service}. It retries automatically.`;
   return undefined;

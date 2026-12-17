@@ -18,7 +18,7 @@ For the first beta, choose one iPhone or one browser profile. Two people can cha
 
 A sign-in elsewhere must never silently displace the current installation. For the first proof, treat switching as a reset. Explain the loss of history and trust before confirmation. Cancel leaves the original installation unchanged. A successful replacement retires the old installation, starts a fresh identity without history and requires both contacts to verify again. Losing the installation allows recovery of the account name under the same reset rules. The service cannot erase copies already held offline.
 
-**17 December 2026 UTC.** A message still unread when its recipient switches installations cannot be read by the new one, so the service drops it. The owner decided that the sender is told when this happens. Until that is built the message disappears from the sender's conversation without a word.
+**17 December 2026 UTC.** A message still unread when its recipient switches installations cannot be read by the new one, so the service drops it. The owner decided that the sender is told when this happens. The local build shows the sender's copy as not delivered, with the reason, until its usual deadline. It is never sent again by itself.
 
 ## A shared clock for each message
 
@@ -55,6 +55,18 @@ The owner also left two questions until the [#6](https://github.com/thanna96/Cry
 ## Hosting and real mail · 17 December 2026 UTC
 
 The owner asked for a hosted build with real mail soon. Preparing the service to run hosted is now in scope: its configuration, a mail transport, limits that survive a restart and a deployment guide with costs. Choosing a provider, spending, credentials, the deployment itself and who may reach it each still need the owner's approval. Until a deployment is approved, the live build keeps running on one machine with the mail sink and invented people.
+
+## Trade-offs in the answers to #6 · 17 December 2026 UTC
+
+The answers to the two [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) findings, a restored browser profile and received message keys that could not be deleted, came with five trade-offs. The owner accepted all five:
+
+1. Each message is encrypted on its own with Olm for the contact's one verified installation, in place of the shared Megolm session the M1 review assessed. The SDK then deletes each message key once the message is read.
+2. If the browser stops after a message is decrypted but before its text is saved, that message is lost on the recipient's side. It shows as unreadable and cannot be read again.
+3. A browser profile restored from an older copy is retired as if it was replaced. The person signs in again with a fresh identity and no history, and their contacts verify them again.
+4. A restored copy is caught only once it reports to the service. Changes made offline and never reported cannot be checked.
+5. Messages that an earlier build encrypted with Megolm and that were not yet delivered show as unreadable after the upgrade.
+
+These are accepted limits, not security proofs. The [M1 review](m1-review.md) and its remaining exposures still apply.
 
 ## Architecture remains provisional
 

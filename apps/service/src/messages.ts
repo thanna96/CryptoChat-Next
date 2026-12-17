@@ -29,6 +29,7 @@ export type MessageRow = {
   read_at: number | null;
   show_read: boolean;
   cleared: boolean;
+  dropped: boolean;
 };
 
 /** Records are deleted once no copy may outlive them. */
@@ -62,6 +63,7 @@ export function uuid7Seconds(id: string): number | null {
 }
 
 export function statusOf(row: MessageRow): MessageStatus {
+  if (row.dropped) return 'dropped';
   if (row.read_at !== null && row.show_read) return 'read';
   if (row.delivered_at !== null) return 'delivered';
   return 'sent';

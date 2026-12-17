@@ -1,17 +1,18 @@
-import type {
-  Accepted,
-  ApiError,
-  Contact,
-  CryptoRequestKind,
-  Enrollment,
-  EnrollRequest,
-  ErrorCode,
-  InstallationSummary,
-  Me,
-  ReadResult,
-  ReportReason,
-  SignInGrant,
-  SyncResponse,
+import {
+  stateHeader,
+  type Accepted,
+  type ApiError,
+  type Contact,
+  type CryptoRequestKind,
+  type Enrollment,
+  type EnrollRequest,
+  type ErrorCode,
+  type InstallationSummary,
+  type Me,
+  type ReadResult,
+  type ReportReason,
+  type SignInGrant,
+  type SyncResponse,
 } from '@cryptochat/contracts/live';
 import { wording } from './deployment.ts';
 
@@ -45,7 +46,9 @@ export class ApiFailure extends Error {
   get retired() {
     return (
       this.status === 401 &&
-      (this.code === 'installation_retired' || this.code === 'unauthenticated')
+      (this.code === 'installation_retired' ||
+        this.code === 'unauthenticated' ||
+        this.code === 'state_rolled_back')
     );
   }
 }
@@ -55,6 +58,8 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export type ApiOptions = {
   base: string;
   session?: () => string | null;
+  /** The rollback check value, sent with every authenticated call once it is known. */
+  state?: () => string | null;
   fetch?: Fetch;
 };
 
@@ -64,7 +69,12 @@ export function apiBase(configured: string | undefined): string {
   return value.endsWith('/api') ? value : value + '/api';
 }
 
-export function createApi({ base, session, fetch: send = (u, i) => fetch(u, i) }: ApiOptions) {
+export function createApi({
+  base,
+  session,
+  state,
+  fetch: send = (u, i) => fetch(u, i),
+}: ApiOptions) {
   async function call<T>(
     method: string,
     path: string,
@@ -75,6 +85,8 @@ export function createApi({ base, session, fetch: send = (u, i) => fetch(u, i) }
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const token = options.auth === false ? null : session?.();
     if (token) headers.Authorization = 'Bearer ' + token;
+    const reported = token ? state?.() : null;
+    if (reported) headers[stateHeader] = reported;
     let response: Response;
     try {
       response = await send(base + path, {

@@ -17,16 +17,25 @@ export type CryptoRefusal =
   | 'unsigned_device'
   /** Verification needs exactly one device for the contact. */
   | 'device_count'
-  /** The room key has not arrived yet. Keep the envelope and retry after the next sync. */
+  /**
+   * The sender's verified installation keys are not known yet, so the SDK was not asked to
+   * decrypt. Keep the envelope and retry after the next sync.
+   */
   | 'missing_key'
   /** The envelope is malformed, altered, from the wrong sender or from an unverified device. */
   | 'undecryptable'
-  /** The same key material arrived under a different message ID or with different bytes. */
+  /** This Olm message was already decrypted under a different message ID. */
   | 'replayed'
   /** The store is already open in this page, or the session was closed. */
   | 'store_busy'
   /** The store was opened in this page and can only be deleted after a reload. */
-  | 'reload_required';
+  | 'reload_required'
+  /**
+   * The SDK's store is older than the adapter's own records: it was about to repeat a message key
+   * or decrypt a message again. Nothing left the browser. The session is closed for good and the
+   * installation must be replaced.
+   */
+  | 'rolled_back';
 
 /** A refusal by the adapter. `message` never contains readable message text. */
 export class CryptoRefused extends Error {
@@ -51,6 +60,12 @@ export type OpenOptions = {
   /** One persistent store per installation. A replacement uses a new name. */
   storeName: string;
   send: CryptoSend;
+  /**
+   * Called with the store's crypto state counter before the SDK opens the store or sends
+   * anything. Reject to keep the store closed, for example when the service says the counter is
+   * older than one it saw before.
+   */
+  checkState?: (generation: number) => Promise<void>;
 };
 
 export type CryptoPort = {
@@ -107,14 +122,17 @@ export type CryptoSession = {
   /** Calls back for each incoming verification request. Returns an unsubscribe function. */
   onVerification(listener: (verification: Verification) => void): () => void;
   /**
-   * Encrypts text for a verified contact and returns the opaque ciphertext for the service.
-   * Rejects when the contact is unverified or changed.
+   * Encrypts text for a verified contact's single installation and returns the opaque ciphertext
+   * for the service. The ciphertext is bound to `roomId` and `messageId`. Each call advances the
+   * SDK's ratchet, so encrypt a message once and keep the result for every retry. Rejects when the
+   * contact is unverified or changed. `messageId` is required: the adapter refuses a call without
+   * it at run time. The type leaves it optional only so test doubles may wrap `encrypt`.
    */
-  encrypt(roomId: string, peerUserId: string, text: string): Promise<unknown>;
+  encrypt(roomId: string, peerUserId: string, text: string, messageId?: string): Promise<unknown>;
   /**
-   * Decrypts an envelope from a contact. Rejects on tampering, replay or an unknown session.
-   * `messageId` and `acceptedAt` must be the service values so a repeat of the same envelope
-   * is recognized as the same event.
+   * Decrypts an envelope from a contact, once. The SDK deletes the message key as it decrypts, so
+   * a second call for the same ciphertext is refused: store the text before anything else.
+   * Rejects on tampering, a replay or a message bound to another conversation or message ID.
    */
   decrypt(envelope: {
     roomId: string;
@@ -123,5 +141,10 @@ export type CryptoSession = {
     acceptedAt: number;
     ciphertext: unknown;
   }): Promise<string>;
+  /**
+   * The crypto state counter, advanced and committed after every encryption and decryption.
+   * Report it to the service on every call.
+   */
+  generation(): number;
   close(): Promise<void>;
 };

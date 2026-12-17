@@ -28,6 +28,7 @@ import {
 } from './http.ts';
 import { mailPage, sinkMailer, smtpMailer, type Mailer, type SmtpOptions } from './mail.ts';
 import { routes as appRoutes } from './routes.ts';
+import { stateHeader } from '@cryptochat/contracts/live';
 
 export type ServiceOptions = {
   /** `local` (the default) serves loopback only. `hosted` serves one public origin behind TLS. */
@@ -274,6 +275,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     const caller = route.open
       ? (undefined as unknown as Caller)
       : await accounts.authenticate(context, request.headers.authorization);
+    if (!route.open) await accounts.checkState(context, caller, request.headers[stateHeader]);
     const body = method === 'GET' ? {} : await readJson(request);
     const aborted = new AbortController();
     const abort = () => aborted.abort();

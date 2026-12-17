@@ -285,6 +285,14 @@ export async function sendToDevice(
     );
     if (!fresh.rowCount) return;
     const allowed = await reachable(tx, caller.accountId);
+    // A person who blocked the caller gets nothing from them, such as verification prompts.
+    // The caller's answer stays the same, so the block does not show.
+    const blockers = await tx.query<{ peer: string }>(
+      `select case when low = $1 then high else low end as peer from conversations
+       where (low = $1 and high_blocked) or (high = $1 and low_blocked)`,
+      [caller.accountId],
+    );
+    for (const { peer } of blockers.rows) allowed.delete(peer);
     for (const [user, targets] of entries(body.messages)) {
       const account = accountOfUser(user);
       if (!account || !allowed.has(account)) continue;

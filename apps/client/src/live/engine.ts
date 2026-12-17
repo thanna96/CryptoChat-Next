@@ -155,6 +155,8 @@ export class LiveEngine {
   /** Next attempt for pending reads and receipts, in milliseconds. In memory only. */
   private backoff = new Map<string, { at: number; failures: number }>();
   private viewing: string | null = null;
+  /** Messages each mounted thread reports as on screen. Only these can count as read. */
+  private presented = new Map<string, Set<string>>();
   /** Identifiers pinned per conversation. Loaded with the first contact list. */
   private pins: Pins | undefined;
   private pinsLoaded = false;
@@ -753,6 +755,18 @@ export class LiveEngine {
     this.markReads();
   }
 
+  /**
+   * The open thread reports which messages are on screen (see `platform/presence.ts`). Opening a
+   * conversation alone never counts: messages above or below the visible part stay unread until
+   * they are scrolled into view. A thread under a dialog keeps its report, but nothing counts
+   * until the dialog closes, because the conversation is not being viewed meanwhile.
+   */
+  setPresented(conversationId: string, ids: readonly string[]) {
+    if (ids.length) this.presented.set(conversationId, new Set(ids));
+    else this.presented.delete(conversationId);
+    this.markReads();
+  }
+
   setVisible(visible: boolean) {
     this.visible = visible;
     if (visible) {
@@ -764,14 +778,20 @@ export class LiveEngine {
     }
   }
 
-  /** Records the first display of each received message in the visible, active thread. */
+  /**
+   * Records the first presentation of each received message: on screen in the open thread of a
+   * visible, focused tab with no dialog over it.
+   */
   markReads() {
     if (!this.visible || !this.viewing || this.state.phase !== 'ready') return;
+    const presented = this.presented.get(this.viewing);
+    if (!presented) return;
     const now = this.now();
     const deviceNow = Math.floor(this.nowMs() / 1000);
     const newly: LocalMessage[] = [];
     for (const message of Object.values(this.state.messages)) {
-      if (message.conversationId !== this.viewing || !canRecordRead(message, now)) continue;
+      if (message.conversationId !== this.viewing || !presented.has(message.id)) continue;
+      if (!canRecordRead(message, now)) continue;
       newly.push(recordRead(message, deviceNow));
     }
     if (!newly.length) return;

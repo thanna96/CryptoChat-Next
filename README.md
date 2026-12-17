@@ -38,7 +38,7 @@ Open `http://127.0.0.1:4400/` in two separate browser profiles, such as two brow
 
 Signing in from a third profile offers to replace the installation. Replacing retires the old profile, keeps no history and makes contacts verify again. `npm run live:reset` deletes the local data in `.local/`. The [service notes](apps/service/README.md) list the configuration and what the service can see.
 
-**Limits.** Web only. An iPhone build needs a native SDK binding and signing. One machine only, with no hosting or real mail. The [single-candidate proof](proofs/candidate/README.md) found that a restored older browser profile can replay a message and reuse a message key. The SDK cannot delete received keys, so expiry depends on the service deleting ciphertext on time. Message text and keys are stored unencrypted in the browser profile.
+**Limits.** Web only. An iPhone build needs a native SDK binding and signing. One machine only, with no real mail. A hosted mode with real mail is prepared but not deployed: the [hosting guide](docs/hosting.md) lists what the owner must provide and approve. The [single-candidate proof](proofs/candidate/README.md) found that a restored older browser profile can replay a message and reuse a message key. The SDK cannot delete received keys, so expiry depends on the service deleting ciphertext on time. Message text and keys are stored unencrypted in the browser profile.
 
 ## What the beta must prove
 

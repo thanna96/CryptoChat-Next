@@ -1,6 +1,6 @@
 # Local service
 
-The service behind the functioning local build. It runs on one machine only, against a private PostgreSQL cluster, with a development mail sink and invented test people. It is not a hosted service. Its security properties stay unproven until the [M1 review](../../docs/m1-review.md) says otherwise.
+The service behind the functioning local build. By default it runs on one machine only, against a private PostgreSQL cluster, with a development mail sink and invented test people. A hosted mode (`CRYPTOCHAT_DEPLOYMENT=hosted`) is prepared but not deployed: the [hosting guide](../../docs/hosting.md) covers its configuration, mail, deployment, backups and costs. Its security properties stay unproven until the [M1 review](../../docs/m1-review.md) says otherwise.
 
 ## Run
 
@@ -19,22 +19,23 @@ PostgreSQL 16 server binaries are needed. The script looks in `CRYPTOCHAT_PG_BIN
 
 ## Configuration
 
-| Name                          | Meaning                                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------- |
-| `CRYPTOCHAT_PORT`             | Port on 127.0.0.1. Default 4400.                                             |
-| `CRYPTOCHAT_PG_BIN`           | Directory of the PostgreSQL 16 binaries.                                     |
-| `CRYPTOCHAT_MAIL`             | `sink` enables `/dev/mail` and `/dev/mail.json`. The live script sets it.    |
-| `CRYPTOCHAT_CLOCK`            | `adjustable` enables `POST /dev/clock` with `{ "advance": seconds }`.        |
-| `CRYPTOCHAT_CLOCK_OFFSET`     | Seconds added to the service clock at start.                                 |
-| `CRYPTOCHAT_DB_HOST`          | Socket directory, when starting `src/main.ts` directly. The script sets it.  |
-| `CRYPTOCHAT_DB_NAME`          | Database name. Default `cryptochat`.                                         |
-| `CRYPTOCHAT_DB_USER`          | Database role. Default `cryptochat`.                                         |
-| `CRYPTOCHAT_WEB_ROOT`         | Directory of the web export. Default `apps/client/dist/live`.                |
-| `CRYPTOCHAT_RATE_LIMITS`      | Tests only: `relaxed`, or JSON such as `{"code":{"count":50,"seconds":60}}`. |
-| `CRYPTOCHAT_LOCAL_DIR`        | Data directory of `npm run live`. Default `.local` in the checkout.          |
-| `CRYPTOCHAT_EXIT_WITH_PARENT` | `1` stops the service when its stdin closes. The live script sets it.        |
+| Name                          | Meaning                                                                                 |
+| ----------------------------- | --------------------------------------------------------------------------------------- |
+| `CRYPTOCHAT_PORT`             | Port on 127.0.0.1. Default 4400.                                                        |
+| `CRYPTOCHAT_PG_BIN`           | Directory of the PostgreSQL 16 binaries.                                                |
+| `CRYPTOCHAT_MAIL`             | `sink` enables `/dev/mail` and `/dev/mail.json`. The live script sets it.               |
+| `CRYPTOCHAT_CLOCK`            | `adjustable` enables `POST /dev/clock` with `{ "advance": seconds }`.                   |
+| `CRYPTOCHAT_CLOCK_OFFSET`     | Seconds added to the service clock at start.                                            |
+| `CRYPTOCHAT_DB_HOST`          | Socket directory, when starting `src/main.ts` directly. The script sets it.             |
+| `CRYPTOCHAT_DB_NAME`          | Database name. Default `cryptochat`.                                                    |
+| `CRYPTOCHAT_DB_USER`          | Database role. Default `cryptochat`.                                                    |
+| `CRYPTOCHAT_WEB_ROOT`         | Directory of the web export. Default `apps/client/dist/live`.                           |
+| `CRYPTOCHAT_RATE_LIMITS`      | Tests only: `relaxed`, or JSON such as `{"code":{"count":50,"seconds":60}}`.            |
+| `CRYPTOCHAT_LOCAL_DIR`        | Data directory of `npm run live`. Default `.local` in the checkout.                     |
+| `CRYPTOCHAT_EXIT_WITH_PARENT` | `1` stops the service when its stdin closes. The live script sets it.                   |
+| `CRYPTOCHAT_DEPLOYMENT`       | `local` (default). `hosted` is described in the [hosting guide](../../docs/hosting.md). |
 
-The `/dev/*` pages answer only loopback clients. The service listens on 127.0.0.1 only. Development CORS allows `http://localhost:8081` and `http://127.0.0.1:8081` for the Expo dev server, on `/api` only.
+The `/dev/*` pages answer only loopback clients. The local service listens on 127.0.0.1 only and refuses the hosted settings, such as a public origin or SMTP. Development CORS allows `http://localhost:8081` and `http://127.0.0.1:8081` for the Expo dev server, on `/api` only.
 
 ## Data
 
@@ -69,11 +70,11 @@ The person running `npm run live` owns the environment: its data directory, its 
 | Database pool       | 10 connections per service of the cluster's 40. A request waiting over 10 s fails.               |
 | Statements          | 30 s per statement and 60 s idle in a transaction, set in the cluster.                           |
 | Mail page           | The newest 100 messages, in memory.                                                              |
-| Rate-limit counters | At most 50,000 in memory. Expired ones go first, then the oldest.                                |
+| Rate-limit counters | Local: at most 50,000 in memory, expired ones first, then the oldest. Hosted: `rate_windows`.    |
 | To-device queue     | 100 waiting events per sender and 500 in all per installation. A send past either gets 429.      |
 | To-device IDs       | A repeated transaction ID is ignored for 7 days, then forgotten (`010_to_device_limits`).        |
 
-The local build has no running cost: it uses the machine it runs on and sends nothing. Hosting, real mail and their costs need the owner's approval and have no estimate yet.
+The local build has no running cost: it uses the machine it runs on and sends nothing. The [hosting guide](../../docs/hosting.md#costs) estimates a hosted service with real mail at about $20–25 a month. Hosting and real mail still need the owner's approval.
 
 ## Recovery and teardown
 
@@ -102,13 +103,15 @@ A to-device send that would pass the queue limits is refused whole with 429 and 
 
 A session with a contact needs one key claim per new installation of that contact, so `claimPair` only stops a contact from using up another's one-time keys. It answers 429 the same way whether or not the claimer is blocked.
 
-Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart. The memory counters reset when the service restarts, which only the person running it can do. A hosted service with several processes would need a shared store. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine.
+In hosted mode every rule marked "in memory" is kept in PostgreSQL instead (`rate_windows`, migration 012), under a keyed hash of the rule and what it counts, so no client address or account ID is stored. A hosted service restarts on every deploy and on a crash, and an attacker who could force a restart must not gain a fresh allowance, so the hosted counters survive both. They use their own three connections, because some limits are checked inside a write that already holds a request connection. The periodic sweep deletes ended windows. The local build keeps them in memory: only the person running it can restart it, and the existing tests inspect those counters.
+
+Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart in both modes. The local memory counters reset when the service restarts. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine. In hosted mode the client is the address the proxy reports ([client addresses](../../docs/hosting.md#client-addresses)).
 
 A declined request stops the same person asking again for 30 days. Withdrawing a request that the other person blocked leaves the request and the block in place. Declining a request one has blocked turns the block into a hold without end. Both are rows in `request_holds`, refused with the same `forbidden` answer, and deleted with either account. The person who declined or blocked can still send a request, which lifts the hold. A crossing request does not accept one the other person blocked.
 
 Deleting an account holds its username for `usernameHoldSeconds` (30 days, in `src/context.ts`) for everyone, the same address included. `username_holds` keeps only a keyed hash of the name and the end of the hold. Registering a held name answers exactly as a taken one and counts against `lookup`. Lookups and contact requests answer as for a name nobody has. Reads ignore an ended hold and the periodic sweep removes it. Sign-out and replacement create no hold.
 
-Code requests answer the same for every address and never look up the account. A wrong code, a used code and an address without a code give the same answer. Lookups need a session and return the username only. A contact request carries only a username and ignores other fields. A taken username is no more informative than a lookup and counts as one.
+Code requests answer the same for every address and never look up the account. In hosted mode, sign-in is limited to `CRYPTOCHAT_SIGN_IN_ALLOWLIST` by default. An unlisted address gets the same answer after the same work, with a code nobody holds, and is sent nothing. A wrong code, a used code and an address without a code give the same answer. Lookups need a session and return the username only. A contact request carries only a username and ignores other fields. A taken username is no more informative than a lookup and counts as one.
 
 ## What the service can and cannot see
 

@@ -201,9 +201,16 @@ const missingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <p>Run <code>npm run export:live</code> from the repository root, then reload this page.</p>
 </body></html>`;
 
+/** No other site may frame the app or the development pages and steer clicks on them. */
+export function refuseFraming(response: ServerResponse) {
+  response.setHeader('X-Frame-Options', 'DENY');
+  response.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+}
+
 export function serveStatic(root: string, path: string, response: ServerResponse) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
+  refuseFraming(response);
   const index = join(root, 'index.html');
   if (!existsSync(index)) {
     response.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });

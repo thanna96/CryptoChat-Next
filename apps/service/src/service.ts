@@ -14,7 +14,16 @@ import {
   type RateLimits,
 } from './context.ts';
 import { connect, migrate, type Db } from './db.ts';
-import { ApiFailure, cors, fail, readJson, send, serveStatic, type Reply } from './http.ts';
+import {
+  ApiFailure,
+  cors,
+  fail,
+  readJson,
+  refuseFraming,
+  send,
+  serveStatic,
+  type Reply,
+} from './http.ts';
 import { mailPage } from './mail.ts';
 import { routes as appRoutes } from './routes.ts';
 
@@ -188,6 +197,7 @@ export async function startService(options: ServiceOptions): Promise<Service> {
         return;
       }
       if (context.mail && request.method === 'GET' && path === '/dev/mail') {
+        refuseFraming(response);
         response.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',

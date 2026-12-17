@@ -22,6 +22,8 @@ A queued send retries automatically for up to 24 hours, then requires confirmati
 
 Read indicators start on. An account-wide switch hides them without changing the lifetime. Someone observing expiry may still infer approximate reading time.
 
+The service accepts a queued message until 24 hours 5 minutes after its original attempt. A retry inside the 24 hours is then never refused for arriving late, at up to five minutes of clock skew either way. The owner chose this on 16 December 2026 UTC over stopping client retries ten minutes early. The [comparison](../proofs/postgres/expiry.md) has the measurements.
+
 ## Blocking and reporting
 
 Blocking clears the blocker’s history and prevents new and queued contact. A suspended tab must apply missed deletions even after an unblock. Unblocking restores an unchanged verified contact without old messages. Identity changes require fresh verification. The other person’s copies still follow their own known deadlines. Reporting requires consent to disclose only the account and a selected reason.
@@ -31,6 +33,10 @@ Blocking clears the blocker’s history and prevents new and queued contact. A s
 The owner asked for a working app before the remaining M1 proofs finish. Build sign-in, contacts, verification, automatic encryption, delivery and expiry against one local service with PostgreSQL as the single authority. Start with the web client. The crypto SDK stays behind a client adapter and the service stores only what the SDK produces.
 
 This is a development build for one machine. Sign-in codes go to a local mail sink. The [M1 findings](m1-review.md) stay open, so use invented people and text. Hosting, real mail, signing, distribution and outreach still need separate approval. The default build remains the synthetic demo.
+
+## No physical iPhone tests · 16 December 2026 UTC
+
+The owner dropped tests on a physical iPhone. No criterion waits on a connected phone, development signing or a hardware result. Treat issue and review text that asks for one as waived, and never claim one. Web is the working target, checked in Chromium and Playwright WebKit. Desktop Safari stays unverified until someone runs it. The iOS JavaScript export stays in the gate. A native iPhone build needs an SDK binding and remains a separate owner decision.
 
 ## Architecture remains provisional
 

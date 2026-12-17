@@ -202,7 +202,8 @@ test('read status shows only while the reader keeps indicators on', async (t) =>
     session: bea.session,
     body: { readAt: h.clock.now() },
   });
-  assert.equal((await update(h, ada, two.id)).status, 'sent');
+  // No delivery receipt was posted, but a read implies delivery.
+  assert.equal((await update(h, ada, two.id)).status, 'delivered');
 
   h.clock.offset += limits.skewSeconds + 1;
   const three = await deliver(h, ada, bea, conversation);

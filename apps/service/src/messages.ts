@@ -9,7 +9,7 @@ import {
   type ReadResult,
 } from '@cryptochat/contracts/live';
 import type { Caller } from './accounts.ts';
-import { one } from './contacts.ts';
+import { boundary, one } from './contacts.ts';
 import { sha256, write, type Context, type Writer } from './context.ts';
 import { fail, object, uuid } from './http.ts';
 
@@ -126,6 +126,9 @@ export async function send(
     }
     const { row, contact } = await one(tx, caller.accountId, conversationId, true);
     if (contact.myBlocked) throw fail('blocked', 'Unblock the contact first.');
+    // A send queued before either side's latest block never arrives after an unblock.
+    if (attempt < boundary(row))
+      throw fail('expired', 'The message is outside its acceptance window.');
     if (!contact.canMessage) {
       throw fail('not_verified', 'Accept and verify each other before messaging.');
     }

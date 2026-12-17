@@ -62,7 +62,10 @@ export function cors(request: IncomingMessage, response: ServerResponse) {
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
     response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-CryptoChat-State');
+    response.setHeader(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, X-CryptoChat-State',
+    );
     response.setHeader('Access-Control-Max-Age', '600');
   }
 }

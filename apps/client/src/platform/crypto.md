@@ -60,6 +60,8 @@ The [candidate proof](../../../../proofs/candidate/README.md#older-profile-resto
 4. `open()` runs that check before the SDK loads. A restored profile therefore never sends with the older ratchet state and never decrypts with it inside the client.
 5. If only the SDK databases are restored, the guard still holds the newer positions. Encrypting again at a sent position with different bytes, or decrypting at a received position, is refused with `rolled_back` before anything leaves. The live client signs out and wipes.
 
+The owner [accepted](../../../../docs/decisions.md#trade-offs-in-the-answers-to-6--17-december-2026-utc) the resulting trade-offs on 17 December 2026, including retirement of a restored profile and the loss of a message if the browser stops between decrypting and saving it. They are limits, not proofs.
+
 What it does not cover:
 
 - A copy run outside this client still holds the keys of every message it had not yet decrypted. The [check](#checks) reads a later message that way.

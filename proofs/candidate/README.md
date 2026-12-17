@@ -132,6 +132,8 @@ Remaining exposure:
 
 Desktop Safari and native bindings were not run. Physical iPhone tests are out of scope.
 
+On 17 December 2026 the owner [accepted](../../docs/decisions.md#trade-offs-in-the-answers-to-6--17-december-2026-utc) the trade-offs above: Olm per message, a message lost if the browser stops between decrypting and saving it, retirement of a restored profile, detection only as fresh as the last report, and undelivered Megolm messages from earlier builds shown as unreadable. Accepting them proves nothing. The exposures listed here remain.
+
 ## What this shows and does not show
 
 A pass shows that this binding, used only through its public API, can verify two single-installation people by SAS and QR, hold a queued send until both confirm, exchange long Unicode text both ways, keep identity and trust across cold starts and forced exits, recover at six chosen boundaries and reject altered and misattributed ciphertext. It does not show behavior inside an SDK transaction, torn writes, power loss, storage eviction, concurrent tabs, a restart during verification or an SDK upgrade. The kill points are between SDK and app calls. The app's replay record, not the SDK, refused replays and duplicates, and a rollback defeats that record.

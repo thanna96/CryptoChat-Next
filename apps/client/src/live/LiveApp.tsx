@@ -128,17 +128,22 @@ function Session({ engine }: { engine: LiveEngine }) {
   const signInApi = useMemo(() => createApi({ base }), []);
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const update = () => engine.setVisible(document.visibilityState === 'visible');
+    // A read needs a visible tab that has focus, so a thread left open behind another window
+    // does not count.
+    const update = () =>
+      engine.setVisible(document.visibilityState === 'visible' && document.hasFocus());
     const online = () => engine.reconnect();
     document.addEventListener('visibilitychange', update);
     window.addEventListener('pageshow', update);
     window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
     window.addEventListener('online', online);
     update();
     return () => {
       document.removeEventListener('visibilitychange', update);
       window.removeEventListener('pageshow', update);
       window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
       window.removeEventListener('online', online);
     };
   }, [engine]);
@@ -289,6 +294,7 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
                   input={composer}
                   tool={tool}
                   setTool={setTool}
+                  onPresented={(ids) => engine.setPresented(current.id, ids)}
                   pending={
                     contact && (
                       <Pending

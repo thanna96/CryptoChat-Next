@@ -22,7 +22,7 @@ export function routes(): Route[] {
       method: 'POST',
       pattern: /^\/auth\/verify$/,
       open: true,
-      handle: async (c, r) => reply(200, await accounts.verifyCode(c, r.body)),
+      handle: async (c, r) => reply(200, await accounts.verifyCode(c, r.body, r.client)),
     },
     {
       method: 'POST',

@@ -13,6 +13,7 @@ import {
   cryptoUserId,
   keyed,
   newId,
+  rateLimited,
   sha256,
   token,
   write,
@@ -66,14 +67,32 @@ const sameText = (a: string, b: string) => {
 
 // --- Sign-in -----------------------------------------------------------------------------------
 
+const codeLock = 7_262_002;
+
 export async function requestCode(context: Context, body: unknown, client: string) {
   const email = normalizeEmail(object(body).email);
   const emailHash = keyed(context.secret, 'email:' + email);
-  context.limiter.take('code', 'email:' + emailHash);
-  context.limiter.take('code', 'client:' + client);
+  // The client limit comes first so that a flood of invented addresses from one client stops
+  // before it creates a window for each address.
+  context.limiter.take('codeClient', client);
+  const { code: perAddress, codeDay } = context.limiter.rules;
+  const keepSeconds = Math.max(86_400, perAddress.seconds, codeDay.seconds);
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const now = context.clock.now();
   await write(context, async ({ tx }) => {
+    // Serializes requests for one address so two at once cannot both pass the count.
+    await tx.query('select pg_advisory_xact_lock($1, hashtext($2))', [codeLock, emailHash]);
+    // Issued codes are the record, so these limits hold across restarts and expire with the rows.
+    for (const rule of [perAddress, codeDay]) {
+      const recent = await tx.query<{ created_at: number }>(
+        `select created_at from sign_in_codes where email_hash = $1 and created_at > $2
+         order by created_at desc limit $3`,
+        [emailHash, now - rule.seconds, rule.count],
+      );
+      if (recent.rows.length >= rule.count) {
+        throw rateLimited(recent.rows[rule.count - 1]!.created_at + rule.seconds - now);
+      }
+    }
     // A new code replaces every earlier one for the address.
     await tx.query('update sign_in_codes set used = true where email_hash = $1 and not used', [
       emailHash,
@@ -82,7 +101,7 @@ export async function requestCode(context: Context, body: unknown, client: strin
       'insert into sign_in_codes (email_hash, code_hash, expires_at, created_at) values ($1, $2, $3, $4)',
       [emailHash, keyed(context.secret, emailHash + ':' + code), now + limits.codeSeconds, now],
     );
-    await tx.query('delete from sign_in_codes where expires_at < $1', [now - 86_400]);
+    await tx.query('delete from sign_in_codes where created_at < $1', [now - keepSeconds]);
   });
   // The same answer whether or not an account exists. Codes never reach the log.
   if (context.mail) context.mail.deliver({ to: email, code, at: now });
@@ -91,11 +110,16 @@ export async function requestCode(context: Context, body: unknown, client: strin
 
 const maxCodeAttempts = 5;
 
-export async function verifyCode(context: Context, body: unknown): Promise<SignInGrant> {
+export async function verifyCode(
+  context: Context,
+  body: unknown,
+  client: string,
+): Promise<SignInGrant> {
   const input = object(body);
   const email = normalizeEmail(input.email);
   const code = typeof input.code === 'string' ? input.code.trim() : '';
   const emailHash = keyed(context.secret, 'email:' + email);
+  context.limiter.take('verifyClient', client);
   context.limiter.take('verify', emailHash);
   const outcome = await write(context, async ({ tx, now }) => {
     const { rows } = await tx.query<{
@@ -185,6 +209,8 @@ export async function createAccount(context: Context, body: unknown) {
   return write(context, async ({ tx, now }) => {
     const account = await grantAccount(tx, input.grant, now, true);
     if (account.username) throw fail('conflict', 'This account already has a username.');
+    // A taken answer reveals that a username exists, as a lookup does, so it counts as one.
+    context.limiter.take('lookup', account.id);
     const taken = await tx.query('select 1 from accounts where username = $1', [username]);
     if (taken.rowCount) throw fail('username_taken', 'That username is taken.');
     await tx.query('update accounts set username = $2 where id = $1', [account.id, username]);

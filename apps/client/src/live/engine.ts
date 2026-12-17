@@ -585,6 +585,7 @@ export class LiveEngine {
     this.inflight.add('delivered:' + id);
     try {
       await this.api.delivered(id);
+      if (this.state.offline) this.reconnect();
       const message = this.state.messages[id];
       if (message) await this.putMessage({ ...message, receipted: true });
       this.backoff.delete('delivered:' + id);
@@ -681,6 +682,7 @@ export class LiveEngine {
     this.inflight.add(key);
     try {
       const result = await this.api.read(id, readAt);
+      if (this.state.offline) this.reconnect();
       this.backoff.delete(key);
       const current = this.state.messages[id];
       if (current) await this.putMessage(applyReadResult(current, result));
@@ -734,7 +736,8 @@ export class LiveEngine {
       )
         await this.fail(message, 'window');
     }
-    if (this.state.offline) return;
+    // Each send, receipt and read keeps its own backoff, so they keep trying while the sync loop
+    // waits out its own. The first answer wakes the sync loop.
     const nowMs = this.nowMs();
     for (const message of Object.values(this.state.messages)) {
       if (message.from === 'me' && message.status === 'queued') {
@@ -784,16 +787,19 @@ export class LiveEngine {
     };
     // Clear the composer before any await, so text typed meanwhile is never erased.
     this.set({ drafts: { ...this.state.drafts, [conversationId]: '' }, alert: null });
-    if (!(await this.remember(message))) {
-      // Nothing durable means nothing is sent: a reload would lose the outbox entry. The text
-      // goes back to the composer unless the person already typed something new.
-      await this.dropMessage(message.id, null).catch(() => {});
+    try {
+      // Stored first, shown second: "Queued" only appears once a reload would keep it.
+      await this.deps.kv.set('msg:' + message.id, message);
+    } catch {
+      // Nothing durable means nothing is sent. The text goes back to the composer unless the
+      // person already typed something new.
       const drafts = this.state.drafts[conversationId]
         ? this.state.drafts
         : { ...this.state.drafts, [conversationId]: text };
       this.set({ drafts, alert: outboxAlerts.storage });
       return null;
     }
+    this.set({ messages: { ...this.state.messages, [message.id]: message } });
     if (!this.state.drafts[conversationId])
       await this.deps.kv.delete('draft:' + conversationId).catch(() => {});
     await this.deliver(message.id);
@@ -812,6 +818,8 @@ export class LiveEngine {
 
   /** Marks a message failed for a person to confirm. Memory wins if storage refuses. */
   private async fail(message: LocalMessage, failure: SendFailure, stale = message.stale) {
+    // A block or removal may have cleared the conversation meanwhile: never write it back.
+    if (!this.state.messages[message.id]) return;
     await this.remember(failedFor(message, failure, stale));
     this.set({});
   }
@@ -903,6 +911,8 @@ export class LiveEngine {
       }
       try {
         const accepted = await this.api.send(message.conversationId, id, message.ciphertext);
+        // The service answered, so a sync loop waiting out its backoff can try again now.
+        if (this.state.offline) this.reconnect();
         // A removed copy is never written back.
         const current = this.state.messages[id];
         if (current) await this.remember(applyAccepted(current, accepted));

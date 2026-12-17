@@ -936,9 +936,9 @@ test('if the outbox entry cannot be stored, the draft stays and nothing is sent'
   live.stop();
 });
 
-test('blocked or unverified queued work is never sent without a person', async () => {
+test('queued work stops when chatting stops and needs a person afterwards', async () => {
   const message = mine({ ciphertext: { a: 1 }, submitted: true, attempts: 1 });
-  let state: 'accepted' | 'blocked' = 'blocked';
+  let ready = false;
   const { live, http, clock } = await reloaded(
     message,
     ({ method, path }) => {
@@ -946,37 +946,60 @@ test('blocked or unverified queued work is never sent without a person', async (
       if (path === '/sync')
         return {
           status: 200,
-          body: syncResponse({ serverTime: t0, contacts: [contact({ state })] }),
+          body: syncResponse({ serverTime: t0, contacts: [contact({ canMessage: ready })] }),
         };
-      if (path === '/contacts') return { status: 200, body: [contact({ state })] };
+      if (path === '/contacts') return { status: 200, body: [contact({ canMessage: ready })] };
       return undefined;
     },
     t0 * 1000,
   );
-  await live.applySync(syncResponse({ serverTime: t0, contacts: [contact({ state })] }), false);
+  // The contact blocked me or a verification lapsed: I am not told which.
   clock.ms += 5000;
   await live.tick();
   await settle();
   assert.equal(live.getState().messages[message.id]?.status, 'failed');
-  assert.equal(live.getState().messages[message.id]?.failure, 'blocked');
-  // Retry while still blocked explains again and sends nothing.
+  assert.equal(live.getState().messages[message.id]?.failure, 'unverified');
+  // Retry while chatting is still off explains again and sends nothing.
   await live.retry(message.id);
-  assert.equal(live.getState().messages[message.id]?.failure, 'blocked');
+  assert.equal(live.getState().messages[message.id]?.failure, 'unverified');
   assert.equal(http.calls.filter(isPut).length, 0);
 
-  state = 'accepted';
+  ready = true;
   await live.applySync(syncResponse({ serverTime: t0 + 10, contacts: [contact()] }), false);
   clock.ms += 120_000;
   await live.tick();
   await settle();
-  assert.equal(live.getState().messages[message.id]?.status, 'failed', 'unblocking sends nothing');
+  assert.equal(live.getState().messages[message.id]?.status, 'failed', 'resuming sends nothing');
   assert.equal(http.calls.filter(isPut).length, 0);
   await live.retry(message.id);
   await settle();
+  // Not on the service, and the bytes may predate a block: a new message, freshly encrypted.
   const puts = http.calls.filter(isPut);
   assert.equal(puts.length, 1);
-  assert.ok(puts[0]!.path.endsWith(message.id), 'the same ID and bytes after a block');
-  assert.equal(live.getState().messages[message.id]?.status, 'sent');
+  assert.ok(!puts[0]!.path.endsWith(message.id));
+  assert.equal(mineIn(live).length, 1);
+  assert.equal(mineIn(live)[0]!.status, 'sent');
+  live.stop();
+});
+
+test('blocking removes my own queued work instead of sending it later', async () => {
+  const message = mine({ ciphertext: { a: 1 }, submitted: true, attempts: 1 });
+  const { live, http, clock } = await reloaded(
+    message,
+    ({ method, path }) => (method === 'PUT' ? acceptedReply(path) : undefined),
+    t0 * 1000,
+  );
+  await live.applySync(
+    syncResponse({ serverTime: t0, contacts: [contact({ state: 'blocked', canMessage: false })] }),
+    false,
+  );
+  assert.equal(live.getState().messages[message.id], undefined);
+  await live.applySync(syncResponse({ serverTime: t0 + 1, contacts: [contact()] }), false);
+  clock.ms += 120_000;
+  await live.tick();
+  await settle();
+  assert.equal(http.calls.filter(isPut).length, 0);
+  assert.deepEqual(mineIn(live), []);
   live.stop();
 });
 

@@ -24,6 +24,8 @@ Read indicators start on. An account-wide switch hides them without changing the
 
 The service accepts a queued message until 24 hours 5 minutes after its original attempt. A retry inside the 24 hours is then never refused for arriving late, at up to five minutes of clock skew either way. The owner chose this on 16 December 2026 UTC over stopping client retries ten minutes early. The [comparison](../proofs/postgres/expiry.md) has the measurements.
 
+On 17 December 2026 UTC the owner confirmed two rules for retried messages. Both people order a conversation by when the sender wrote each message, so a message that waited in the queue appears where it was written and the two transcripts match. A retry the person confirms after the service window has closed goes out as a new message with its own 24 hours of automatic retries. It never moves a deadline of the original.
+
 ## Blocking and reporting
 
 Blocking clears the blocker’s history and prevents new and queued contact. A suspended tab must apply missed deletions even after an unblock. Unblocking restores an unchanged verified contact without old messages. Identity changes require fresh verification. The other person’s copies still follow their own known deadlines. Reporting requires consent to disclose only the account and a selected reason.

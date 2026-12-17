@@ -118,6 +118,7 @@ It can see:
 - Usernames, contact relationships, block flags, verification flags and generations, and reports (the reported account and the reason only).
 - When each side last blocked the other, and when each side last reported the other. A report row never names the reporter.
 - Installation kind, generation and enrollment time. Hashes of sessions, grants and sign-in codes.
+- The highest storage counters each installation reported and the run IDs of its last 32 page loads. A counter is a number of changes, not content.
 - Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, whether the read indicator showed, and whether the message was dropped by a replacement or sign-out.
 - Public device, one-time, fallback and cross-signing keys and signatures, as the crypto SDK uploads them. It also queues to-device events, whose content is opaque.
 
@@ -138,4 +139,5 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - Rate limits are described under [Public entry points](#public-entry-points).
 - A block clears every undelivered envelope in the conversation and records the block time. Messages attempted before either side's latest block are refused with `expired`, so an unblock never brings them back. Reports are deleted 30 days after they were made. One report per person and contact counts within that period.
 - Account deletion removes every row about the account, including sessions, sign-in codes, its sync log and reports about it. Sign-out drops every payload addressed to the installation. The [privacy controls](../../docs/privacy.md) list what stays.
+- Every authenticated call may carry `x-cryptochat-state: <run>:<crypto>:<app>`. The service keeps the highest counters per installation and the last 32 runs. A run it has not seen that reports a lower counter is a restored browser profile: the installation is retired as in a replacement, its envelopes dropped and its contacts' verification reset, and the call gets 401 `state_rolled_back`. A lower counter from a known run is a late request and is ignored. A missing header is not checked. See [migration 009](migrations/009_state_marks.sql).
 - Request bodies containing a `\u0000` escape are refused, because PostgreSQL would log the JSON text before it.

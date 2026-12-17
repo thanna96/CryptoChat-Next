@@ -10,20 +10,32 @@ import {
   type Verification,
 } from '../../live/crypto-port';
 import {
-  canonicalJson,
-  eventIdFor,
-  materialKey,
-  megolmContent,
-  replayDecision,
+  messageEventType,
+  olmContent,
+  olmMessageFor,
+  olmPosition,
+  outgoingPositions,
+  payloadText,
+  receivedDecision,
+  receivedKey,
   requestKind,
+  sentDecision,
   verificationState,
+  type MessagePayload,
+  type OlmPosition,
 } from './helpers';
 import type { SdkModule } from './load';
-import { deleteStore, openReplayRecord, pendingDeletes, type ReplayRecord } from './storage';
+import { deleteStore, openGuard, pendingDeletes, type Guard } from './storage';
 
 // The live client's crypto, driven only through the Matrix Rust SDK's public WASM API. The SDK
 // makes every trust and decryption decision. This module moves its requests through `send`,
 // serializes access to its store and refuses anything it cannot prove.
+//
+// Chat text travels as Olm-encrypted to-device content, produced by `Device.encryptToDeviceEvent`
+// and decrypted by `OlmMachine.receiveSyncChangesMsc4186`, the same Olm channel the SDK uses for
+// its own key traffic. Olm deletes each message key once it decrypts, so a retained ciphertext
+// cannot be read again by an installation that handled it. The guard database records every
+// Olm position sent and received and a counter that the service compares on every call.
 
 type Outgoing = {
   readonly id?: string;
@@ -37,6 +49,12 @@ type Outgoing = {
 const touched = new Set<string>();
 /** Stores with a live session in this page. */
 const active = new Set<string>();
+
+const rolledBack = () =>
+  new CryptoRefused(
+    'rolled_back',
+    'This browser’s crypto storage is older than its own records. Replace the installation.',
+  );
 
 function serial() {
   let tail: Promise<unknown> = Promise.resolve();
@@ -70,9 +88,13 @@ export function createMatrixPort(load: () => Promise<SdkModule>): CryptoPort {
       if (pendingDeletes.list().includes(storeName)) {
         throw new CryptoRefused('reload_required', 'This store is being deleted. Reload first.');
       }
-      const sdk = await load();
       active.add(storeName);
+      let guard: Guard | undefined;
       try {
+        guard = await openGuard(storeName);
+        // The service compares the counter before the SDK reads its store or sends anything.
+        await options.checkState?.(guard.generation);
+        const sdk = await load();
         touched.add(storeName);
         const handle = await sdk.StoreHandle.open(storeName, undefined);
         const machine = await sdk.OlmMachine.initFromStore(
@@ -80,11 +102,11 @@ export function createMatrixPort(load: () => Promise<SdkModule>): CryptoPort {
           new sdk.DeviceId(options.deviceId),
           handle,
         );
-        const replay = await openReplayRecord(storeName);
-        const session = new MatrixSession(sdk, machine, replay, options);
+        const session = new MatrixSession(sdk, machine, guard, options);
         await session.start();
         return session.api();
       } catch (error) {
+        guard?.close();
         active.delete(storeName);
         throw error;
       }
@@ -119,15 +141,17 @@ class MatrixSession {
   private readonly verificationListeners = new Set<(verification: Verification) => void>();
   private readonly own: string;
   private closed = false;
+  /** Set once the SDK's store proved older than the guard. Every later call is refused. */
+  private rolledBack = false;
   readonly sdk: SdkModule;
   readonly machine: Sdk.OlmMachine;
-  private readonly replay: ReplayRecord;
+  private readonly guard: Guard;
   private readonly options: OpenOptions;
 
-  constructor(sdk: SdkModule, machine: Sdk.OlmMachine, replay: ReplayRecord, options: OpenOptions) {
+  constructor(sdk: SdkModule, machine: Sdk.OlmMachine, guard: Guard, options: OpenOptions) {
     this.sdk = sdk;
     this.machine = machine;
-    this.replay = replay;
+    this.guard = guard;
     this.options = options;
     this.own = options.userId;
   }
@@ -147,8 +171,10 @@ class MatrixSession {
         }
         return () => this.verificationListeners.delete(listener);
       },
-      encrypt: (roomId, peerUserId, text) => this.run(() => this.encrypt(roomId, peerUserId, text)),
+      encrypt: (roomId, peerUserId, text, messageId) =>
+        this.run(() => this.encrypt(roomId, peerUserId, text, messageId)),
       decrypt: (envelope) => this.run(() => this.decrypt(envelope)),
+      generation: () => this.guard.generation,
       close: () => this.close(),
     };
   }
@@ -156,6 +182,7 @@ class MatrixSession {
   /** Runs one operation with exclusive use of the SDK store. */
   run<T>(task: () => Promise<T>): Promise<T> {
     return this.lock(async () => {
+      if (this.rolledBack) throw rolledBack();
       if (this.closed) throw new CryptoRefused('store_busy', 'The crypto session is closed.');
       return task();
     });
@@ -179,6 +206,8 @@ class MatrixSession {
       kind === 'to_device'
         ? { eventType: request.event_type as string, txnId: request.txn_id as string }
         : undefined;
+    // Every Olm message the SDK sends on its own passes the same sender rule as chat text.
+    if (kind === 'to_device') await this.guardSent(outgoingPositions(body), request.body);
     const response = await this.send(kind, body, route);
     if (request.id) {
       await this.machine.markRequestAsSent(
@@ -240,7 +269,7 @@ class MatrixSession {
       if (this.closed) return;
       this.closed = true;
       this.verificationListeners.clear();
-      this.replay.close();
+      this.guard.close();
       this.machine.close();
       active.delete(this.options.storeName);
     });
@@ -346,10 +375,39 @@ class MatrixSession {
     return flow;
   }
 
+  // -- Rollback guard --------------------------------------------------------------------------
+
+  /**
+   * Refuses an Olm ciphertext whose position this installation already used for other bytes,
+   * then records it and advances the counter before the ciphertext can leave the adapter.
+   */
+  private async guardSent(positions: OlmPosition[], bytes: string): Promise<void> {
+    if (positions.length === 0) return;
+    const digest = await sha256(bytes);
+    const fresh: { position: OlmPosition; digest: string }[] = [];
+    for (const position of positions) {
+      const decision = sentDecision(await this.guard.sent(position), position.index, digest);
+      if (decision === 'reused') {
+        this.rolledBack = true;
+        throw rolledBack();
+      }
+      if (decision === 'new') fresh.push({ position, digest });
+    }
+    if (fresh.length) await this.guard.advance({ sent: fresh });
+  }
+
   // -- Messages ------------------------------------------------------------------------------
 
-  private async encrypt(roomId: string, peerUserId: string, text: string): Promise<unknown> {
+  private async encrypt(
+    roomId: string,
+    peerUserId: string,
+    text: string,
+    messageId: string | undefined,
+  ): Promise<unknown> {
     if (typeof text !== 'string') throw new TypeError('Text must be a string');
+    if (typeof messageId !== 'string' || messageId.length === 0) {
+      throw new TypeError('A message ID is required');
+    }
     // Fetch the contact's keys now rather than trust the last sync, so a replacement that has not
     // been announced to this installation yet is still seen before anything is encrypted.
     await this.refresh([peerUserId]);
@@ -365,55 +423,75 @@ class MatrixSession {
     }
     if (!verified) throw new CryptoRefused('not_verified', 'Verify this contact first.');
 
-    const room = () => new this.sdk.RoomId(roomId);
-    await this.sendRequest(
-      (await this.machine.getMissingSessions([this.uid(peerUserId)])) as Outgoing | null,
-    );
-    const settings = new this.sdk.EncryptionSettings();
-    // Fails loudly if a verified person has an unsigned device or a replaced identity.
-    settings.sharingStrategy = this.sdk.CollectStrategy.errorOnUnverifiedUserProblem();
-    let shares: Sdk.ToDeviceRequest[];
+    const devices = await this.machine.getUserDevices(this.uid(peerUserId));
+    const live = devices.devices().filter((device) => !device.isDeleted());
+    let encrypted: string;
+    let recipientKey: string | undefined;
     try {
-      shares = await this.machine.shareRoomKey(room(), [this.uid(peerUserId)], settings);
-    } catch (error) {
-      const detail = String((error as Error)?.message ?? error);
-      if (detail.includes('verified users have unsigned devices')) {
+      // The text may only reach the contact's one installation, verified through their identity.
+      if (live.some((device) => !device.isVerified())) {
         throw new CryptoRefused('unsigned_device', 'The contact has an unverified installation.');
       }
-      if (detail.includes('identity') && detail.includes('verif')) {
-        throw new CryptoRefused('changed', 'The contact’s identity changed. Verify them again.');
+      if (live.length !== 1) {
+        throw new CryptoRefused('device_count', 'The contact needs exactly one installation.');
       }
-      throw error;
-    }
-    // Defense in depth: the room key may only reach the contact's verified devices.
-    for (const share of shares) {
-      if (share.event_type !== 'm.room.encrypted') continue;
-      const messages = (JSON.parse(share.body) as { messages: Record<string, object> }).messages;
-      for (const [user, devices] of Object.entries(messages)) {
-        for (const deviceId of Object.keys(devices)) {
-          const device =
-            user === peerUserId
-              ? await this.machine.getDevice(this.uid(user), new this.sdk.DeviceId(deviceId))
-              : undefined;
-          const trusted = device?.isVerified() ?? false;
-          device?.free();
-          if (!trusted) {
-            await this.machine.invalidateGroupSession(room());
-            throw new CryptoRefused(
-              'unsigned_device',
-              'The room key would reach an unverified installation.',
-            );
-          }
+      const device = live[0] as Sdk.Device;
+      recipientKey = device.curve25519Key?.toBase64();
+      // Claim a key and set up an Olm session only once the one installation is known to be
+      // verified, so a device the identity never signed costs no claim.
+      await this.sendRequest(
+        (await this.machine.getMissingSessions([this.uid(peerUserId)])) as Outgoing | null,
+      );
+      const payload: MessagePayload = {
+        msgtype: 'm.text',
+        body: text,
+        room_id: roomId,
+        message_id: messageId,
+      };
+      try {
+        encrypted = await device.encryptToDeviceEvent(
+          messageEventType,
+          payload,
+          this.sdk.CollectStrategy.errorOnUnverifiedUserProblem(),
+        );
+      } catch (error) {
+        const detail = String((error as Error)?.message ?? error);
+        if (detail.includes('identity') && detail.includes('verif')) {
+          throw new CryptoRefused('changed', 'The contact’s identity changed. Verify them again.');
         }
+        throw error;
       }
+    } finally {
+      for (const device of live) device.free();
+      devices.free();
     }
-    for (const share of shares) await this.sendRequest(share as Outgoing);
-    const content = await this.machine.encryptRoomEvent(
-      room(),
-      'm.room.message',
-      JSON.stringify({ msgtype: 'm.text', body: text }),
-    );
-    return JSON.parse(content) as unknown;
+    if (!recipientKey) throw new Error('The contact’s installation has no identity key');
+    const content = olmContent(JSON.parse(encrypted));
+    const position = olmPosition(olmMessageFor(content, recipientKey));
+    await this.guardSent([position], encrypted);
+    return content;
+  }
+
+  /**
+   * The claimed sender's installation that owns this identity key, as the SDK sees it now, and
+   * whether the SDK knows any installation of the sender at all.
+   */
+  private async senderDevice(userId: string, senderKey: string) {
+    const devices = await this.machine.getUserDevices(this.uid(userId));
+    let known = false;
+    let found: { deviceId: string; verified: boolean } | undefined;
+    try {
+      for (const device of devices.devices()) {
+        if (!device.isDeleted()) known = true;
+        if (!found && !device.isDeleted() && device.curve25519Key?.toBase64() === senderKey) {
+          found = { deviceId: device.deviceId.toString(), verified: device.isVerified() };
+        }
+        device.free();
+      }
+    } finally {
+      devices.free();
+    }
+    return { known, device: found };
   }
 
   private async decrypt(envelope: {
@@ -424,79 +502,76 @@ class MatrixSession {
     ciphertext: unknown;
   }): Promise<string> {
     const refuse = () => new CryptoRefused('undecryptable', 'This message could not be decrypted.');
+    const sender = envelope.senderUserId;
+    if (sender === this.own) throw refuse();
     let content;
-    let key: string;
-    let eventId: string;
+    let position: OlmPosition;
     try {
-      content = megolmContent(envelope.ciphertext);
-      key = materialKey(envelope.senderUserId, content);
-      eventId = eventIdFor(envelope.messageId);
+      content = olmContent(envelope.ciphertext);
+      const ownKey = this.machine.identityKeys.curve25519.toBase64();
+      position = olmPosition(olmMessageFor(content, ownKey));
     } catch {
       throw refuse();
     }
-    const digest = await sha256(canonicalJson(content));
-    const decision = replayDecision(await this.replay.get(key), {
-      messageId: envelope.messageId,
-      digest,
-    });
+    // The SDK deletes the message key as it decrypts. Hand it only a message from a verified
+    // installation of the claimed sender, so an unknown sender never costs the key.
+    let found = await this.senderDevice(sender, content.sender_key);
+    if (!found.device) {
+      await this.refresh([sender]);
+      found = await this.senderDevice(sender, content.sender_key);
+    }
+    const device = found.device;
+    if (!device) {
+      // Another installation's key under this sender's name is refused. No keys at all may
+      // still be on their way.
+      if (found.known) throw refuse();
+      throw new CryptoRefused('missing_key', 'The sender’s keys have not arrived yet.');
+    }
+    if (!device.verified) throw refuse();
+    const key = receivedKey(content.sender_key, position);
+    const decision = receivedDecision(await this.guard.received(key), envelope.messageId);
     if (decision === 'replayed') {
       throw new CryptoRefused('replayed', 'This message was already received.');
     }
-    const event = {
-      type: 'm.room.encrypted',
-      sender: envelope.senderUserId,
-      event_id: eventId,
-      origin_server_ts: Math.round(envelope.acceptedAt * 1000),
-      room_id: envelope.roomId,
-      content,
-    };
-    let decrypted: Sdk.DecryptedRoomEvent;
-    try {
-      decrypted = await this.machine.decryptRoomEvent(
-        JSON.stringify(event),
-        new this.sdk.RoomId(envelope.roomId),
-        new this.sdk.DecryptionSettings(this.sdk.TrustRequirement.CrossSigned),
-      );
-    } catch (error) {
-      const code = (error as { code?: unknown } | null)?.code;
-      if (code === this.sdk.DecryptionErrorCode.MissingRoomKey) {
-        throw new CryptoRefused('missing_key', 'The key for this message has not arrived yet.');
-      }
-      throw refuse();
-    }
-    let text: unknown;
-    let senderDevice: string | undefined;
-    try {
-      const sender = decrypted.sender.toString();
-      senderDevice = decrypted.senderDevice?.toString();
-      const clear = JSON.parse(decrypted.event) as {
-        type?: unknown;
-        room_id?: unknown;
-        content?: { msgtype?: unknown; body?: unknown };
-      };
-      if (
-        sender !== envelope.senderUserId ||
-        clear.type !== 'm.room.message' ||
-        clear.content?.msgtype !== 'm.text'
-      ) {
-        throw refuse();
-      }
-      text = clear.content.body;
-    } finally {
-      decrypted.free();
-    }
-    if (typeof text !== 'string' || !senderDevice) throw refuse();
-    // Only show text from an installation this one verified.
-    const device = await this.machine.getDevice(
-      this.uid(envelope.senderUserId),
-      new this.sdk.DeviceId(senderDevice),
+    if (decision === 'consumed') throw refuse();
+
+    const processed = await this.machine.receiveSyncChangesMsc4186(
+      JSON.stringify([{ type: 'm.room.encrypted', sender, content }]),
+      new this.sdk.DeviceLists([], []),
+      new Map(),
+      undefined,
+      new this.sdk.DecryptionSettings(this.sdk.TrustRequirement.CrossSigned),
     );
-    const trusted = device?.isVerified() ?? false;
-    device?.free();
-    if (!trusted) throw refuse();
-    if (decision === 'new') {
-      await this.replay.put({ key, messageId: envelope.messageId, digest });
+    let consumed = false;
+    let text: string | null = null;
+    for (const item of processed) {
+      try {
+        if (item.type !== this.sdk.ProcessedToDeviceEventType.Decrypted) continue;
+        const decrypted = item as Sdk.DecryptedToDeviceEvent;
+        consumed = true;
+        const info = decrypted.encryptionInfo;
+        const trusted =
+          info.isSenderVerified() &&
+          info.sender.toString() === sender &&
+          info.senderDevice?.toString() === device.deviceId &&
+          info.senderCurve25519Key === content.sender_key;
+        info.free();
+        if (!trusted) continue;
+        let raw: unknown;
+        try {
+          raw = JSON.parse(decrypted.rawEvent);
+        } catch {
+          continue;
+        }
+        text = payloadText(raw, { sender, roomId: envelope.roomId, messageId: envelope.messageId });
+      } finally {
+        item.free();
+      }
     }
+    // The key is gone either way. Remember the position so a replay is refused by name.
+    if (consumed) await this.guard.advance({ received: { key, messageId: envelope.messageId } });
+    await this.flush();
+    if (text === null) throw refuse();
     return text;
   }
 

@@ -1,5 +1,5 @@
 import type { Conversation, SampleMessage } from '@cryptochat/contracts';
-import { useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import {
   Platform,
   Pressable,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { clockTime, dayLabel } from '../features/presentation';
 import { useFocusOnRemoval } from '../platform/keyboard';
+import { usePresence } from '../platform/presence';
 import { Avatar, colors, Icon, shared } from './ui';
 
 type Props = {
@@ -19,15 +20,32 @@ type Props = {
   query: string;
   retry: (id: string) => void;
   compact: boolean;
+  /** Called with the IDs of messages actually on screen, whenever that set changes. */
+  onPresented?: (ids: string[]) => void;
 };
 
-export function Messages({ person, receipts, query, retry, compact }: Props) {
+export function Messages({ person, receipts, query, retry, compact, onPresented }: Props) {
   const scroll = useRef<ScrollViewInstance>(null);
   const needle = query.trim().toLowerCase();
   const messages = needle
     ? person.messages.filter((m) => m.text.toLowerCase().includes(needle))
     : person.messages;
   const now = Date.now();
+  const lastId = messages.at(-1)?.id;
+  // On web, jump to the newest message before the first paint, so older messages above it are
+  // never on screen for a frame and never counted as shown. `onContentSizeChange` follows later.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const node = (
+      scroll.current as { getScrollableNode?: () => unknown } | null
+    )?.getScrollableNode?.();
+    if (node instanceof HTMLElement) node.scrollTop = node.scrollHeight;
+  }, [lastId]);
+  usePresence(
+    scroll,
+    messages.map((m) => m.id),
+    onPresented,
+  );
   return (
     <ScrollView
       ref={scroll}
@@ -74,7 +92,11 @@ export function Messages({ person, receipts, query, retry, compact }: Props) {
                 </View>
               )}
               <View style={[styles.content, compact && styles.smallContent, mine && styles.right]}>
-                <View style={[styles.bubble, mine ? styles.sent : styles.received]}>
+                <View
+                  style={[styles.bubble, mine ? styles.sent : styles.received]}
+                  // Web only: lets the thread tell which messages are actually on screen.
+                  {...({ dataSet: { messageId: message.id } } as object)}
+                >
                   {Platform.OS === 'web' && <Text style={shared.visuallyHidden}>{speaker}</Text>}
                   <Text
                     accessibilityLabel={

@@ -70,7 +70,12 @@ export type ErrorCode =
   | 'blocked'
   /** The message is outside its acceptance window or past its deadline. */
   | 'expired'
-  | 'too_large';
+  | 'too_large'
+  /**
+   * The installation reported local state older than it reported before, so its browser storage
+   * was restored from an earlier copy. The service retired it. Sign in again for a fresh identity.
+   */
+  | 'state_rolled_back';
 
 export type ApiError = {
   error: {
@@ -145,6 +150,27 @@ export type Enrollment = {
   cryptoDeviceId: string;
   replaced: boolean;
 };
+
+// ---------------------------------------------------------------------------------------------
+// Rollback check.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Sent on every authenticated call once the client has read its crypto store's counter, as
+ * `<run>:<crypto>:<app>`. `run` is a random UUID for one page load. `crypto` and `app` are
+ * counters the client advances, and commits durably, in its crypto store and its app store after
+ * every change that a restored older copy must not repeat: an encryption, a decryption, a stored
+ * or removed message. A value is sent only after it is committed.
+ *
+ * The service keeps the highest `crypto` and `app` per installation and the runs it has seen. A
+ * run it has not seen yet that reports less than either is a restored older copy: the service
+ * retires the installation, exactly as a replacement would, and answers 401 `state_rolled_back`.
+ * A lower value from a run it has seen is an earlier request arriving late and changes nothing.
+ * Calls without the header are not checked.
+ */
+export const stateHeader = 'x-cryptochat-state';
+export const stateHeaderPattern =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d{1,15}):(\d{1,15})$/;
 
 // ---------------------------------------------------------------------------------------------
 // Everything below needs `Authorization: Bearer <session>`. A retired installation gets 401

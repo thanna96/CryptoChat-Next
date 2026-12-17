@@ -32,6 +32,8 @@ type Props = {
   setTool: (tool: ThreadTool) => void;
   /** Replaces the sample verification prompt for a conversation that cannot chat yet. */
   pending?: ReactNode;
+  /** Receives the IDs of messages actually on screen. */
+  onPresented?: (ids: string[]) => void;
 };
 
 export function Thread({
@@ -46,6 +48,7 @@ export function Thread({
   tool,
   setTool,
   pending,
+  onPresented,
 }: Props) {
   const { width, fontScale } = useWindowDimensions();
   const narrow = width / fontScale < 365;
@@ -137,6 +140,7 @@ export function Thread({
             query={query}
             compact={compact}
             retry={(messageId) => dispatch({ type: 'retry', id, messageId })}
+            onPresented={onPresented}
           />
           <Composer
             input={input}

@@ -21,6 +21,7 @@ const statusOf: Record<ErrorCode, number> = {
   blocked: 403,
   expired: 410,
   too_large: 413,
+  state_rolled_back: 401,
 };
 
 export class ApiFailure extends Error {
@@ -61,7 +62,10 @@ export function cors(request: IncomingMessage, response: ServerResponse) {
     response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
     response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    response.setHeader(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, X-CryptoChat-State',
+    );
     response.setHeader('Access-Control-Max-Age', '600');
   }
 }

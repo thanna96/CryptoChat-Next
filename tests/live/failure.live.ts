@@ -75,17 +75,18 @@ test('interrupted encryption, storage, submission and acknowledgement each leave
   await connect(alice, bob, live);
   const puts = submissions(alice.page);
 
-  await test.step('encryption: the key share fails once, then sends automatically', async () => {
+  await test.step('encryption: the session setup fails once, then sends automatically', async () => {
+    // The first message claims one of Bob's one-time keys to set up the Olm session.
     let dropped = 0;
-    await alice.page.route('**/api/crypto/sendToDevice/**', (route) =>
+    await alice.page.route('**/api/crypto/keys/claim', (route) =>
       dropped++ === 0 ? route.abort('internetdisconnected') : route.continue(),
     );
-    await send(alice.page, 'Synthetic note one, key share interrupted.');
-    await once(bob.page, 'Synthetic note one, key share interrupted.');
-    await once(alice.page, 'Synthetic note one, key share interrupted.');
+    await send(alice.page, 'Synthetic note one, session setup interrupted.');
+    await once(bob.page, 'Synthetic note one, session setup interrupted.');
+    await once(alice.page, 'Synthetic note one, session setup interrupted.');
     expect(dropped).toBeGreaterThan(1);
     await expect(alice.page.getByText('Read', { exact: true })).toBeVisible();
-    await alice.page.unroute('**/api/crypto/sendToDevice/**');
+    await alice.page.unroute('**/api/crypto/keys/claim');
   });
 
   await test.step('storage: the outbox entry cannot be saved, nothing is sent', async () => {

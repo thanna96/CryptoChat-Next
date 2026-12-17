@@ -187,12 +187,15 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     serveStatic(webRoot, path, response);
   }
 
+  const inflight = new Set<Promise<void>>();
   const server: Server = createServer((request, response) => {
-    handle(request, response).catch((error) => {
+    const work = handle(request, response).catch((error) => {
       console.error('Request failed:', (error as Error)?.message ?? error);
       if (!response.headersSent)
         send(response, 500, { error: { code: 'invalid_request', message: 'Internal error.' } });
     });
+    inflight.add(work);
+    void work.finally(() => inflight.delete(work));
   });
   server.keepAliveTimeout = 30_000;
   await new Promise<void>((done, failed) => {
@@ -225,6 +228,8 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     const cut = setTimeout(() => server.closeAllConnections(), 1000);
     await closed;
     clearTimeout(cut);
+    // Handlers of cut connections may still be finishing database work.
+    await Promise.allSettled([...inflight]);
     await db.end();
   }
 }

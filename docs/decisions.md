@@ -28,6 +28,8 @@ The service accepts a queued message until 24 hours 5 minutes after its original
 
 Blocking clears the blocker’s history and prevents new and queued contact. A suspended tab must apply missed deletions even after an unblock. Unblocking restores an unchanged verified contact without old messages. Identity changes require fresh verification. The other person’s copies still follow their own known deadlines. Reporting requires consent to disclose only the account and a selected reason.
 
+**17 December 2026 UTC.** The owner decided that a report is kept 30 days, with one report per person and contact. Deleting an account also removes the conversation from the contact's device on its next sync. A deleted account's username is held for 30 days for everyone, the same address included. Sign-in codes are capped at 20 per address per day.
+
 ## A functioning local build · 16 December 2026 UTC
 
 The owner asked for a working app before the remaining M1 proofs finish. Build sign-in, contacts, verification, automatic encryption, delivery and expiry against one local service with PostgreSQL as the single authority. Start with the web client. The crypto SDK stays behind a client adapter and the service stores only what the SDK produces.

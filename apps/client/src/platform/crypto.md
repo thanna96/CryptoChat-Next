@@ -16,6 +16,8 @@ Metro does not bundle the SDK's `.wasm` or its `import.meta.url` lookup, so the 
 2. Expo serves `public/` at the site root in development and copies it into the export.
 3. On the first `open()` the adapter adds `<script type="module" src="/vendor/dist/matrix-sdk-crypto-wasm/loader.mjs">` and calls `initAsync` with the `.wasm` URL. It needs no `eval`. It works under `script-src 'self' 'wasm-unsafe-eval'`. The server must send `.wasm` as `application/wasm`.
 
+The local service sends `script-src 'self' 'wasm-unsafe-eval'` with the live app, so the SDK loads exactly this way and no inline script runs. `vendor-crypto.mjs` checks every copied file against SHA-256 hashes pinned for this SDK version, and `export:live` checks the exported copy again, so a changed file stops the build. A version change needs new hashes in the script.
+
 The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if that changes.
 
 ## Rules for callers

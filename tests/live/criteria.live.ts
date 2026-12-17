@@ -97,11 +97,10 @@ test('concurrent sends between a Chromium and a WebKit profile give one matching
   await concurrentRounds({ browser, browserName, live, profiles }, true);
 });
 
-// Known failure, reported with this test: when both people send their very first message at the
-// same moment, the first one sometimes reaches the other side as UnknownMessageIndex and stays
-// "could not be decrypted" while its sender sees Sent. About one run in five fails with six
-// workers. Remove fixme once the crypto adapter handles it.
-test.fixme('first messages sent at the same moment by both people all decrypt', async ({
+// With Megolm, a first message sent by both people at the same moment sometimes reached the other
+// side as UnknownMessageIndex and stayed unreadable. Each message is now its own Olm event, so no
+// room key can arrive after the message it opens.
+test('first messages sent at the same moment by both people all decrypt', async ({
   browser,
   browserName,
   live,

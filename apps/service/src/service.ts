@@ -112,17 +112,25 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       : await accounts.authenticate(context, request.headers.authorization);
     const body = method === 'GET' ? {} : await readJson(request);
     const aborted = new AbortController();
-    response.on('close', () => aborted.abort());
-    closing.signal.addEventListener('abort', () => aborted.abort(), { once: true });
-    const result = await route.handle(context, {
-      method,
-      params,
-      query: url.searchParams,
-      body,
-      caller,
-      client: request.socket.remoteAddress ?? 'unknown',
-      signal: aborted.signal,
-    });
+    const abort = () => aborted.abort();
+    response.on('close', abort);
+    closing.signal.addEventListener('abort', abort, { once: true });
+    let result: Reply;
+    try {
+      result = await route.handle(context, {
+        method,
+        params,
+        query: url.searchParams,
+        body,
+        caller,
+        client: request.socket.remoteAddress ?? 'unknown',
+        signal: aborted.signal,
+      });
+    } finally {
+      // The shutdown signal lives as long as the service. A listener left on it would keep every
+      // finished request's controller in memory.
+      closing.signal.removeEventListener('abort', abort);
+    }
     if (!response.headersSent && !response.destroyed) send(response, result.status, result.body);
   }
 

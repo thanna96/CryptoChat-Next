@@ -68,6 +68,8 @@ The person running `npm run live` owns the environment: its data directory, its 
 | Statements          | 30 s per statement and 60 s idle in a transaction, set in the cluster.                       |
 | Mail page           | The newest 100 messages, in memory.                                                          |
 | Rate-limit counters | At most 50,000 in memory. Expired ones go first, then the oldest.                            |
+| To-device queue     | 100 waiting events per sender and 500 in all per installation. A send past either gets 429.  |
+| To-device IDs       | A repeated transaction ID is ignored for 7 days, then forgotten (`010_to_device_limits`).    |
 
 The local build has no running cost: it uses the machine it runs on and sends nothing. Hosting, real mail and their costs need the owner's approval and have no estimate yet.
 
@@ -92,6 +94,9 @@ Sign-in, username checks and contact requests are open to anyone who can reach t
 | `request`      | 30 per hour    | Account, in memory          | Request spam                                       |
 | `requestPair`  | 3 per day      | Pair of accounts, in memory | Request and withdraw cycles to one person          |
 | `claimPair`    | 10 per day     | Pair of accounts, in memory | Draining a contact's one-time keys                 |
+| `toDevice`     | 300 per hour   | Account, in memory          | Flooding contacts with to-device events            |
+
+A to-device send that would pass the queue limits is refused whole with 429 and nothing of it is kept, so the sender's crypto client sends it again under the same transaction ID once the recipient has synced. The recipient loses nothing that was queued, and events from other senders still arrive until the installation's total is reached. Events to a person who blocked the sender are dropped before the count, so the limits never show a block.
 
 A session with a contact needs one key claim per new installation of that contact, so `claimPair` only stops a contact from using up another's one-time keys. It answers 429 the same way whether or not the claimer is blocked.
 

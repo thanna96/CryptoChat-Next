@@ -27,6 +27,8 @@ export type RateLimits = {
    * new installation of the contact, so this only stops someone draining the contact's keys.
    */
   claimPair: RateRule;
+  /** To-device sends per account. Verification and key sharing need a handful at a time. */
+  toDevice: RateRule;
 };
 
 export const defaultRateLimits: RateLimits = {
@@ -39,7 +41,17 @@ export const defaultRateLimits: RateLimits = {
   request: { count: 30, seconds: 3600 },
   requestPair: { count: 3, seconds: 86_400 },
   claimPair: { count: 10, seconds: 86_400 },
+  toDevice: { count: 300, seconds: 3600 },
 };
+
+/** To-device events one sender may have waiting for one installation. */
+export const toDeviceQueuePerSender = 100;
+
+/** To-device events one installation may have waiting from everyone. */
+export const toDeviceQueueTotal = 500;
+
+/** A repeated to-device transaction ID is ignored for this long, then forgotten. */
+export const toDeviceTxnSeconds = 7 * 86_400;
 
 /** Lifts every limit. For tests and checks only. */
 export const relaxedRateLimits = Object.fromEntries(

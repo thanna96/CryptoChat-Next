@@ -1,5 +1,6 @@
 // Starts the local service from environment variables. See apps/service/README.md.
 import { systemClock } from './clock.ts';
+import { rateLimitsFromEnv } from './context.ts';
 import { startService } from './service.ts';
 
 const host = process.env.CRYPTOCHAT_DB_HOST;
@@ -19,6 +20,7 @@ const service = await startService({
   adjustableClock: process.env.CRYPTOCHAT_CLOCK === 'adjustable',
   clock: systemClock(Number(process.env.CRYPTOCHAT_CLOCK_OFFSET ?? 0) || 0),
   webRoot: process.env.CRYPTOCHAT_WEB_ROOT,
+  rateLimits: rateLimitsFromEnv(process.env.CRYPTOCHAT_RATE_LIMITS),
 });
 console.log(`CryptoChat service listening on ${service.url}`);
 

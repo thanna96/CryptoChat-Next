@@ -48,6 +48,8 @@ jobs:
       - run: npm run check
       - name: Exercise the disposable PostgreSQL proofs
         run: node --test --test-concurrency=1 proofs/postgres/*.test.mjs
+      - name: Exercise the local service against a disposable cluster
+        run: npm run test:service
       - run: npm ls --all > /dev/null
       - run: npm audit --audit-level=high
 

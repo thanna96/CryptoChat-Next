@@ -249,6 +249,17 @@ class MatrixSession {
   // -- Sync ----------------------------------------------------------------------------------
 
   private async receiveSync(sync: SyncCrypto): Promise<void> {
+    // The SDK ignores key changes for people it does not track and drops a verification request
+    // from a device it has no keys for. The service lists only the caller and accepted contacts,
+    // so track them and every to-device sender, and fetch their keys before the events are read.
+    const senders = (sync.toDevice ?? [])
+      .map((event) => (event as { sender?: unknown } | null)?.sender)
+      .filter((sender): sender is string => typeof sender === 'string');
+    const users = [...new Set([...(sync.deviceListsChanged ?? []), ...senders])];
+    if (users.length > 0) {
+      await this.machine.updateTrackedUsers(users.map((user) => this.uid(user)));
+      await this.flush();
+    }
     const processed = await this.machine.receiveSyncChanges(
       JSON.stringify(sync.toDevice ?? []),
       new this.sdk.DeviceLists(

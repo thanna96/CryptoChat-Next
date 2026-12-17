@@ -19,17 +19,18 @@ PostgreSQL 16 server binaries are needed. The script looks in `CRYPTOCHAT_PG_BIN
 
 ## Configuration
 
-| Name                      | Meaning                                                                     |
-| ------------------------- | --------------------------------------------------------------------------- |
-| `CRYPTOCHAT_PORT`         | Port on 127.0.0.1. Default 4400.                                            |
-| `CRYPTOCHAT_PG_BIN`       | Directory of the PostgreSQL 16 binaries.                                    |
-| `CRYPTOCHAT_MAIL`         | `sink` enables `/dev/mail` and `/dev/mail.json`. The live script sets it.   |
-| `CRYPTOCHAT_CLOCK`        | `adjustable` enables `POST /dev/clock` with `{ "advance": seconds }`.       |
-| `CRYPTOCHAT_CLOCK_OFFSET` | Seconds added to the service clock at start.                                |
-| `CRYPTOCHAT_DB_HOST`      | Socket directory, when starting `src/main.ts` directly. The script sets it. |
-| `CRYPTOCHAT_DB_NAME`      | Database name. Default `cryptochat`.                                        |
-| `CRYPTOCHAT_DB_USER`      | Database role. Default `cryptochat`.                                        |
-| `CRYPTOCHAT_WEB_ROOT`     | Directory of the web export. Default `apps/client/dist/live`.               |
+| Name                      | Meaning                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| `CRYPTOCHAT_PORT`         | Port on 127.0.0.1. Default 4400.                                             |
+| `CRYPTOCHAT_PG_BIN`       | Directory of the PostgreSQL 16 binaries.                                     |
+| `CRYPTOCHAT_MAIL`         | `sink` enables `/dev/mail` and `/dev/mail.json`. The live script sets it.    |
+| `CRYPTOCHAT_CLOCK`        | `adjustable` enables `POST /dev/clock` with `{ "advance": seconds }`.        |
+| `CRYPTOCHAT_CLOCK_OFFSET` | Seconds added to the service clock at start.                                 |
+| `CRYPTOCHAT_DB_HOST`      | Socket directory, when starting `src/main.ts` directly. The script sets it.  |
+| `CRYPTOCHAT_DB_NAME`      | Database name. Default `cryptochat`.                                         |
+| `CRYPTOCHAT_DB_USER`      | Database role. Default `cryptochat`.                                         |
+| `CRYPTOCHAT_WEB_ROOT`     | Directory of the web export. Default `apps/client/dist/live`.                |
+| `CRYPTOCHAT_RATE_LIMITS`  | Tests only: `relaxed`, or JSON such as `{"code":{"count":50,"seconds":60}}`. |
 
 The `/dev/*` pages answer only loopback clients. The service listens on 127.0.0.1 only. Development CORS allows `http://localhost:8081` and `http://127.0.0.1:8081` for the Expo dev server.
 
@@ -61,4 +62,4 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - One active installation per account is enforced by a partial unique index. A replacement retires the old installation first, inside one transaction under a lock on the account row. It is idempotent on `requestId`.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller sent or fetched.
 - Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`.
-- Rate limits are kept in memory per process. Tests raise them through `startService({ rateLimits })`.
+- Rate limits are kept in memory per process. Tests raise them through `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.

@@ -94,10 +94,17 @@ The [local build](architecture.md#local-build) has its own checks. They need the
 npm run test:service
 node apps/client/scripts/crypto-check.mjs chromium
 node apps/client/scripts/crypto-check.mjs webkit --export
+node scripts/live-check.mjs chromium
+node scripts/live-check.mjs webkit --export
+npm run test:live
 npm run live
 ```
 
-The service tests start a disposable cluster and the real HTTP service on a free port. The adapter check runs two persistent browser profiles against an in-memory relay. With `--export` it uses a real web export. `npm run live` serves the app on `http://127.0.0.1:4400/` for a two-profile walk through the [journey](../README.md#run-the-local-build). Record which browsers ran it. Desktop Safari and a physical iPhone stay unverified until someone runs them.
+The service tests start a disposable cluster and the real HTTP service on a free port, with the clock held still so a deadline cannot pass mid-test. The hosted gate runs them after the database proofs. The adapter check runs two persistent browser profiles against an in-memory relay. With `--export` it uses a real web export. The live check runs the same adapter through the real service and scans the database for the readable marker text.
+
+`npm run test:live` drives the interface itself in Chromium and Playwright WebKit. Each worker gets its own disposable cluster and service, with relaxed sign-in limits and an adjustable clock. It rebuilds the live export when the client or contract source is newer. It covers sign-in, contact consent, emoji verification, messages and read status, reload, replacement, expiry, blocking, sign-out and a second tab. The browser checks run locally and are not part of the hosted gate.
+
+`npm run live` serves the app on `http://127.0.0.1:4400/` for a two-profile walk through the [journey](../README.md#run-the-local-build). Record which browsers ran it. Desktop Safari and a physical iPhone stay unverified until someone runs them.
 
 ## iOS preflight
 

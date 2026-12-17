@@ -23,6 +23,42 @@ export const defaultRateLimits: RateLimits = {
   request: { count: 30, seconds: 3600 },
 };
 
+/**
+ * Reads `CRYPTOCHAT_RATE_LIMITS` for local tests: `relaxed` lifts every limit, or a JSON object
+ * such as `{"code":{"count":50,"seconds":60}}` overrides the named rules. Unset keeps the defaults.
+ */
+export function rateLimitsFromEnv(value: string | undefined): Partial<RateLimits> {
+  if (value === undefined || value.trim() === '') return {};
+  const relaxed = { count: 100_000, seconds: 60 };
+  if (value.trim() === 'relaxed') {
+    return { code: relaxed, verify: relaxed, lookup: relaxed, request: relaxed };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('CRYPTOCHAT_RATE_LIMITS must be `relaxed` or a JSON object.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('CRYPTOCHAT_RATE_LIMITS must be `relaxed` or a JSON object.');
+  }
+  const limits: Partial<RateLimits> = {};
+  for (const [name, rule] of Object.entries(parsed)) {
+    if (!(name in defaultRateLimits)) throw new Error(`Unknown rate limit ${name}.`);
+    const { count, seconds } = (rule ?? {}) as Partial<RateRule>;
+    if (
+      !Number.isSafeInteger(count) ||
+      !Number.isSafeInteger(seconds) ||
+      count! < 1 ||
+      seconds! < 1
+    ) {
+      throw new Error(`Rate limit ${name} needs whole positive count and seconds.`);
+    }
+    limits[name as keyof RateLimits] = { count: count!, seconds: seconds! };
+  }
+  return limits;
+}
+
 export type MailMessage = { to: string; code: string; at: number };
 
 export class MailSink {

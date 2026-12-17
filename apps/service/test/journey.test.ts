@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from 'node:assert/strict';
+import { Agent, request as httpRequest } from 'node:http';
 import test from 'node:test';
 import { harness, uuid7, type Person } from './harness.ts';
 
@@ -418,4 +419,38 @@ test('development pages are served only as configured', async (t) => {
   assert.equal(foreign.headers.get('access-control-allow-origin'), null);
   const unknown = await h.call('GET', '/nope');
   assert.equal(unknown.body.error.code, 'not_found');
+});
+
+test('closing the service does not wait for clients that keep polling', async (t) => {
+  const h = await harness(t);
+  const alice = await h.person('alice');
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  let polling = true;
+  const poll = (async () => {
+    while (polling) {
+      await new Promise<void>((done) => {
+        const request = httpRequest(
+          h.base + '/api/sync?since=0&wait=1',
+          { agent, headers: { authorization: 'Bearer ' + alice.session } },
+          (response) => {
+            response.resume();
+            response.on('end', done);
+            response.on('error', done);
+          },
+        );
+        request.on('error', () => done());
+        request.end();
+      });
+    }
+  })();
+  await new Promise((done) => setTimeout(done, 300));
+  const outcome = await Promise.race([
+    h.service.close().then(() => 'closed'),
+    new Promise((done) => setTimeout(() => done('stuck'), 5000)),
+  ]);
+  polling = false;
+  await poll;
+  agent.destroy();
+  assert.equal(outcome, 'closed');
+  await h.service.close();
 });

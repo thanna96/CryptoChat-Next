@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { systemClock } from '../src/clock.ts';
+import type { Clock } from '../src/clock.ts';
 import { startCluster } from '../src/cluster.ts';
 import { startService, type Service } from '../src/service.ts';
 
 export type Harness = {
   service: Service;
   base: string;
-  clock: ReturnType<typeof systemClock>;
+  clock: Clock;
   call(
     method: string,
     path: string,
@@ -38,7 +38,15 @@ const many = { count: 100_000, seconds: 60 };
 export async function harness(t: TestContext, options: { rateLimits?: object } = {}) {
   const root = mkdtempSync('/tmp/cryptochat-test-');
   const cluster = startCluster(join(root, 'data'), { log: join(root, 'server.log') });
-  const clock = systemClock();
+  // Hold the clock still. A real clock can cross a second boundary between two calls and expire
+  // a message that a test placed one second before its deadline. Tests move time with `offset`.
+  const started = Math.floor(Date.now() / 1000);
+  const clock: Clock = {
+    offset: 0,
+    now() {
+      return started + this.offset;
+    },
+  };
   const service = await startService({
     databaseHost: cluster.socket,
     database: cluster.database,

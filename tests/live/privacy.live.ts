@@ -193,7 +193,10 @@ test('account deletion clears the browser and the service and the address starts
     })
     .toBe(false);
   await openContacts(alice.page);
-  await alice.page.getByLabel('Username to add').fill(bob.name);
+  await expect(alice.page.getByText('No contacts yet.')).toBeVisible();
+  const box = alice.page.getByLabel('Username to add');
+  await box.fill(bob.name);
+  await expect(box).toHaveValue(bob.name);
   await alice.page.getByRole('button', { name: 'Send contact request' }).click();
   await expect(alice.page.getByText('No one has that exact username.')).toBeVisible();
   await closeDialog(alice.page);

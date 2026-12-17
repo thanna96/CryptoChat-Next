@@ -98,7 +98,7 @@ function Engine() {
       .then(async (kv) => {
         if (cancelled) return;
         created = new LiveEngine({
-          api: (session) => createApi({ base, session }),
+          api: (session, state) => createApi({ base, session, state }),
           kv,
           port: createCryptoPort(),
           wipe: pendingWipe,

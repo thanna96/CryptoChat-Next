@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { limits, type Envelope } from '../packages/contracts/src/live.ts';
+import { limits, stateHeader, type Envelope } from '../packages/contracts/src/live.ts';
 import { ApiFailure, apiBase, createApi } from '../apps/client/src/live/api.ts';
+import { CryptoRefused } from '../apps/client/src/live/crypto-port.ts';
 import { LiveEngine, notices, type Account } from '../apps/client/src/live/engine.ts';
 import {
   admit,
@@ -390,12 +391,17 @@ const account: Account = {
 
 async function engine(
   handler: Handler,
-  options: { kv?: ReturnType<typeof memoryKv>; now?: { ms: number } } = {},
+  options: {
+    kv?: ReturnType<typeof memoryKv>;
+    now?: { ms: number };
+    prepare?: (port: ReturnType<typeof fakeCrypto>) => void;
+  } = {},
 ) {
   const kv = options.kv ?? memoryKv();
   const clock = options.now ?? { ms: t0 * 1000 };
   if (!kv.data.has('account')) await kv.set('account', account);
   const port = fakeCrypto();
+  options.prepare?.(port);
   const wipe = memoryWipe();
   const http = fakeFetch((call) => {
     const reply = handler(call);
@@ -406,7 +412,7 @@ async function engine(
   });
   let reloads = 0;
   const live = new LiveEngine({
-    api: (session) => createApi({ base: '/api', session, fetch: http.fetch }),
+    api: (session, state) => createApi({ base: '/api', session, state, fetch: http.fetch }),
     kv,
     port,
     wipe,
@@ -1182,4 +1188,267 @@ test('a block stops queued work at once, so an unblock before the next attempt s
   assert.equal(live.getState().messages[message.id]?.status, 'failed');
   assert.equal(http.calls.filter(isPut).length, 0);
   live.stop();
+});
+
+// -- Rollback check ----------------------------------------------------------------------------
+
+const stateOf = (call: { headers?: Record<string, string> }) => call.headers?.[stateHeader];
+test('every call reports both counters once the crypto counter is known', async () => {
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('generation', 7);
+  const { live, http } = await engine(
+    ({ method, path }) => {
+      if (method === 'GET' && path === '/me') return { status: 200, body: {} };
+      if (path === '/messages/m1/delivered') return { status: 204 };
+      return undefined;
+    },
+    {
+      kv,
+      prepare: (port) => {
+        port.checkState = true;
+        port.generation = 4;
+      },
+    },
+  );
+  // The check runs before anything else, with the counters read from both stores.
+  const first = http.calls[0]!;
+  assert.equal(first.path, '/me');
+  const [run, crypto, app] = stateOf(first)!.split(':');
+  assert.match(run!, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual([crypto, app], ['4', '7']);
+  assert.ok(http.calls.every((call) => stateOf(call)?.startsWith(run + ':')));
+
+  // A decryption advances the crypto counter and the stored text advances the app counter
+  // before the receipt reports them. Pinning the first contacts list already advanced it once.
+  const before = (await kv.get<number>('generation'))!;
+  assert.ok(before >= 7);
+  await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+  await settle();
+  const receipt = http.calls.find((c) => c.path === '/messages/m1/delivered')!;
+  assert.equal(stateOf(receipt), `${run}:5:${before + 1}`);
+  assert.equal(await kv.get('generation'), before + 1);
+
+  live.stop();
+
+  // A reload reads the committed counters again under a new run.
+  const later = await engine(
+    ({ method, path }) =>
+      method === 'GET' && path === '/me' ? { status: 200, body: {} } : undefined,
+    {
+      kv,
+      prepare: (port) => {
+        port.checkState = true;
+        port.generation = 5;
+      },
+    },
+  );
+  const [nextRun, ...counters] = stateOf(later.http.calls[0]!)!.split(':');
+  assert.notEqual(nextRun, run);
+  assert.deepEqual(counters, ['5', String(before + 1)]);
+  later.live.stop();
+});
+
+test('a copy the service finds rolled back is signed out before crypto opens', async () => {
+  const { live, http, wipe, port, reloads } = await engine(
+    ({ method, path }) =>
+      method === 'GET' && path === '/me'
+        ? {
+            status: 401,
+            body: { error: { code: 'state_rolled_back', message: 'Older than reported.' } },
+          }
+        : undefined,
+    { prepare: (port) => void (port.checkState = true) },
+  );
+  assert.equal(port.session, null, 'the store never opened');
+  assert.equal(wipe.get()?.notice, notices.rolledBack);
+  assert.equal(live.getState().phase, 'signed-out');
+  assert.equal(reloads(), 1);
+  assert.equal(http.calls.filter((c) => c.path.startsWith('/sync')).length, 0);
+});
+
+test('a rollback found by the adapter retires the installation and sends nothing', async () => {
+  for (const where of ['encrypt', 'decrypt'] as const) {
+    const refusal = new CryptoRefused('rolled_back', 'The store is older than its records.');
+    const { live, http, wipe } = await engine(
+      ({ method, path }) => (method === 'POST' && path === '/logout' ? { status: 204 } : undefined),
+      {
+        prepare: (port) => {
+          if (where === 'encrypt') port.failEncrypt.push(refusal);
+          else port.decryptErrors.push(refusal);
+        },
+      },
+    );
+    if (where === 'encrypt') {
+      live.setDraft('c1', 'Invented note');
+      await live.send('c1');
+    } else {
+      await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+    }
+    await settle();
+    assert.equal(http.calls.filter((c) => c.path === '/logout').length, 1, where);
+    assert.equal(wipe.get()?.notice, notices.rolledBack, where);
+    assert.equal(
+      http.calls.filter((c) => c.method === 'PUT' || c.path.endsWith('/delivered')).length,
+      0,
+      where,
+    );
+  }
+});
+
+/**
+ * The service's rule from `checkState`: the highest counters per installation and the runs seen.
+ * A run it has not seen that reports a lower counter is a restored copy.
+ */
+function stateRule() {
+  const runs = new Set<string>();
+  let high = { crypto: 0, app: 0 };
+  const flagged: string[] = [];
+  return {
+    flagged,
+    /** True when the service would retire the installation for this call. */
+    check(call: { headers?: Record<string, string> }) {
+      const state = stateOf(call);
+      if (!state) return false;
+      const [run, c, a] = state.split(':');
+      const crypto = Number(c);
+      const app = Number(a);
+      const lower = crypto < high.crypto || app < high.app;
+      if (!runs.has(run!) && lower) {
+        flagged.push(state);
+        return true;
+      }
+      runs.add(run!);
+      high = { crypto: Math.max(high.crypto, crypto), app: Math.max(high.app, app) };
+      return false;
+    },
+  };
+}
+
+test('a crash, a failed commit, a lost reply, a retry and an offline reload never look like a restore', async () => {
+  const rule = stateRule();
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('generation', 3);
+  let crypto = 2;
+  const online =
+    (extra: Handler = () => undefined): Handler =>
+    (call) => {
+      if (rule.check(call)) {
+        return { status: 401, body: { error: { code: 'state_rolled_back', message: 'x' } } };
+      }
+      const reply = extra(call);
+      if (reply !== undefined) return reply;
+      if (call.method === 'GET' && call.path === '/me') return { status: 200, body: {} };
+      return undefined;
+    };
+  const prepare = (port: ReturnType<typeof fakeCrypto>) => {
+    port.checkState = true;
+    port.generation = crypto;
+  };
+
+  // A receipt whose reply is lost after the service applied it, then retried by the same run.
+  let lost = true;
+  const first = await engine(
+    online(({ path }) => {
+      if (path !== '/messages/m1/delivered') return undefined;
+      if (lost) {
+        lost = false;
+        return 'network';
+      }
+      return { status: 204 };
+    }),
+    { kv, prepare },
+  );
+  await first.live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+  await settle();
+  // The app counter's write fails once: the decryption still advances the crypto counter, but the
+  // reported app counter stays at the committed value.
+  const set = kv.set.bind(kv);
+  let failOnce = true;
+  kv.set = async (key, value) => {
+    if (key === 'generation' && failOnce) {
+      failOnce = false;
+      throw new Error('Local storage failed.');
+    }
+    return set(key, value);
+  };
+  await first.live.applySync(
+    syncResponse({ messages: [envelope({ messageId: 'm2' })], serverTime: t0 }),
+    false,
+  );
+  await settle();
+  kv.set = set;
+  crypto = first.port.generation;
+  const reported = first.http.calls.map(stateOf).filter(Boolean);
+  assert.ok(reported.length > 2);
+  // A crash after a local change and before any report: the stored counter is ahead.
+  await kv.set('generation', ((await kv.get<number>('generation')) ?? 0) + 1);
+  first.live.stop();
+
+  // A reload while offline reports nothing the service sees.
+  const offline = await engine(() => 'network', { kv, prepare });
+  offline.live.stop();
+
+  // Back online under a new run: the committed counters are reported and accepted.
+  const back = await engine(online(), { kv, prepare });
+  const [, c, a] = stateOf(back.http.calls[0]!)!.split(':');
+  assert.equal(Number(c), crypto);
+  assert.equal(Number(a), await kv.get('generation'));
+  assert.equal(back.live.getState().account?.username, account.username);
+  back.live.stop();
+  assert.deepEqual(rule.flagged, []);
+});
+
+test('a tab that takes over reports what the closed tab committed, not what it loaded', async () => {
+  const rule = stateRule();
+  const handler: Handler = (call) => {
+    if (rule.check(call)) {
+      return { status: 401, body: { error: { code: 'state_rolled_back', message: 'x' } } };
+    }
+    if (call.method === 'GET' && call.path === '/me') return { status: 200, body: {} };
+    if (call.path.endsWith('/delivered')) return { status: 204 };
+    return undefined;
+  };
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('generation', 5);
+
+  // The first tab reports, stores a message and reports the higher counters.
+  const first = await engine(handler, {
+    kv,
+    prepare: (port) => {
+      port.checkState = true;
+      port.generation = 2;
+    },
+  });
+  await first.live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+  await settle();
+  const last = stateOf(first.http.calls.at(-1)!)!.split(':');
+  const committed = Number(last[2]);
+  assert.ok(committed > 5);
+
+  // The second tab loaded its records while the first still held them. Just before its
+  // crypto store opens, the first tab commits one more change and closes.
+  const second = await engine(handler, {
+    kv,
+    prepare: (port) => {
+      port.checkState = true;
+      port.generation = 3;
+      const open = port.open.bind(port);
+      port.open = async (options) => {
+        await kv.set('generation', committed + 1);
+        // The first tab reports that change before it closes.
+        rule.check({ headers: { [stateHeader]: `${last[0]}:${last[1]}:${committed + 1}` } });
+        return open(options);
+      };
+    },
+  });
+  first.live.stop();
+  const [run, , app] = stateOf(second.http.calls[0]!)!.split(':');
+  assert.notEqual(run, last[0]);
+  assert.equal(Number(app), committed + 1);
+  assert.equal(second.live.getState().account?.username, account.username);
+  second.live.stop();
+  assert.deepEqual(rule.flagged, []);
 });

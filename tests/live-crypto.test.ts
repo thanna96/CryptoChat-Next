@@ -1,25 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  canonicalJson,
-  eventIdFor,
   fromBase64,
-  materialKey,
-  megolmContent,
-  megolmIndex,
+  olmAlgorithm,
+  olmContent,
+  olmMessageFor,
+  olmPosition,
+  outgoingPositions,
+  payloadText,
   pendingList,
-  replayDecision,
+  receivedDecision,
+  receivedKey,
   requestKind,
+  sentDecision,
   storeDatabases,
   verificationState,
 } from '../apps/client/src/platform/crypto/helpers.ts';
 
 const ALICE = '@alice:example.invalid';
-// Version 3, field 1 (tag 0x08) with the varint index, then filler. Synthetic bytes only.
-const message = (indexBytes: number[]) =>
-  Buffer.from([3, 0x08, ...indexBytes, 0x12, 2, 0xaa, 0xbb])
-    .toString('base64')
-    .replace(/=+$/, '');
+const ROOM = '!synthetic:example.invalid';
+const ID = '0193c0de-7a2b-7c3d-8e4f-0123456789ab';
+const b64 = (bytes: number[]) => Buffer.from(bytes).toString('base64').replace(/=+$/, '');
+const key = (fill: number) => Array.from({ length: 32 }, () => fill);
+// Synthetic Olm wire bytes, laid out as in the Olm specification. No real key material.
+const normal = (ratchet: number, index: number[]) => [
+  3,
+  0x0a,
+  32,
+  ...key(ratchet),
+  ...(index.length ? [0x10, ...index] : []),
+  0x22,
+  3,
+  0xaa,
+  0xbb,
+  0xcc,
+  ...Array.from({ length: 8 }, () => 0xee),
+];
+const preKey = (inner: number[]) => [
+  3,
+  0x0a,
+  32,
+  ...key(1),
+  0x12,
+  32,
+  ...key(2),
+  0x1a,
+  32,
+  ...key(3),
+  0x22,
+  inner.length,
+  ...inner,
+];
 
 test('SDK request types map to service routes and nothing else is sent', () => {
   assert.equal(requestKind('KeysUpload'), 'keys_upload');
@@ -32,56 +63,115 @@ test('SDK request types map to service routes and nothing else is sent', () => {
   assert.throws(() => requestKind(undefined));
 });
 
-test('event IDs are stable for a message ID and refuse anything but a UUID', () => {
-  const id = '0193c0de-7a2b-7c3d-8e4f-0123456789ab';
-  assert.equal(eventIdFor(id), '$' + id);
-  assert.equal(eventIdFor(id), eventIdFor(id));
-  assert.throws(() => eventIdFor('$evil:example.invalid'));
-  assert.throws(() => eventIdFor(id.toUpperCase()));
-});
-
-test('the Megolm message index is read from the wire format', () => {
-  assert.equal(megolmIndex(message([0])), 0);
-  assert.equal(megolmIndex(message([5])), 5);
-  assert.equal(megolmIndex(message([0x96, 0x01])), 150);
-  assert.throws(() => megolmIndex(Buffer.from([4, 0x08, 0]).toString('base64')));
-  assert.throws(() => megolmIndex(Buffer.from([3, 0x12, 0]).toString('base64')));
-  assert.throws(() => megolmIndex(Buffer.from([3, 0x08, 0x80, 0x80]).toString('base64')));
-  assert.throws(() => fromBase64('not base64!'));
+test('the Olm ratchet key and chain index are read from the wire format', () => {
+  const ratchet = b64(key(9));
+  assert.deepEqual(olmPosition({ type: 1, body: b64(normal(9, [5])) }), {
+    ratchetKey: ratchet,
+    index: 5,
+  });
+  assert.deepEqual(olmPosition({ type: 1, body: b64(normal(9, [0x96, 0x01])) }), {
+    ratchetKey: ratchet,
+    index: 150,
+  });
+  assert.deepEqual(olmPosition({ type: 1, body: b64(normal(9, [])) }), {
+    ratchetKey: ratchet,
+    index: 0,
+  });
+  assert.deepEqual(olmPosition({ type: 0, body: b64(preKey(normal(9, [2]))) }), {
+    ratchetKey: ratchet,
+    index: 2,
+  });
+  for (const bad of [
+    { type: 1 as const, body: b64([4, ...normal(9, [1]).slice(1)]) },
+    {
+      type: 1 as const,
+      body: b64([3, 0x0a, 31, ...key(9).slice(1), 0x10, 1, ...key(0).slice(0, 8)]),
+    },
+    { type: 1 as const, body: b64([3, 0x0a, 40, 1, 2]) },
+    { type: 1 as const, body: b64([3, 0x0b, 1, ...key(0).slice(0, 8)]) },
+    { type: 0 as const, body: b64([3, 0x0a, 32, ...key(1)]) },
+    { type: 1 as const, body: 'not base64!' },
+  ]) {
+    assert.throws(() => olmPosition(bad));
+  }
   assert.deepEqual([...fromBase64('AQI')], [1, 2]);
   assert.deepEqual([...fromBase64('AQI=')], [1, 2]);
 });
 
-test('only Megolm content reaches the SDK', () => {
-  const content = { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: message([1]), session_id: 'S' };
-  assert.equal(megolmContent(content), content);
+test('only Olm content addressed to this installation reaches the SDK', () => {
+  const message = { type: 1 as const, body: b64(normal(9, [1])) };
+  const content = { algorithm: olmAlgorithm, sender_key: 'S', ciphertext: { MINE: message } };
+  assert.equal(olmContent(content), content);
+  assert.equal(olmMessageFor(olmContent(content), 'MINE'), message);
+  assert.throws(() => olmMessageFor(olmContent(content), 'OTHER'));
+  assert.throws(() =>
+    olmMessageFor(
+      olmContent({ ...content, ciphertext: { MINE: message, OTHER: message } }),
+      'MINE',
+    ),
+  );
   for (const bad of [
     null,
     [],
     'text',
-    { ...content, algorithm: 'm.olm.v1' },
-    { ...content, session_id: '' },
-    { algorithm: content.algorithm },
+    { ...content, algorithm: 'm.megolm.v1.aes-sha2' },
+    { ...content, sender_key: '' },
+    { ...content, ciphertext: null },
+    { ...content, ciphertext: { MINE: { type: 2, body: 'x' } } },
+    { ...content, ciphertext: { MINE: { type: 1 } } },
   ]) {
-    assert.throws(() => megolmContent(bad));
+    assert.throws(() => olmContent(bad));
   }
-  assert.equal(materialKey(ALICE, megolmContent(content)), ALICE + '|S|1');
 });
 
-test('a repeat of the same envelope is allowed and anything else at that index is a replay', () => {
-  const seen = { key: 'k', messageId: 'm1', digest: 'd1' };
-  assert.equal(replayDecision(undefined, { messageId: 'm1', digest: 'd1' }), 'new');
-  assert.equal(replayDecision(seen, { messageId: 'm1', digest: 'd1' }), 'repeat');
-  assert.equal(replayDecision(seen, { messageId: 'm2', digest: 'd1' }), 'replayed');
-  assert.equal(replayDecision(seen, { messageId: 'm1', digest: 'd2' }), 'replayed');
+test('every Olm message the SDK sends on its own is seen by the sender rule', () => {
+  const content = {
+    algorithm: olmAlgorithm,
+    sender_key: 'S',
+    ciphertext: { K: { type: 1, body: b64(normal(4, [7])) } },
+  };
+  const body = { messages: { [ALICE]: { DEV: content, OTHER: { plain: true } } } };
+  assert.deepEqual(outgoingPositions(body), [{ ratchetKey: b64(key(4)), index: 7 }]);
+  assert.deepEqual(outgoingPositions({ messages: { [ALICE]: { DEV: { plain: true } } } }), []);
+  assert.deepEqual(outgoingPositions(null), []);
 });
 
-test('canonical JSON ignores key order', () => {
-  assert.equal(
-    canonicalJson({ b: 1, a: [2, { d: 3, c: 4 }] }),
-    canonicalJson({ a: [2, { c: 4, d: 3 }], b: 1 }),
-  );
-  assert.equal(canonicalJson({ a: undefined, b: 'x' }), '{"b":"x"}');
+test('a chain index used again with other bytes is a rollback; the same bytes again are a retry', () => {
+  assert.equal(sentDecision({}, 0, 'd0'), 'new');
+  assert.equal(sentDecision({ last: 3 }, 4, 'd4'), 'new');
+  assert.equal(sentDecision({ last: 3 }, 3, 'dX'), 'reused');
+  assert.equal(sentDecision({ last: 3 }, 1, 'dX'), 'reused');
+  assert.equal(sentDecision({ last: 3, digest: 'd3' }, 3, 'd3'), 'repeat');
+  assert.equal(sentDecision({ last: 3, digest: 'd3' }, 3, 'dX'), 'reused');
+});
+
+test('a received Olm message is handled once, under one message ID', () => {
+  const position = { ratchetKey: 'R', index: 2 };
+  assert.equal(receivedKey('S', position), 'S|R|2');
+  assert.equal(receivedDecision(undefined, 'm1'), 'new');
+  assert.equal(receivedDecision('m1', 'm1'), 'consumed');
+  assert.equal(receivedDecision('m1', 'm2'), 'replayed');
+});
+
+test('decrypted text counts only when bound to the sender, conversation and message ID', () => {
+  const expected = { sender: ALICE, roomId: ROOM, messageId: ID };
+  const raw = {
+    type: 'cryptochat.message',
+    sender: ALICE,
+    content: { msgtype: 'm.text', body: 'Invented text', room_id: ROOM, message_id: ID },
+  };
+  assert.equal(payloadText(raw, expected), 'Invented text');
+  for (const bad of [
+    { ...raw, type: 'm.room.message' },
+    { ...raw, sender: '@mallory:example.invalid' },
+    { ...raw, content: { ...raw.content, room_id: '!other:example.invalid' } },
+    { ...raw, content: { ...raw.content, message_id: 'another' } },
+    { ...raw, content: { ...raw.content, msgtype: 'm.notice' } },
+    { ...raw, content: { ...raw.content, body: 7 } },
+    null,
+  ]) {
+    assert.equal(payloadText(bad, expected), null);
+  }
 });
 
 test('verification state follows the SDK and needs both confirmations for done', () => {
@@ -106,10 +196,11 @@ test('verification state follows the SDK and needs both confirmations for done',
   );
 });
 
-test('store deletion covers the SDK databases and the replay record', () => {
+test('store deletion covers the SDK databases, the guard and the old replay record', () => {
   assert.deepEqual(storeDatabases('alice-1'), [
     'alice-1::matrix-sdk-crypto',
     'alice-1::matrix-sdk-crypto-meta',
+    'alice-1::cryptochat-guard',
     'alice-1::cryptochat-replay',
   ]);
   assert.deepEqual(pendingList(null, 'a'), ['a']);

@@ -72,6 +72,6 @@ Browser tests use a temporary loopback server on port 4173. Set `DEMO_PORT` to c
 
 ## Inside the repository
 
-The [Expo Router client](apps/client) uses [shared types](packages/contracts) and [fictional conversations](packages/fixtures). Browser and native integrations live in [platform adapters](apps/client/src/platform). The local build adds a [service](apps/service) with PostgreSQL as the single authority, a [wire contract](packages/contracts/src/live.ts) and a [crypto adapter](apps/client/src/platform/crypto.md) around the SDK. See the [architecture](docs/architecture.md) and [threat model](docs/threat-model.md) for the privacy boundaries and unresolved decisions.
+The [Expo Router client](apps/client) uses [shared types](packages/contracts) and [fictional conversations](packages/fixtures). Browser and native integrations live in [platform adapters](apps/client/src/platform). The local build adds a [service](apps/service) with PostgreSQL as the single authority, a [wire contract](packages/contracts/src/live.ts) and a [crypto adapter](apps/client/src/platform/crypto.md) around the SDK. See the [architecture](docs/architecture.md) and [threat model](docs/threat-model.md) for the privacy boundaries and unresolved decisions. The [privacy controls](docs/privacy.md) list every copy the local build keeps and what sign-out, deletion, blocking and reporting remove.
 
 Read [Contributing](CONTRIBUTING.md) for setup help and review expectations. Please [report security concerns privately](SECURITY.md). A distribution license has not been selected.

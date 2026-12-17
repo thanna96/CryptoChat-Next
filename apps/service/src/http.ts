@@ -101,8 +101,12 @@ export async function readJson(request: IncomingMessage): Promise<unknown> {
     chunks.push(chunk as Buffer);
   }
   if (size === 0) return {};
+  const text = Buffer.concat(chunks).toString('utf8');
+  // PostgreSQL refuses \u0000 in jsonb and logs the JSON text before it. Refuse it here so no
+  // request body reaches the database log.
+  if (text.includes('\\u0000')) throw fail('invalid_request', 'The body contains a NUL escape.');
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(text);
   } catch {
     throw fail('invalid_request', 'The body is not valid JSON.');
   }

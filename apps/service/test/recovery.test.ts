@@ -136,12 +136,15 @@ test('an unclean database stop keeps retirements, deletions, holds, blocks and v
     (await s.call('POST', '/contacts', { session: dee.session, body: { username: 'ada' } })).status,
     403,
   );
-  // Withdrawing the blocked request keeps the block as a hold.
+  // Withdrawing the blocked request leaves the block in place.
   await s.call('POST', `/contacts/${blocked.body.conversationId}/cancel`, { session: cy.session });
-  assert.equal(
-    (await s.call('POST', '/contacts', { session: cy.session, body: { username: 'ada' } })).status,
-    403,
-  );
+  const retried = await s.call('POST', '/contacts', {
+    session: cy.session,
+    body: { username: 'ada' },
+  });
+  assert.equal(retried.body.state, 'outgoing');
+  const still = (await s.call('GET', '/contacts', { session: ada.session })).body;
+  assert.equal(still.find((c: any) => c.username === 'cyn').state, 'blocked');
 });
 
 test('a stale postmaster.pid and old socket directory do not stop the next start', async (t) => {

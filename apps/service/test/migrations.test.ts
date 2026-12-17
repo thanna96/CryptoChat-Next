@@ -212,6 +212,15 @@ test('a migration that arrives with a lower number than one applied runs after i
   ]);
   assert.ok((await tables(db)).includes('earlier_rows'));
 
+  // The shipped pair: a database that took 007 from its branch first, then 006 from main.
+  const { root: root3, pool: pool3 } = fresh(t);
+  const db3 = pool3();
+  const shipped = shippedMigrations();
+  const withoutPrivacy = shipped.filter((name) => !name.startsWith('006'));
+  assert.deepEqual(await migrate(db3, migrationSet(root3, withoutPrivacy)), withoutPrivacy);
+  const late = shipped.filter((name) => name.startsWith('006'));
+  assert.deepEqual(await migrate(db3, migrationSet(root3, shipped)), late);
+
   // The rule authors follow: never depend on a higher number. On a fresh database this file runs
   // before 806 and fails, and nothing at all is applied.
   const { root: root2, pool: pool2 } = fresh(t);

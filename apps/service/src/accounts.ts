@@ -104,8 +104,18 @@ export async function requestCode(context: Context, body: unknown, client: strin
     await tx.query('delete from sign_in_codes where created_at < $1', [now - keepSeconds]);
   });
   // The same answer whether or not an account exists. Codes never reach the log.
-  if (context.mail) context.mail.deliver({ to: email, code, at: now });
+  if (context.mail) {
+    // The development page keeps an address only while one of its codes can still be used.
+    forgetMail(context, (m) => m.at + limits.codeSeconds < now);
+    context.mail.deliver({ to: email, code, at: now });
+  }
   return {};
+}
+
+function forgetMail(context: Context, drop: (message: { to: string; at: number }) => boolean) {
+  if (!context.mail) return;
+  const kept = context.mail.messages.filter((message) => !drop(message));
+  context.mail.messages.splice(0, context.mail.messages.length, ...kept);
 }
 
 const maxCodeAttempts = 5;
@@ -356,6 +366,11 @@ export async function retire(writer: Writer, installationId: string) {
   for (const message of undelivered.rows) {
     await writer.change(message.sender_account, 'message', message.id);
   }
+  // Delivered envelopes are never sent again, so the service drops their payload too.
+  await tx.query(
+    'update messages set ciphertext = null where recipient_installation = $1 and ciphertext is not null',
+    [installationId],
+  );
   await tx.query('delete from to_device where installation_id = $1', [installationId]);
   await tx.query('delete from to_device_txns where installation_id = $1', [installationId]);
   await tx.query('delete from device_keys where installation_id = $1', [installationId]);
@@ -446,25 +461,53 @@ export async function logout(context: Context, caller: Caller) {
   });
 }
 
+/**
+ * Deletes the account and everything the service holds about it: installations, sessions,
+ * grants, keys, queued to-device events it sent, contacts with their verification flags, every
+ * message to or from it, its sign-in codes, its sync log and reports about it. Reports it made
+ * name no reporter and stay until the retention period ends.
+ */
 export async function deleteAccount(context: Context, caller: Caller) {
-  await write(context, async (writer) => {
+  const email = await write(context, async (writer) => {
     const { tx } = writer;
-    await tx.query('select 1 from accounts where id = $1 for update', [caller.accountId]);
+    const account = await tx.query<{ email: string; email_hash: string }>(
+      'select email, email_hash from accounts where id = $1 for update',
+      [caller.accountId],
+    );
+    // Earlier key notices about the account in anyone's sync log. Retiring below adds one fresh
+    // notice per contact so their crypto clients forget its devices.
+    await tx.query("delete from changes where kind = 'keys' and ref = $1", [caller.userId]);
     await retire(writer, caller.installationId);
     const peers = await tx.query<{ peer: string }>(
       `select case when low = $1 then high else low end as peer from conversations
        where low = $1 or high = $1`,
       [caller.accountId],
     );
-    const senders = await tx.query<{ id: string; sender_account: string }>(
-      'select id, sender_account from messages where recipient_account = $1',
+    // Each contact learns that the conversation is gone. Their app removes it on the next sync.
+    for (const { peer } of peers.rows) await writer.change(peer, 'contacts');
+    // Sessions have no foreign key. Without them a deleted session is simply unknown.
+    await tx.query(
+      'delete from sessions where installation_id in (select id from installations where account_id = $1)',
       [caller.accountId],
     );
-    for (const { peer } of peers.rows) await writer.change(peer, 'contacts');
-    for (const message of senders.rows) {
-      await writer.change(message.sender_account, 'message', message.id);
-    }
-    // Cascades remove installations, conversations, messages and keys.
+    await tx.query('delete from to_device where event ->> $1 = $2', ['sender', caller.userId]);
+    await tx.query('delete from sign_in_codes where email_hash = $1', [
+      account.rows[0]?.email_hash,
+    ]);
+    await tx.query('delete from reports where reported_account = $1', [caller.accountId]);
+    // No sync log keeps a reference to the deleted conversations or messages.
+    await tx.query(
+      `delete from changes where ref in (
+         select id::text from conversations where low = $1 or high = $1
+         union all
+         select id::text from messages where sender_account = $1 or recipient_account = $1)`,
+      [caller.accountId],
+    );
+    // Cascades remove installations, grants, conversations, messages and keys.
     await tx.query('delete from accounts where id = $1', [caller.accountId]);
+    // Last, because the changes above add rows for the account.
+    await tx.query('delete from changes where account_id = $1', [caller.accountId]);
+    return account.rows[0]?.email ?? null;
   });
+  if (email) forgetMail(context, (message) => message.to === email);
 }

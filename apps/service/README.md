@@ -94,7 +94,7 @@ Sign-in, username checks and contact requests are open to anyone who can reach t
 
 Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart. The memory counters reset when the service restarts, which only the person running it can do. A hosted service with several processes would need a shared store. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine.
 
-A declined request stops the same person asking again for 30 days. Withdrawing a request that the other person blocked turns the block into a hold without end. Both are rows in `request_holds`, refused with the same `forbidden` answer, and deleted with either account. The person who declined or blocked can still send a request, which lifts the hold. A crossing request does not accept one the other person blocked.
+A declined request stops the same person asking again for 30 days. Withdrawing a request that the other person blocked leaves the request and the block in place. Declining a request one has blocked turns the block into a hold without end. Both are rows in `request_holds`, refused with the same `forbidden` answer, and deleted with either account. The person who declined or blocked can still send a request, which lifts the hold. A crossing request does not accept one the other person blocked.
 
 Code requests answer the same for every address and never look up the account. A wrong code, a used code and an address without a code give the same answer. Lookups need a session and return the username only. A contact request carries only a username and ignores other fields. A taken username is no more informative than a lookup and counts as one.
 
@@ -104,6 +104,7 @@ It can see:
 
 - Each account's normalized email address. It is stored on the account row only and is never returned by any API or written to the log. Codes and grants are keyed by an HMAC of the address.
 - Usernames, contact relationships, block flags, verification flags and generations, and reports (the reported account and the reason only).
+- When each side last blocked the other, and when each side last reported the other. A report row never names the reporter.
 - Installation kind, generation and enrollment time. Hashes of sessions, grants and sign-in codes.
 - Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, and whether the read indicator showed.
 - Public device, one-time, fallback and cross-signing keys and signatures, as the crypto SDK uploads them. It also queues to-device events, whose content is opaque.
@@ -120,4 +121,12 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - One active installation per account is enforced by a partial unique index. A replacement retires the old installation first, inside one transaction under a lock on the account row. It is idempotent on `requestId`.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller sent or fetched.
 - Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`.
+  <<<<<<< HEAD
 - Rate limits are described under [Public entry points](#public-entry-points).
+  \=======
+- A block clears every undelivered envelope in the conversation and records the block time. Messages attempted before either side's latest block are refused with `expired`, so an unblock never brings them back. Reports are deleted 30 days after they were made. One report per person and contact counts within that period.
+- Account deletion removes every row about the account, including sessions, sign-in codes, its sync log and reports about it. Sign-out drops every payload addressed to the installation. The [privacy controls](../../docs/privacy.md) list what stays.
+- Request bodies containing a `\u0000` escape are refused, because PostgreSQL would log the JSON text before it.
+- Rate limits are kept in memory per process. Tests raise them through `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.
+
+> > > > > > > origin/main

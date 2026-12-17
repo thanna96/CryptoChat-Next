@@ -39,9 +39,8 @@ test('code issuance answers alike for every address and its limits survive a res
   assert.ok(daily.body.error.retryAfter > 600);
   s.clock.offset += day;
   assert.equal((await ask()).status, 202);
-  // Mail to one address is bounded by the same counts. The restart emptied the in-memory sink,
-  // which now holds the two codes issued since.
-  assert.equal((await s.mail()).filter((m) => m.to === email).length, 2);
+  // Mail to one address is bounded by the same counts, and the sink keeps only usable codes.
+  assert.equal((await s.mail()).filter((m) => m.to === email).length, 1);
 });
 
 test('one client cannot flood codes or guesses across many addresses', async (t) => {
@@ -157,7 +156,7 @@ test('declines hold repeat requests, a block survives withdrawal, and pairs are 
   assert.equal((await ask(ada, 'bea')).status, 201, 'the hold expires');
   await act(ada, (await ask(ada, 'bea')).body.conversationId, 'cancel');
 
-  // Blocked: repeats change nothing, and withdrawing keeps the block as a hold with no end.
+  // Blocked: repeats and withdrawals change nothing, and a decline keeps the block as a hold.
   const pending = await ask(cyn, 'dee');
   const id = pending.body.conversationId;
   assert.equal((await act(dee, id, 'block')).status, 200);
@@ -165,7 +164,11 @@ test('declines hold repeat requests, a block survives withdrawal, and pairs are 
   const again = await ask(cyn, 'dee');
   assert.equal(again.body.state, 'outgoing', 'the requester is not told about the block');
   assert.deepEqual((await s.call('GET', '/contacts', { session: dee.session })).body, before);
+  // Withdrawing does not clear the block: the request quietly stays.
   assert.equal((await act(cyn, id, 'cancel')).status, 204);
+  assert.deepEqual((await s.call('GET', '/contacts', { session: dee.session })).body, before);
+  // Declining a blocked request turns the block into a hold without end.
+  assert.equal((await act(dee, id, 'decline')).status, 204);
   s.clock.offset += 10 * declineHoldSeconds;
   const held = await ask(cyn, 'dee');
   assert.deepEqual(held.body, repeat.body, 'a block and a decline look the same');

@@ -42,6 +42,9 @@ const days = (seconds: number) => {
   return (words[count] ?? String(count)) + (count === 1 ? ' day' : ' days');
 };
 
+/** Matches the service's report retention. */
+const reportRetentionDays = 30;
+
 export const lifetimeLabel = `${Math.round(limits.readSeconds / 86_400)}d after read`;
 
 export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props) {
@@ -314,6 +317,7 @@ function Details({
 }) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
+  const [reason, setReason] = useState<ReportReason | null>(null);
   const blocked = contact.state === 'blocked';
   const favorite = !!engine.getState().favorites[contact.conversationId];
   return (
@@ -358,26 +362,70 @@ function Details({
       >
         {blocked ? 'Unblock' : 'Block'}
       </Button>
+      <Text style={shared.sub}>
+        {blocked
+          ? 'Unblocking lets you chat again. Earlier messages do not come back.'
+          : 'Blocking removes your messages with them from this browser now and stops new messages. They are not told. Copies they already have expire on their own schedule.'}
+      </Text>
       {!reporting ? (
-        <Button quiet onPress={() => setReporting(true)} label={`Report @${contact.username}`}>
+        <Button
+          quiet
+          onPress={() => {
+            setFeedback(null);
+            setReporting(true);
+          }}
+          label={`Report @${contact.username}`}
+        >
           Report
         </Button>
-      ) : (
+      ) : !reason ? (
         <Section title="Why are you reporting them?">
-          {reasons.map(([reason, text]) => (
+          {reasons.map(([value, text]) => (
             <Small
-              key={reason}
+              key={value}
               label={`Report for ${text.toLowerCase()}`}
-              onPress={async () => {
-                setReporting(false);
-                setFeedback(
-                  (await engine.report(contact.conversationId, reason)) ?? 'Report sent.',
-                );
-              }}
+              onPress={() => setReason(value)}
             >
               {text}
             </Small>
           ))}
+          <Small label="Cancel report" onPress={() => setReporting(false)}>
+            Cancel
+          </Small>
+        </Section>
+      ) : (
+        <Section title="Check the report">
+          <View accessibilityLabel="Report preview" style={styles.preview}>
+            <Text style={styles.copy}>Account: @{contact.username}</Text>
+            <Text style={styles.copy}>
+              Reason: {reasons.find(([value]) => value === reason)?.[1]}
+            </Text>
+          </View>
+          <Text style={shared.sub}>
+            Only this account and reason are sent. No messages, screenshots or other text are
+            included, and the report does not say who sent it. Reports are deleted after{' '}
+            {days(reportRetentionDays * 86_400)}. Blocking is separate and sends no report.
+          </Text>
+          <Small
+            label="Send report"
+            onPress={async () => {
+              const chosen = reason;
+              setReason(null);
+              setReporting(false);
+              setFeedback((await engine.report(contact.conversationId, chosen)) ?? 'Report sent.');
+            }}
+          >
+            Send report
+          </Small>
+          <Small
+            label="Cancel report"
+            onPress={() => {
+              setReason(null);
+              setReporting(false);
+            }}
+          >
+            Cancel
+          </Small>
         </Section>
       )}
       <Feedback text={feedback} />
@@ -549,8 +597,11 @@ function Settings({
       ) : (
         <>
           <Text style={styles.copy}>
-            Delete @{account.username}? Your contacts and messages are removed and the username
-            stops working. This cannot be undone.
+            Delete @{account.username}? The service removes your account, contacts, sign-in codes
+            and every message it still holds, and this browser removes its copies. Your contacts’
+            apps remove your conversation when they next connect, but copies they saved outside
+            CryptoChat stay. Reports you made stay, without your name, until they are deleted after{' '}
+            {days(reportRetentionDays * 86_400)}. The username is released. This cannot be undone.
           </Text>
           <Button onPress={async () => setFeedback(await engine.deleteAccount())}>
             Delete account permanently
@@ -592,6 +643,7 @@ const styles = StyleSheet.create({
   body: { padding: 20, gap: 13 },
   profile: { alignItems: 'center', gap: 5, paddingBottom: 8 },
   copy: { fontSize: 15, lineHeight: 22, color: colors.ink },
+  preview: { gap: 4, padding: 12, borderRadius: 12, backgroundColor: colors.canvas },
   toggle: { gap: 14, paddingVertical: 7 },
   name: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 3 },
   owner: { gap: 12, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 18 },

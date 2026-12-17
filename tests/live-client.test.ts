@@ -11,6 +11,9 @@ import {
   applyUpdate,
   canRecordRead,
   deadlineOf,
+  droppedCount,
+  droppedSummary,
+  droppedText,
   idStillAcceptable,
   markerFor,
   mergeContacts,
@@ -566,6 +569,101 @@ test('a cleared update removes the local copy at its deadline', async () => {
   );
   assert.equal(live.getState().messages.m1, undefined);
   live.stop();
+});
+
+test('a dropped message keeps its text and deadline, says why, survives a reload and expires', async () => {
+  const kv = memoryKv();
+  const mine: LocalMessage = {
+    id: 'mine1',
+    conversationId: 'c1',
+    from: 'me',
+    text: 'Invented note to a retired installation.',
+    timeMs: t0 * 1000,
+    acceptedAt: t0,
+    deadline: t0 + limits.unreadSeconds,
+    status: 'sent',
+    ciphertext: { opaque: 'mine1' },
+    submitted: true,
+  };
+  await kv.set('msg:mine1', mine);
+  const first = await engine(() => undefined, { kv, now: { ms: (t0 + 60) * 1000 } });
+  const dropped = {
+    messageId: 'mine1',
+    conversationId: 'c1',
+    status: 'dropped' as const,
+    deadline: t0 + limits.unreadSeconds,
+    cleared: true,
+  };
+  await first.live.applySync(syncResponse({ updates: [dropped], serverTime: t0 + 60 }), false);
+  const kept = first.live.getState().messages.mine1!;
+  assert.equal(kept.status, 'dropped');
+  assert.equal(kept.text, mine.text);
+  assert.equal(kept.deadline, t0 + limits.unreadSeconds, 'the deadline is neither moved nor reset');
+  assert.equal(kept.ciphertext, undefined, 'nothing is kept for a resend');
+  const shown = toView({ ...first.live.getState(), now: t0 + 60 }).conversations[0]!.messages[0]!;
+  assert.equal(shown.delivery, 'dropped');
+  assert.equal(shown.note, droppedText);
+  assert.equal(droppedCount(first.live.getState().messages, 'c1', t0 + 60), 1);
+  assert.equal(droppedCount(first.live.getState().messages, 'c1', t0 + limits.unreadSeconds), 0);
+  assert.equal(
+    droppedSummary(1),
+    '1 message you sent was not delivered: their installation was replaced or signed out first.',
+  );
+  assert.match(droppedSummary(2), /^2 messages you sent were not delivered/);
+  // A later status never turns it back, and nothing was sent for it.
+  await first.live.applySync(
+    syncResponse({ updates: [{ ...dropped, status: 'sent' }], serverTime: t0 + 61 }),
+    false,
+  );
+  assert.equal(first.live.getState().messages.mine1?.status, 'dropped');
+  assert.equal(first.http.calls.filter((c) => c.path.includes('/messages/')).length, 0);
+  first.live.stop();
+
+  // A reload before the deadline shows the same.
+  const second = await engine(() => undefined, {
+    kv,
+    now: { ms: (t0 + limits.unreadSeconds - 1) * 1000 },
+  });
+  assert.equal(second.live.getState().messages.mine1?.status, 'dropped');
+  second.live.stop();
+  // A reload at the deadline removes it, and a later full sync never brings it back.
+  const third = await engine(() => undefined, {
+    kv,
+    now: { ms: (t0 + limits.unreadSeconds) * 1000 },
+  });
+  assert.equal(third.live.getState().messages.mine1, undefined);
+  await third.live.applySync(
+    syncResponse({ updates: [dropped], serverTime: t0 + limits.unreadSeconds }),
+    true,
+  );
+  assert.equal(third.live.getState().messages.mine1, undefined);
+  third.live.stop();
+});
+
+test('a message stopped silently, as by a block, keeps showing Sent without a notice', () => {
+  const mine: LocalMessage = {
+    id: 'mine2',
+    conversationId: 'c1',
+    from: 'me',
+    text: 'Invented note stopped by a block.',
+    timeMs: t0 * 1000,
+    acceptedAt: t0,
+    deadline: t0 + limits.unreadSeconds,
+    status: 'sent',
+  };
+  const next = applyUpdate(
+    mine,
+    {
+      messageId: 'mine2',
+      conversationId: 'c1',
+      status: 'sent',
+      deadline: t0 + limits.unreadSeconds,
+      cleared: true,
+    },
+    t0 + 60,
+  );
+  assert.equal(next?.status, 'sent');
+  assert.equal(next?.deadline, t0 + limits.unreadSeconds);
 });
 
 test('expired copies are removed on load before anything renders', async () => {

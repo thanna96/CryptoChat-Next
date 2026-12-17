@@ -360,8 +360,13 @@ async function announceInstallation(writer: Writer, accountId: string) {
  * Retires an installation. Everything addressed to it is deleted and never re-addressed: its
  * undelivered envelopes (cleared), queued to-device events, device and one-time keys and the account's
  * cross-signing keys. Every verification involving the account is cleared in both directions.
+ *
+ * On a replacement or sign-out (`deleting` false) each undelivered message is marked dropped and
+ * its sender is told, keeping the deadline it had. That includes one a block already stopped, so a
+ * blocked sender sees exactly what anyone else sees. Account deletion removes the conversations
+ * instead, so it keeps the earlier clearing.
  */
-export async function retire(writer: Writer, installationId: string) {
+export async function retire(writer: Writer, installationId: string, deleting = false) {
   const { tx, now } = writer;
   const { rows } = await tx.query<{ account_id: string }>(
     `update installations set status = 'retired', retired_at = $2
@@ -371,12 +376,19 @@ export async function retire(writer: Writer, installationId: string) {
   const accountId = rows[0]?.account_id;
   if (!accountId) return;
   // The payload is dropped and the row cleared so the sender learns the copy is gone.
-  const undelivered = await tx.query<{ id: string; sender_account: string }>(
-    `update messages set ciphertext = null, cleared = true, deadline = least(deadline, $2)
-     where recipient_installation = $1 and delivered_at is null and not cleared
-     returning id, sender_account`,
-    [installationId, now],
-  );
+  const undelivered = deleting
+    ? await tx.query<{ id: string; sender_account: string }>(
+        `update messages set ciphertext = null, cleared = true, deadline = least(deadline, $2)
+         where recipient_installation = $1 and delivered_at is null and not cleared
+         returning id, sender_account`,
+        [installationId, now],
+      )
+    : await tx.query<{ id: string; sender_account: string }>(
+        `update messages set ciphertext = null, cleared = true, dropped = true
+         where recipient_installation = $1 and delivered_at is null and deadline > $2
+         returning id, sender_account`,
+        [installationId, now],
+      );
   for (const message of undelivered.rows) {
     await writer.change(message.sender_account, 'message', message.id);
   }
@@ -577,7 +589,7 @@ export async function deleteAccount(context: Context, caller: Caller) {
     // Earlier key notices about the account in anyone's sync log. Retiring below adds one fresh
     // notice per contact so their crypto clients forget its devices.
     await tx.query("delete from changes where kind = 'keys' and ref = $1", [caller.userId]);
-    await retire(writer, caller.installationId);
+    await retire(writer, caller.installationId, true);
     const peers = await tx.query<{ peer: string }>(
       `select case when low = $1 then high else low end as peer from conversations
        where low = $1 or high = $1`,

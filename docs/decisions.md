@@ -18,7 +18,7 @@ For the first beta, choose one iPhone or one browser profile. Two people can cha
 
 A sign-in elsewhere must never silently displace the current installation. For the first proof, treat switching as a reset. Explain the loss of history and trust before confirmation. Cancel leaves the original installation unchanged. A successful replacement retires the old installation, starts a fresh identity without history and requires both contacts to verify again. Losing the installation allows recovery of the account name under the same reset rules. The service cannot erase copies already held offline.
 
-**17 December 2026 UTC.** A message still unread when its recipient switches installations cannot be read by the new one, so the service drops it. The owner decided that the sender is told when this happens. Until that is built the message disappears from the sender's conversation without a word.
+**17 December 2026 UTC.** A message still unread when its recipient switches installations cannot be read by the new one, so the service drops it. The owner decided that the sender is told when this happens. The local build shows the sender's copy as not delivered, with the reason, until its usual deadline. It is never sent again by itself.
 
 ## A shared clock for each message
 

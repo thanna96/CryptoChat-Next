@@ -119,7 +119,7 @@ It can see:
 - When each side last blocked the other, and when each side last reported the other. A report row never names the reporter.
 - Installation kind, generation and enrollment time. Hashes of sessions, grants and sign-in codes.
 - The highest storage counters each installation reported and the run IDs of its last 32 page loads. A counter is a number of changes, not content.
-- Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, and whether the read indicator showed.
+- Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, whether the read indicator showed, and whether the message was dropped by a replacement or sign-out.
 - Public device, one-time, fallback and cross-signing keys and signatures, as the crypto SDK uploads them. It also queues to-device events, whose content is opaque.
 
 It cannot see:
@@ -132,6 +132,7 @@ Copies already delivered to a device are outside its control. Retirement deletes
 ## Behavior notes
 
 - One active installation per account is enforced by a partial unique index. A replacement retires the old installation first, inside one transaction under a lock on the account row. It is idempotent on `requestId`.
+- A replacement or sign-out drops every message still undelivered to the retired installation and reports it to its sender as `dropped`, with the deadline it already had, in the same sync that resets verification (`020_dropped_messages`). A message a block already stopped is reported the same way, so the report never shows the block. Delivered messages keep their status, so a read hidden by the reader stays hidden. Account deletion reports nothing: the conversation goes.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller sent or fetched.
 - Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`.
 - A new message ID is accepted from five minutes before its attempt time until 24 hours 5 minutes after it, option (b) in `proofs/postgres/expiry.md`. A repeat of an ID the service holds, with the same bytes, returns the original acceptance at any time before the record is cleared. Every acceptance is also reported to the sender's own sync, so a lost reply is reconciled without a resubmission.

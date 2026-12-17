@@ -24,7 +24,7 @@ import { useActiveTab } from '../platform/tabs';
 import { apiBase, createApi } from './api';
 import { LiveEngine, type EngineState } from './engine';
 import { LiveDialogs, type LiveSheet } from './LiveDialogs';
-import { toView } from './model';
+import { droppedCount, droppedSummary, toView } from './model';
 import { SignIn } from './SignIn';
 
 const base = apiBase(process.env.EXPO_PUBLIC_CRYPTOCHAT_API);
@@ -358,6 +358,7 @@ function Pending({
     !incoming;
   const changed = state.held[conversationId] || state.peers[contact.cryptoUserId]?.changed;
   const paused = Boolean(state.pinConflicts[conversationId]);
+  const dropped = paused ? 0 : droppedCount(state.messages, conversationId, engine.now());
   let title = `Verify ${who} first`;
   let body = 'Chatting starts after both of you verify each other.';
   if (paused) {
@@ -385,6 +386,11 @@ function Pending({
         {title}
       </Text>
       <Text style={styles.explanation}>{body}</Text>
+      {dropped > 0 && (
+        <Text role="status" style={styles.explanation}>
+          {droppedSummary(dropped)}
+        </Text>
+      )}
       {paused ? null : contact.state === 'blocked' ? (
         <Button onPress={() => show('details')}>Chat details</Button>
       ) : state.crypto !== 'ready' ? null : incoming ? (

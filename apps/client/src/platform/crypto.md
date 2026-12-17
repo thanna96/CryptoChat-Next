@@ -22,16 +22,18 @@ The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if
 
 - **One writer.** A store must be open in at most one tab. The adapter serializes every call within one session and refuses a second `open()` of the same store in one page (`store_busy`). The live client handles tab leadership across tabs.
 - Do not await a session call inside the `send` callback. It runs while the session holds its lock.
-- Call `receiveSync()` before decrypting the envelopes from the same sync response. If a room key has not arrived, `decrypt()` rejects with `missing_key`. Keep the envelope and retry after the next sync.
+- Call `receiveSync()` before decrypting the envelopes from the same sync response. If the sender's device keys are not known yet, `decrypt()` rejects with `missing_key`. Keep the envelope and retry after the next sync.
+- Pass `checkState` to `open()`. The adapter calls it with its stored counter before the SDK loads, and does not open if it rejects. The live client reports the counter to the service there (see [Rollback](#rollback)). After every encrypt or decrypt, report `generation()` again.
+- Decrypt a message once. Olm deletes the message key while decrypting, so a second `decrypt()` of the same envelope is refused (`replayed`). Commit the text before acknowledging the envelope. A crash between the two loses that message on this installation.
 - `peer()` fetches the contact's keys from the service on every call.
 - Verification is to-device SAS between two people with exactly one device each. Otherwise `requestVerification()` rejects with `device_count`. The requester starts SAS automatically once the request is accepted. The other side accepts it automatically. Comparing still needs each person's `confirmMatch()` or `reportMismatch()`. Incoming requests that arrived before `onVerification()` was registered are delivered to the first listener. `Verification` methods are bound, so you can pass them as callbacks.
 - Errors are `CryptoRefused` with a `code`. Their messages never contain message text.
 
 ## What is persisted in IndexedDB
 
-- `<storeName>::matrix-sdk-crypto` and `<storeName>::matrix-sdk-crypto-meta` hold the SDK's account, device keys, private cross-signing keys, Olm and Megolm sessions, tracked users and trust. **They are not encrypted at rest.** There is no platform-protected key to wrap them, and a key stored next to them would add nothing.
-- `<storeName>::cryptochat-replay` maps sender, session and message index to the message ID and a SHA-256 of the ciphertext content. It holds no text.
-- `localStorage` key `cryptochat.crypto.pending-deletes` lists stores that are waiting to be deleted.
+- `<storeName>::matrix-sdk-crypto` and `<storeName>::matrix-sdk-crypto-meta` hold the SDK's account, device keys, private cross-signing keys, Olm sessions, tracked users and trust. **They are not encrypted at rest.** There is no platform-protected key to wrap them, and a key stored next to them would add nothing.
+- `<storeName>::cryptochat-guard` holds a counter that rises with every change and the Olm positions this installation sent and received. A sent position is the recipient key, the sender's ratchet key, the chain index and a SHA-256 of the ciphertext. A received position is the sender key, ratchet key and chain index with the message ID. It holds no text and no key material. Positions are read from the Olm wire format, not computed. It lives as long as the installation.
+- `localStorage` key `cryptochat.crypto.pending-deletes` lists stores that are waiting to be deleted. A legacy `<storeName>::cryptochat-replay` from earlier builds is deleted with the store.
 
 ## Deleting a store
 
@@ -39,10 +41,32 @@ The SDK does not release its IndexedDB connection on `close()`, so a store opene
 
 ## What the adapter refuses
 
-- `encrypt()` refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The room key is shared only with `errorOnUnverifiedUserProblem`. The adapter then checks that every recipient device is a verified device of that contact (`unsigned_device`, otherwise). It never encrypts for a fallback or returns text.
-- `decrypt()` requires `TrustRequirement.CrossSigned`, the claimed sender, an `m.text` message and a sender device that this installation verified. Otherwise it rejects with `undecryptable`.
-- **Replays.** The SDK decrypts a replayed Megolm event without error. The adapter refuses any second ciphertext at an accepted sender, session and message index (`replayed`), including the same bytes under a new message ID. The same envelope again (same message ID and bytes) decrypts again. The client store should still keep one copy per message ID. Restoring an older copy of browser storage defeats this record, as the [candidate proof](https://github.com/thanna96/CryptoChat-Next/issues/6) showed.
+- `encrypt()` refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The contact must have exactly one device and it must be verified (`device_count`, `unsigned_device`). The text is encrypted for that device alone with the SDK's `Device.encryptToDeviceEvent` (`m.olm.v1.curve25519-aes-sha2`, event type `cryptochat.message`) under `errorOnUnverifiedUserProblem`. The encrypted payload binds the conversation and message ID. No Megolm room key is shared. It never encrypts for a fallback or returns text.
+- `decrypt()` requires `TrustRequirement.CrossSigned`, the claimed sender, a device of that sender this installation verified, an `m.text` payload and the expected conversation and message ID. Otherwise it rejects with `undecryptable`. Megolm envelopes from earlier builds are refused the same way.
+- **Replays and deleted keys.** Olm deletes each message key once it has decrypted with it. The SDK refuses the same ciphertext again, including after a restart, and including a first message sent with a one-time or fallback key. The guard refuses a second ciphertext at a position it already accepted (`replayed`) and a retained copy of a message it already showed (`undecryptable`).
+- **Rollback.** See below. A refusal is `rolled_back`, and every later call on that session is refused too.
 - It sends no room messages, key backups or plaintext anywhere. It does not log.
+
+## Rollback
+
+The [candidate proof](../../../../proofs/candidate/README.md#older-profile-restored--stop) showed that a restored older profile shows a handled message again and that a restored older sender reuses a message index. Neither the SDK nor any store in the same profile can tell that it was restored. The adapter and the live client close this with a check outside the profile:
+
+1. The guard counter and the live client's own counter (`generation` in `cryptochat-live`) each rise with every change and are written with strict durability.
+2. The live client sends `x-cryptochat-state: <run>:<crypto>:<app>` on every authenticated call. `<run>` is new on every page load. The service keeps the highest pair it has seen for the installation and the last 32 runs.
+3. A new run reporting a lower counter is a restored copy. The service retires the installation, as if it was replaced, and answers `state_rolled_back`. The client wipes the profile. The person signs in again with a fresh identity and their contacts verify them again. A lower counter from a run already seen is a late request and is ignored.
+4. `open()` runs that check before the SDK loads. A restored profile therefore never sends with the older ratchet state and never decrypts with it inside the client.
+5. If only the SDK databases are restored, the guard still holds the newer positions. Encrypting again at a sent position with different bytes, or decrypting at a received position, is refused with `rolled_back` before anything leaves. The live client signs out and wipes.
+
+What it does not cover:
+
+- A copy run outside this client still holds the keys of every message it had not yet decrypted. The [check](#checks) reads a later message that way.
+- Detection is only as fresh as the last report. A change made offline, then restored before the next report, is not detected by the service. The guard still covers it if only the SDK databases were restored.
+- A profile restored with the guard and app store together but no counter advance since the last report is not detected.
+- A restored copy shows its stored conversation until the service answers. It shows nothing new.
+- Undelivered ciphertext that the service deletes on expiry stays decryptable to a copy of the recipient's store, because Olm keeps the keys it has not used yet.
+- Old ratchet state may remain in browser files after it changes. This was not measured for Olm.
+
+## Checks
 
 ## Checks
 
@@ -51,4 +75,4 @@ node apps/client/scripts/crypto-check.mjs chromium|webkit            # adapter s
 node apps/client/scripts/crypto-check.mjs chromium|webkit --export   # real expo export build
 ```
 
-The runner opens two persistent browser profiles and relays through `proofs/verification/relay.mjs` over loopback. `--export` writes a temporary route, exports, removes the route and serves the export. Pure helpers are covered by `tests/live-crypto.test.ts`.
+The runner opens two persistent browser profiles and relays through `proofs/verification/relay.mjs` over loopback. It also copies closed profiles and individual databases, restores them and replays retained ciphertext. `--export` writes a temporary route, exports, removes the route and serves the export. Pure helpers are covered by `tests/live-crypto.test.ts`.

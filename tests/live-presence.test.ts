@@ -152,7 +152,15 @@ test('a hidden tab, a dialog, another conversation and my own messages never cou
   });
   await live.applySync(
     syncResponse({
-      contacts: [contact(), contact({ conversationId: 'c2', roomId: '!c2:local', username: 'x' })],
+      contacts: [
+        contact(),
+        contact({
+          conversationId: 'c2',
+          roomId: '!c2:local',
+          username: 'test_sam',
+          cryptoUserId: '@sam:local',
+        }),
+      ],
       messages: [envelope('m1'), envelope('m2', { conversationId: 'c2' })],
       serverTime: t0,
     }),

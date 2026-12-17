@@ -34,7 +34,7 @@ PostgreSQL 16 server binaries are needed. The script looks in `CRYPTOCHAT_PG_BIN
 | `CRYPTOCHAT_LOCAL_DIR`        | Data directory of `npm run live`. Default `.local` in the checkout.          |
 | `CRYPTOCHAT_EXIT_WITH_PARENT` | `1` stops the service when its stdin closes. The live script sets it.        |
 
-The `/dev/*` pages answer only loopback clients. The service listens on 127.0.0.1 only. Development CORS allows `http://localhost:8081` and `http://127.0.0.1:8081` for the Expo dev server.
+The `/dev/*` pages answer only loopback clients. The service listens on 127.0.0.1 only. Development CORS allows `http://localhost:8081` and `http://127.0.0.1:8081` for the Expo dev server, on `/api` only.
 
 ## Data
 

@@ -490,6 +490,7 @@ test('receiving decrypts once, posts delivered, reads once and refuses a replay 
   // Not visible: no read.
   live.setVisible(false);
   live.setViewing('c1');
+  live.setPresented('c1', ['m1']);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(live.getState().messages.m1?.readAt, undefined);
   clock.ms += 60_000;

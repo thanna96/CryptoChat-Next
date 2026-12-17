@@ -221,6 +221,7 @@ test('a suspended tab resuming after the deadline removes the copy without repor
   // The thread is open but the tab is hidden, then suspended: no timers run.
   live.setVisible(false);
   live.setViewing('c1');
+  live.setPresented('c1', ['m1']);
   await settle();
   clock.ms = (t0 + limits.unreadSeconds) * 1000;
   // Resuming applies deadlines before anything can count as a read.
@@ -300,6 +301,7 @@ test('an offline first read just before day seven keeps this copy for its own se
   const readAt = t0 + limits.unreadSeconds - 60;
   clock.ms = readAt * 1000;
   live.setViewing('c1');
+  live.setPresented('c1', ['m1']);
   await settle();
   assert.equal(live.getState().messages.m1?.readAt, readAt);
   assert.equal(live.getState().messages.m1?.readPending, true);

@@ -6,22 +6,42 @@ import { ApiFailure } from './http.ts';
 
 export type RateRule = { count: number; seconds: number };
 export type RateLimits = {
-  /** Code issuance per address and per client address. */
+  /** Codes per email address. Counted in the database, so it holds across restarts. */
   code: RateRule;
-  /** Verification attempts per address. */
+  /** Codes per email address over a longer window, also in the database. Bounds mail and guessing. */
+  codeDay: RateRule;
+  /** Codes per client network address. On the local build every client is 127.0.0.1. */
+  codeClient: RateRule;
+  /** Verification attempts per email address. */
   verify: RateRule;
-  /** Username lookups per account. */
+  /** Verification attempts per client network address. */
+  verifyClient: RateRule;
+  /** Username checks per account: exact lookups, contact requests and taken usernames. */
   lookup: RateRule;
   /** Contact requests per account. */
   request: RateRule;
+  /** Contact requests from one account to one other account. */
+  requestPair: RateRule;
 };
 
 export const defaultRateLimits: RateLimits = {
   code: { count: 5, seconds: 600 },
+  codeDay: { count: 20, seconds: 86_400 },
+  codeClient: { count: 30, seconds: 600 },
   verify: { count: 20, seconds: 600 },
-  lookup: { count: 60, seconds: 60 },
+  verifyClient: { count: 100, seconds: 600 },
+  lookup: { count: 30, seconds: 600 },
   request: { count: 30, seconds: 3600 },
+  requestPair: { count: 3, seconds: 86_400 },
 };
+
+/** Lifts every limit. For tests and checks only. */
+export const relaxedRateLimits = Object.fromEntries(
+  Object.keys(defaultRateLimits).map((name) => [name, { count: 100_000, seconds: 60 }]),
+) as RateLimits;
+
+/** A declined request holds further requests from the same person for this long. */
+export const declineHoldSeconds = 30 * 86_400;
 
 /**
  * Reads `CRYPTOCHAT_RATE_LIMITS` for local tests: `relaxed` lifts every limit, or a JSON object
@@ -29,10 +49,7 @@ export const defaultRateLimits: RateLimits = {
  */
 export function rateLimitsFromEnv(value: string | undefined): Partial<RateLimits> {
   if (value === undefined || value.trim() === '') return {};
-  const relaxed = { count: 100_000, seconds: 60 };
-  if (value.trim() === 'relaxed') {
-    return { code: relaxed, verify: relaxed, lookup: relaxed, request: relaxed };
-  }
+  if (value.trim() === 'relaxed') return { ...relaxedRateLimits };
   let parsed: unknown;
   try {
     parsed = JSON.parse(value);
@@ -69,11 +86,21 @@ export class MailSink {
   }
 }
 
-/** Fixed-window counters in memory. Enough for one local process. */
+export const rateLimited = (retryAfter: number) =>
+  new ApiFailure('rate_limited', 'Too many attempts. Try again later.', {
+    retryAfter: Math.max(1, retryAfter),
+  });
+
+/**
+ * Fixed-window counters in memory for one local process. They reset when the process restarts.
+ * Expired windows are dropped once the map passes `maxEntries`; if it is still full, the oldest
+ * windows go first, so memory stays bounded whatever callers send.
+ */
 export class Limiter {
+  static maxEntries = 50_000;
   rules: RateLimits;
   clock: Clock;
-  windows = new Map<string, { start: number; count: number }>();
+  windows = new Map<string, { end: number; count: number }>();
   constructor(rules: RateLimits, clock: Clock) {
     this.rules = rules;
     this.clock = clock;
@@ -83,20 +110,24 @@ export class Limiter {
     const now = this.clock.now();
     const id = rule + '|' + key;
     let window = this.windows.get(id);
-    if (!window || now >= window.start + seconds) {
-      window = { start: now, count: 0 };
+    if (!window || now >= window.end) {
+      // Delete first so the new window moves to the end of the insertion order.
+      this.windows.delete(id);
+      window = { end: now + seconds, count: 0 };
       this.windows.set(id, window);
+      if (this.windows.size > Limiter.maxEntries) this.prune(now);
     }
-    if (window.count >= count) {
-      throw new ApiFailure('rate_limited', 'Too many attempts. Try again later.', {
-        retryAfter: Math.max(1, window.start + seconds - now),
-      });
-    }
+    if (window.count >= count) throw rateLimited(window.end - now);
     window.count += 1;
-    if (this.windows.size > 10_000) {
-      for (const [name, entry] of this.windows) {
-        if (now >= entry.start + 3600) this.windows.delete(name);
-      }
+  }
+  prune(now: number) {
+    for (const [name, entry] of this.windows) {
+      if (now >= entry.end) this.windows.delete(name);
+    }
+    const keep = Math.floor(Limiter.maxEntries * 0.9);
+    for (const name of this.windows.keys()) {
+      if (this.windows.size <= keep) break;
+      this.windows.delete(name);
     }
   }
 }

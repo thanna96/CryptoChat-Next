@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { limits } from '@cryptochat/contracts/live';
-import { rateLimitsFromEnv } from '../src/context.ts';
+import { defaultRateLimits, rateLimitsFromEnv } from '../src/context.ts';
 import { fromEnrollment, harness } from './harness.ts';
 
 test('sign-in codes are single use, never reveal accounts and expire', async (t) => {
@@ -199,7 +199,7 @@ test('rate limits can be relaxed or overridden from the environment for local te
   assert.deepEqual(rateLimitsFromEnv(undefined), {});
   assert.deepEqual(rateLimitsFromEnv(''), {});
   const relaxed = rateLimitsFromEnv('relaxed');
-  assert.deepEqual(Object.keys(relaxed).sort(), ['code', 'lookup', 'request', 'verify']);
+  assert.deepEqual(Object.keys(relaxed).sort(), Object.keys(defaultRateLimits).sort());
   assert.ok(relaxed.code!.count >= 1000);
   assert.deepEqual(rateLimitsFromEnv('{"code":{"count":50,"seconds":60}}'), {
     code: { count: 50, seconds: 60 },

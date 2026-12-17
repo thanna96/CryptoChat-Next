@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import type { Clock } from '../src/clock.ts';
 import { startCluster } from '../src/cluster.ts';
+import { relaxedRateLimits } from '../src/context.ts';
 import { startService, type Service } from '../src/service.ts';
 
 export type Harness = {
@@ -33,8 +34,6 @@ export type Person = {
   deviceId: string;
 };
 
-const many = { count: 100_000, seconds: 60 };
-
 export async function harness(t: TestContext, options: { rateLimits?: object } = {}) {
   const root = mkdtempSync('/tmp/cryptochat-test-');
   const cluster = startCluster(join(root, 'data'), { log: join(root, 'server.log') });
@@ -56,7 +55,7 @@ export async function harness(t: TestContext, options: { rateLimits?: object } =
     clock,
     sweepMs: 0,
     webRoot: join(root, 'web'),
-    rateLimits: { code: many, verify: many, lookup: many, request: many, ...options.rateLimits },
+    rateLimits: { ...relaxedRateLimits, ...options.rateLimits },
   });
   t.after(async () => {
     await service.close();

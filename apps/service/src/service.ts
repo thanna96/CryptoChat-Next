@@ -61,6 +61,9 @@ export type Route = {
   handle(context: Context, request: Request): Promise<Reply>;
 };
 
+/** Open sockets per service. Each open page holds about one for its long poll. */
+export const maxConnections = 256;
+
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 export async function startService(options: ServiceOptions): Promise<Service> {
@@ -124,6 +127,14 @@ export async function startService(options: ServiceOptions): Promise<Service> {
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
+    // A page whose own name resolves to 127.0.0.1 would otherwise count as same-origin and could
+    // read the mail page and the API. Only the loopback names of this port are served.
+    if (!hosts.has(request.headers.host ?? '')) {
+      send(response, 421, {
+        error: { code: 'invalid_request', message: 'Use 127.0.0.1 or localhost.' },
+      });
+      return;
+    }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const path = url.pathname;
     cors(request, response);
@@ -137,6 +148,8 @@ export async function startService(options: ServiceOptions): Promise<Service> {
         await handleApi(request, response, path.slice(4) || '/', url);
       } catch (error) {
         if (error instanceof ApiFailure) {
+          // Do not read on through a body that was refused for its size.
+          if (error.code === 'too_large') response.shouldKeepAlive = false;
           if (!response.headersSent && !response.destroyed)
             send(response, error.status, error.body());
           return;
@@ -198,11 +211,16 @@ export async function startService(options: ServiceOptions): Promise<Service> {
     void work.finally(() => inflight.delete(work));
   });
   server.keepAliveTimeout = 30_000;
+  // Bounds slow or idle clients. Long polls are responses, so the request limits do not cut them.
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 30_000;
+  server.maxConnections = maxConnections;
   await new Promise<void>((done, failed) => {
     server.once('error', failed);
     server.listen(options.port ?? 0, '127.0.0.1', () => done());
   });
   const port = (server.address() as AddressInfo).port;
+  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
   const sweepMs = options.sweepMs ?? 30_000;
   const sweeps = sweepMs > 0 ? setInterval(() => void sweepSafely(context), sweepMs) : null;

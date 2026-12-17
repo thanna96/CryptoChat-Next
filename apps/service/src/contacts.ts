@@ -1,6 +1,14 @@
 import { usernamePattern, type Contact, type ReportReason } from '@cryptochat/contracts/live';
 import type { Caller } from './accounts.ts';
-import { cryptoUserId, newId, roomId, write, type Context, type Writer } from './context.ts';
+import {
+  cryptoUserId,
+  declineHoldSeconds,
+  newId,
+  roomId,
+  write,
+  type Context,
+  type Writer,
+} from './context.ts';
 import type { Tx } from './db.ts';
 import { fail, object, uuid } from './http.ts';
 
@@ -153,6 +161,8 @@ async function introduce(writer: Writer, row: { low: string; high: string }) {
 export async function request(context: Context, caller: Caller, body: unknown) {
   const name = normalizeUsername(object(body).username);
   context.limiter.take('request', caller.accountId);
+  // The answer tells whether the username exists, so it counts as a lookup too.
+  context.limiter.take('lookup', caller.accountId);
   return write(context, async (writer) => {
     const { tx, now } = writer;
     const peer = await tx.query<{ id: string }>('select id from accounts where username = $1', [
@@ -161,7 +171,28 @@ export async function request(context: Context, caller: Caller, body: unknown) {
     const peerId = peer.rows[0]?.id;
     if (!peerId) throw fail('not_found', 'No one has that username.');
     if (peerId === caller.accountId) throw fail('invalid_request', 'That is your own username.');
+    context.limiter.take('requestPair', caller.accountId + '>' + peerId);
     const [low, high] = [caller.accountId, peerId].sort() as [string, string];
+    const before = await tx.query('select 1 from conversations where low = $1 and high = $2', [
+      low,
+      high,
+    ]);
+    if (!before.rowCount) {
+      // After a decline, only the other person can start again. A decline of a blocked request
+      // holds without end. One answer for both, so neither reason shows.
+      const held = await tx.query(
+        'select 1 from request_holds where requester = $1 and target = $2 and (until is null or until > $3)',
+        [caller.accountId, peerId, now],
+      );
+      if (held.rowCount) {
+        throw fail('forbidden', 'You cannot send this person a request now.');
+      }
+      // Asking someone who was held from asking you lifts that hold.
+      await tx.query('delete from request_holds where requester = $1 and target = $2', [
+        peerId,
+        caller.accountId,
+      ]);
+    }
     const inserted = await tx.query<{ id: string }>(
       `insert into conversations (id, low, high, status, requester, updated_at)
        values ($1, $2, $3, 'pending', $4, $5) on conflict (low, high) do nothing returning id`,
@@ -172,10 +203,10 @@ export async function request(context: Context, caller: Caller, body: unknown) {
       [low, high],
     );
     const id = existing.rows[0]!.id;
-    const { row } = await one(tx, caller.accountId, id, true);
+    const { row, contact } = await one(tx, caller.accountId, id, true);
     if (inserted.rowCount) {
       await touch(writer, row);
-    } else if (row.status === 'pending' && row.requester === peerId) {
+    } else if (row.status === 'pending' && row.requester === peerId && !contact.peerBlocked) {
       // A request crossing one from the other person accepts it.
       await tx.query("update conversations set status = 'accepted' where id = $1", [id]);
       await touch(writer, row);
@@ -216,6 +247,24 @@ export async function act(
         // The block lives on this row. Cancelling must not clear it, or the blocked person
         // could cancel and ask again. They are not told: the request simply stays pending.
         if (action === 'cancel' && contact.peerBlocked) return null;
+        // A decline holds repeat requests for a while. Declining a request one has blocked turns
+        // the block into a hold without end, so deleting the request keeps it.
+        const blocked = !mine && contact.myBlocked;
+        if (action === 'decline' || blocked) {
+          await tx.query(
+            `insert into request_holds (requester, target, until) values ($1, $2, $3)
+             on conflict (requester, target) do update set until =
+               case when request_holds.until is null then null else excluded.until end`,
+            [
+              row.requester,
+              mine ? contact.peerId : caller.accountId,
+              blocked ? null : writer.now + declineHoldSeconds,
+            ],
+          );
+        }
+        await tx.query('delete from request_holds where until is not null and until <= $1', [
+          writer.now,
+        ]);
         await tx.query('delete from conversations where id = $1', [id]);
         await writer.change(row.low, 'contacts', id);
         await writer.change(row.high, 'contacts', id);

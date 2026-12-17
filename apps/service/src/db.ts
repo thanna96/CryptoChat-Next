@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 // Whole-second times and sequence numbers fit safely in a JavaScript number.
@@ -7,8 +10,24 @@ pg.types.setTypeParser(20, (value: string) => Number(value));
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
 
+/** Connections per service process. The cluster allows 40 in all. */
+export const poolSize = 10;
+/** A request waiting longer than this for a free connection fails instead of queueing on. */
+export const poolWaitMs = 10_000;
+
 export function connect(host: string, database = 'cryptochat', user = 'cryptochat'): Db {
-  return new pg.Pool({ host, database, user, port: 5432, max: 10 });
+  const pool = new pg.Pool({
+    host,
+    database,
+    user,
+    port: 5432,
+    max: poolSize,
+    connectionTimeoutMillis: poolWaitMs,
+  });
+  // An idle connection that the database drops, as in a restart, would otherwise end the process.
+  // The pool discards it and opens a new one for the next request.
+  pool.on('error', (error) => console.error('Database connection lost:', error.message));
+  return pool;
 }
 
 /** Runs `work` in one read-committed transaction and rolls back on any error. */
@@ -47,26 +66,89 @@ export async function nextSeq(tx: Tx): Promise<number> {
   return rows[0]!.seq;
 }
 
-const migrations = new URL('../migrations/', import.meta.url);
+const migrationsDirectory = new URL('../migrations/', import.meta.url);
+const migrationName = /^(\d{3})_[a-z0-9_]+\.sql$/;
+const migrationLock = 7_262_000;
 
-/** Applies every migration not yet recorded, in order. Safe to run repeatedly. */
-export async function migrate(db: Db): Promise<string[]> {
+export type Migration = { name: string; sql: string; checksum: string };
+
+/**
+ * Reads `NNN_name.sql` files in name order. Refuses any other `.sql` file and two files with one
+ * number, so a misnamed migration fails loudly instead of being skipped.
+ */
+export function readMigrations(directory: string | URL = migrationsDirectory): Migration[] {
+  const base = typeof directory === 'string' ? directory : fileURLToPath(directory);
+  const names = readdirSync(base)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  const numbers = new Map<string, string>();
+  return names.map((name) => {
+    const match = migrationName.exec(name);
+    if (!match) throw Error(`Migration ${name} must be named NNN_lowercase_words.sql.`);
+    const clash = numbers.get(match[1]!);
+    if (clash) throw Error(`Migrations ${clash} and ${name} share a number.`);
+    numbers.set(match[1]!, name);
+    // Line endings do not count, so a checkout with CRLF endings matches.
+    const sql = readFileSync(join(base, name), 'utf8').replaceAll('\r\n', '\n');
+    return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
+  });
+}
+
+/**
+ * Applies every migration not yet recorded, in name order, in one transaction under an advisory
+ * lock. Safe to run repeatedly and from several processes at once: a second runner waits, then
+ * finds nothing to do. If the process or the database dies part way, nothing is recorded or
+ * applied and the next run starts again.
+ *
+ * A file that arrives later with a lower number than one already applied is applied after it.
+ * Migration authors must therefore never depend on a migration with a higher number, never edit
+ * or rename a migration once merged, and keep each file runnable inside a transaction.
+ *
+ * Refuses to start when an applied migration changed or is missing from this checkout, which
+ * means the database belongs to other code.
+ */
+export async function migrate(db: Db, directory?: string | URL): Promise<string[]> {
+  const files = readMigrations(directory);
   const applied: string[] = [];
   await transaction(db, async (tx) => {
-    await tx.query('select pg_advisory_xact_lock(7262000)');
+    await tx.query('select pg_advisory_xact_lock($1)', [migrationLock]);
     await tx.query(
       'create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())',
     );
-    const { rows } = await tx.query<{ name: string }>('select name from schema_migrations');
-    const done = new Set(rows.map((row) => row.name));
-    const files = readdirSync(migrations)
-      .filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/.test(name))
-      .sort();
-    for (const name of files) {
-      if (done.has(name)) continue;
-      await tx.query(readFileSync(new URL(name, migrations), 'utf8'));
-      await tx.query('insert into schema_migrations (name) values ($1)', [name]);
-      applied.push(name);
+    // Databases created before checksums were recorded get them from the files on first run.
+    await tx.query('alter table schema_migrations add column if not exists checksum text');
+    const { rows } = await tx.query<{ name: string; checksum: string | null }>(
+      'select name, checksum from schema_migrations',
+    );
+    const recorded = new Map(rows.map((row) => [row.name, row.checksum]));
+    const known = new Set(files.map((file) => file.name));
+    const missing = [...recorded.keys()].filter((name) => !known.has(name)).sort();
+    if (missing.length) {
+      throw Error(
+        `The database has migrations this checkout does not: ${missing.join(', ')}. ` +
+          'Run the newer code, or reset the local data.',
+      );
+    }
+    for (const file of files) {
+      if (!recorded.has(file.name)) continue;
+      const checksum = recorded.get(file.name);
+      if (checksum === null) {
+        await tx.query('update schema_migrations set checksum = $2 where name = $1', [
+          file.name,
+          file.checksum,
+        ]);
+      } else if (checksum !== file.checksum) {
+        throw Error(`Migration ${file.name} changed after it was applied. Add a new one instead.`);
+      }
+    }
+    for (const file of files) {
+      if (recorded.has(file.name)) continue;
+      await tx.query(file.sql);
+      await tx.query('insert into schema_migrations (name, checksum) values ($1, $2)', [
+        file.name,
+        file.checksum,
+      ]);
+      applied.push(file.name);
     }
   });
   return applied;

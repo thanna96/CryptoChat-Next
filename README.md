@@ -64,7 +64,7 @@ npm audit --audit-level=high
 | `npm run check`        | Formatting, lint, strict TypeScript, demo behavior and CI workflow tests             |
 | `npm run verify`       | Everything above, the web export and browser tests in Chromium and Playwright WebKit |
 | `npm run export:ios`   | iOS JavaScript and assets only                                                       |
-| `npm run test:service` | Local service API tests against a disposable PostgreSQL 16 cluster                   |
+| `npm run test:service` | Local service API, migration, recovery and abuse tests on disposable clusters        |
 | `npm run test:live`    | The local build through its real interface and service, in two browser engines       |
 | `npm run ios`          | Starts Expo for a configured iOS Simulator on a Mac                                  |
 

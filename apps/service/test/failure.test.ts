@@ -60,18 +60,22 @@ test('a repeat after a lost reply returns the original acceptance, even after th
   assert.deepEqual(later.body.messages, []);
 });
 
-test('a repeat after a block is acknowledged without a second delivery', async (t) => {
+test('a repeat after a block never delivers the message', async (t) => {
   const { h, ada, bea, conversation } = await pair(t);
   const id = uuid7(h.clock.now());
   assert.equal((await put(h, ada, conversation, id, { opaque: 'x' })).status, 200);
   const beaCursor = await cursorOf(h, bea);
-  await h.call('POST', `/contacts/${conversation}/block`, { session: ada.session });
+  await h.call('POST', `/contacts/${conversation}/block`, { session: bea.session });
+  await h.call('POST', `/contacts/${conversation}/unblock`, { session: bea.session });
+  // The block cleared the undelivered copy. A repeat after the unblock is refused, not resent.
   const repeat = await put(h, ada, conversation, id, { opaque: 'x' });
-  assert.equal(repeat.status, 200);
-  const fresh = await put(h, ada, conversation, uuid7(h.clock.now()), { opaque: 'y' });
-  assert.equal(fresh.body.error.code, 'blocked');
+  assert.equal(repeat.body.error.code, 'expired');
   const later = await h.call('GET', `/sync?since=${beaCursor}&wait=0`, { session: bea.session });
   assert.deepEqual(later.body.messages, []);
+  // A new attempt after the unblock is a new message and arrives.
+  h.clock.offset += 1;
+  const fresh = uuid7(h.clock.now());
+  assert.equal((await put(h, ada, conversation, fresh, { opaque: 'y' })).status, 200);
 });
 
 test('the sender learns an acceptance through sync, so a lost reply needs no resubmission', async (t) => {

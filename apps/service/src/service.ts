@@ -98,7 +98,13 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       if (!match) continue;
       pathMatched = true;
       if (route.method !== method) continue;
-      matched = { route, params: match.slice(1).map((part) => decodeURIComponent(part)) };
+      let params: string[];
+      try {
+        params = match.slice(1).map((part) => decodeURIComponent(part));
+      } catch {
+        throw fail('invalid_request', 'The path is not valid.');
+      }
+      matched = { route, params };
       break;
     }
     if (!matched) {

@@ -91,6 +91,9 @@ Sign-in, username checks and contact requests are open to anyone who can reach t
 | `lookup`       | 30 per 10 min  | Account, in memory          | Username scraping by lookup, request or taken name |
 | `request`      | 30 per hour    | Account, in memory          | Request spam                                       |
 | `requestPair`  | 3 per day      | Pair of accounts, in memory | Request and withdraw cycles to one person          |
+| `claimPair`    | 10 per day     | Pair of accounts, in memory | Draining a contact's one-time keys                 |
+
+A session with a contact needs one key claim per new installation of that contact, so `claimPair` only stops a contact from using up another's one-time keys. It answers 429 the same way whether or not the claimer is blocked.
 
 Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart. The memory counters reset when the service restarts, which only the person running it can do. A hosted service with several processes would need a shared store. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine.
 

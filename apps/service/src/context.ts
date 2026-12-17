@@ -22,6 +22,11 @@ export type RateLimits = {
   request: RateRule;
   /** Contact requests from one account to one other account. */
   requestPair: RateRule;
+  /**
+   * One-time key claims from one account for one other account. A session needs one claim per
+   * new installation of the contact, so this only stops someone draining the contact's keys.
+   */
+  claimPair: RateRule;
 };
 
 export const defaultRateLimits: RateLimits = {
@@ -33,6 +38,7 @@ export const defaultRateLimits: RateLimits = {
   lookup: { count: 30, seconds: 600 },
   request: { count: 30, seconds: 3600 },
   requestPair: { count: 3, seconds: 86_400 },
+  claimPair: { count: 10, seconds: 86_400 },
 };
 
 /** Lifts every limit. For tests and checks only. */

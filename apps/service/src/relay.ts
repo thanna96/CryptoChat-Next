@@ -232,6 +232,10 @@ export async function keysClaim(context: Context, caller: Caller, input: unknown
     for (const [user, wanted] of entries(body.one_time_keys)) {
       const account = accountOfUser(user);
       if (!account || !allowed.has(account)) continue;
+      // The same for every contact, blocked or not, so the answer never shows a block.
+      if (account !== caller.accountId) {
+        context.limiter.take('claimPair', caller.accountId + '>' + account);
+      }
       const current = await currentDevice(tx, account);
       for (const [device, algorithm] of entries(wanted)) {
         if (!current || device !== current.device_id) continue;

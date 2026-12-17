@@ -26,6 +26,7 @@ The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if
 - `peer()` fetches the contact's keys from the service on every call.
 - Verification is to-device SAS between two people with exactly one device each. Otherwise `requestVerification()` rejects with `device_count`. The requester starts SAS automatically once the request is accepted. The other side accepts it automatically. Comparing still needs each person's `confirmMatch()` or `reportMismatch()`. Incoming requests that arrived before `onVerification()` was registered are delivered to the first listener. `Verification` methods are bound, so you can pass them as callbacks.
 - Errors are `CryptoRefused` with a `code`. Their messages never contain message text.
+- The adapter trusts the user and room IDs it is given. The live client takes them from the service and pins them per conversation in `src/live/pins.ts`. A conversation is used only with the IDs and username it was first seen with, and only after a verification in this installation. If the service changes them, or names one person or room in two conversations, the client pauses those conversations. It then encrypts nothing for them and shows nothing from them until they leave the contact list.
 
 ## What is persisted in IndexedDB
 

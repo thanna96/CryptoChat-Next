@@ -43,6 +43,7 @@ import {
   type Marker,
   type SendFailure,
 } from './model.ts';
+import { pinAllowsMessages, pinContacts, pinVerified, type Pins } from './pins.ts';
 import { conversationsToClear } from './privacy.ts';
 import { uuidv7 } from './uuid.ts';
 
@@ -75,6 +76,8 @@ export type EngineState = {
   verifications: Record<string, Verification>;
   /** A short explanation for the verification dialog, keyed by conversation. */
   verifyNotes: Record<string, string>;
+  /** Conversations paused because the service changed or reused their identifiers. */
+  pinConflicts: Record<string, boolean>;
   offline: boolean;
   readIndicators: boolean;
   crypto: CryptoStatus;
@@ -128,6 +131,7 @@ export class LiveEngine {
     peers: {},
     verifications: {},
     verifyNotes: {},
+    pinConflicts: {},
     offline: false,
     readIndicators: true,
     crypto: 'closed',
@@ -146,6 +150,9 @@ export class LiveEngine {
   /** Next attempt for pending reads and receipts, in milliseconds. In memory only. */
   private backoff = new Map<string, { at: number; failures: number }>();
   private viewing: string | null = null;
+  /** Identifiers pinned per conversation. Loaded with the first contact list. */
+  private pins: Pins | undefined;
+  private pinsLoaded = false;
   private visible = true;
   private unsubscribers: (() => void)[] = [];
   readonly api: Api;
@@ -245,6 +252,8 @@ export class LiveEngine {
       storeName: 'cryptochat-' + enrollment.installation.installationId,
     };
     await this.deps.kv.clear();
+    this.pins = undefined;
+    this.pinsLoaded = false;
     await this.deps.kv.set('account', account);
     this.cursor = null;
     this.set({ account, notice: null, phase: 'ready' });
@@ -270,7 +279,10 @@ export class LiveEngine {
       drafts: {},
       contacts: [],
       verifications: {},
+      pinConflicts: {},
     });
+    this.pins = undefined;
+    this.pinsLoaded = false;
     await this.deps.kv.clear().catch(() => {});
     this.deps.reload();
   }
@@ -430,7 +442,22 @@ export class LiveEngine {
     }
   }
 
-  private async setContacts(contacts: Contact[]) {
+  /** Holds conversations whose identifiers the service changed or reused. See `pins.ts`. */
+  private async pinIdentities(contacts: Contact[]): Promise<Contact[]> {
+    if (!this.pinsLoaded) {
+      this.pins = await this.deps.kv.get<Pins>('pins');
+      this.pinsLoaded = true;
+    }
+    const pinned = pinContacts(this.pins, contacts);
+    this.pins = pinned.pins;
+    if (pinned.changed) await this.deps.kv.set('pins', pinned.pins);
+    const pinConflicts = Object.fromEntries([...pinned.conflicts].map((id) => [id, true]));
+    this.set({ pinConflicts, held: { ...this.state.held, ...pinConflicts } });
+    return pinned.contacts;
+  }
+
+  private async setContacts(listed: Contact[]) {
+    const contacts = await this.pinIdentities(listed);
     const { messages, drafts } = this.state;
     const clear = conversationsToClear(this.state.contacts, contacts, messages, drafts);
     if (clear.size) await this.clearConversations(clear);
@@ -553,6 +580,11 @@ export class LiveEngine {
     const session = this.session;
     const contact = this.contactFor(message.conversationId);
     if (!session || !contact || message.acceptedAt === undefined) return;
+    if (!pinAllowsMessages(this.pins ?? {}, message.conversationId)) {
+      // Never shown as from this contact. The placeholder keeps one copy per message ID.
+      await this.putMessage({ ...message, text: null, awaitingKey: undefined });
+      return;
+    }
     let text: string | null = null;
     let awaitingKey: unknown = undefined;
     try {
@@ -1124,10 +1156,14 @@ export class LiveEngine {
   private async verified(peerUserId: string) {
     const contact = this.state.contacts.find((c) => c.cryptoUserId === peerUserId);
     if (!contact) return;
+    if (this.pins) {
+      this.pins = pinVerified(this.pins, contact.conversationId, peerUserId);
+      await this.deps.kv.set('pins', this.pins);
+    }
     try {
       const updated = await this.api.verified(contact.conversationId, contact.peerGeneration);
       const held = { ...this.state.held };
-      delete held[contact.conversationId];
+      if (!this.state.pinConflicts[contact.conversationId]) delete held[contact.conversationId];
       this.set({ held });
       await this.setContacts(mergeContacts(this.state.contacts, [updated], false));
     } catch (error) {

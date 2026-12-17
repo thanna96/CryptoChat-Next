@@ -88,6 +88,7 @@ export function Messages({ person, receipts, query, retry, compact }: Props) {
                 </View>
                 {(lastOfGroup ||
                   message.delivery === 'failed' ||
+                  message.delivery === 'dropped' ||
                   message.delivery === 'queued') && (
                   <MessageStatus message={message} receipts={receipts} retry={retry} log={scroll} />
                 )}
@@ -131,6 +132,11 @@ function MessageStatus({
         </Pressable>
       ) : delivery === 'queued' ? (
         <Text style={styles.stamp}>· Queued</Text>
+      ) : delivery === 'dropped' ? (
+        <View accessible style={shared.row}>
+          <Icon name="close-circle-outline" size={15} color={colors.muted} />
+          <Text style={styles.stamp}> Not delivered</Text>
+        </View>
       ) : delivery === 'sent' ? (
         <View accessible style={shared.row}>
           <Icon name="checkmark" size={16} color={colors.muted} />

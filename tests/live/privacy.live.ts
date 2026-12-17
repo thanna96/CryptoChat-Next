@@ -169,6 +169,9 @@ test('account deletion clears the browser and the service and the address starts
   await expect(
     bob.page.getByText('copies they saved outside CryptoChat stay', { exact: false }),
   ).toBeVisible();
+  await expect(
+    bob.page.getByText(`Nobody, you included, can register @${bob.name}`, { exact: false }),
+  ).toBeVisible();
   await bob.page.getByRole('button', { name: 'Keep account' }).click();
   await closeDialog(bob.page);
   await expect(said(bob.page, words)).toBeVisible();
@@ -201,9 +204,13 @@ test('account deletion clears the browser and the service and the address starts
   await expect(alice.page.getByText('No one has that exact username.')).toBeVisible();
   await closeDialog(alice.page);
 
-  // The same address signs in to a new, empty account and may take the released username.
+  // The same address signs in to a new, empty account. The old username is held and answers as
+  // taken, so a different one is needed.
   await requestAndEnterCode(bob, live);
   await bob.page.getByLabel('Username').fill(bob.name);
+  await bob.page.getByRole('button', { name: 'Create account' }).click();
+  await expect(bob.page.getByText('That username is taken. Pick another.')).toBeVisible();
+  await bob.page.getByLabel('Username').fill('new' + bob.name.slice(3));
   await bob.page.getByRole('button', { name: 'Create account' }).click();
   await expect(bob.page.getByRole('button', { name: 'New chat' }).first()).toBeVisible();
   await expect(bob.page.getByText(words)).toHaveCount(0);

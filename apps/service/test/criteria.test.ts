@@ -405,3 +405,39 @@ test('contact consent edge cases never confer trust or open messaging', async (t
   });
   assert.equal(whileBlocked.body.error.code, 'blocked');
 });
+
+test('an interrupted sign-in resumes safely and never displaces an installation by itself', async (t) => {
+  const h = await harness(t);
+  // A code verified, then the page closed before a username was picked: the grant lapses.
+  const { grant } = await h.signIn('ada@example.invalid');
+  h.clock.offset += limits.codeSeconds + 1;
+  const late = await h.call('POST', '/account', { body: { grant, username: 'ada' } });
+  assert.equal(late.body.error.code, 'grant_expired');
+  const lateEnroll = await h.call('POST', '/installations', {
+    body: { grant, requestId: crypto.randomUUID(), kind: 'browser' },
+  });
+  assert.equal(lateEnroll.body.error.code, 'grant_expired');
+  // Starting again with a fresh code works, and the name was never taken by the lapsed attempt.
+  const fresh = await h.signIn('ada@example.invalid', 'ada');
+  assert.equal(fresh.body.account, null, 'the account did not exist before this attempt');
+  // The enrollment reply is lost. Repeating the same request returns the same installation.
+  const requestId = crypto.randomUUID();
+  const first = await h.call('POST', '/installations', {
+    body: { grant: fresh.grant, requestId, kind: 'browser' },
+  });
+  assert.equal(first.status, 201);
+  const repeat = await h.call('POST', '/installations', {
+    body: { grant: fresh.grant, requestId, kind: 'browser' },
+  });
+  assert.equal(repeat.status, 201);
+  assert.equal(repeat.body.installation.installationId, first.body.installation.installationId);
+  assert.equal(repeat.body.replaced, false);
+  // A retry under a new request ID does not quietly replace the installation it just made.
+  const other = await h.call('POST', '/installations', {
+    body: { grant: fresh.grant, requestId: crypto.randomUUID(), kind: 'browser' },
+  });
+  assert.equal(other.body.error.code, 'installation_active');
+  for (const session of [first.body.session, repeat.body.session]) {
+    assert.equal((await h.call('GET', '/me', { session })).status, 200);
+  }
+});

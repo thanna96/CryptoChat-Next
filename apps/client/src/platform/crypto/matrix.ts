@@ -402,12 +402,15 @@ class MatrixSession {
     roomId: string,
     peerUserId: string,
     text: string,
-    messageId: string,
+    messageId: string | undefined,
   ): Promise<unknown> {
     if (typeof text !== 'string') throw new TypeError('Text must be a string');
     if (typeof messageId !== 'string' || messageId.length === 0) {
       throw new TypeError('A message ID is required');
     }
+    // Fetch the contact's keys now rather than trust the last sync, so a replacement that has not
+    // been announced to this installation yet is still seen before anything is encrypted.
+    await this.refresh([peerUserId]);
     const identity = await this.identity(peerUserId);
     if (!identity) {
       throw new CryptoRefused('not_verified', 'The contact has no published identity.');

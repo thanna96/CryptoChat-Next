@@ -16,6 +16,8 @@ Metro does not bundle the SDK's `.wasm` or its `import.meta.url` lookup, so the 
 2. Expo serves `public/` at the site root in development and copies it into the export.
 3. On the first `open()` the adapter adds `<script type="module" src="/vendor/dist/matrix-sdk-crypto-wasm/loader.mjs">` and calls `initAsync` with the `.wasm` URL. It needs no `eval`. It works under `script-src 'self' 'wasm-unsafe-eval'`. The server must send `.wasm` as `application/wasm`.
 
+The local service sends `script-src 'self' 'wasm-unsafe-eval'` with the live app, so the SDK loads exactly this way and no inline script runs. `vendor-crypto.mjs` checks every copied file against SHA-256 hashes pinned for this SDK version, and `export:live` checks the exported copy again, so a changed file stops the build. A version change needs new hashes in the script.
+
 The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if that changes.
 
 ## Rules for callers
@@ -28,6 +30,7 @@ The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if
 - `peer()` fetches the contact's keys from the service on every call.
 - Verification is to-device SAS between two people with exactly one device each. Otherwise `requestVerification()` rejects with `device_count`. The requester starts SAS automatically once the request is accepted. The other side accepts it automatically. Comparing still needs each person's `confirmMatch()` or `reportMismatch()`. Incoming requests that arrived before `onVerification()` was registered are delivered to the first listener. `Verification` methods are bound, so you can pass them as callbacks.
 - Errors are `CryptoRefused` with a `code`. Their messages never contain message text.
+- The adapter trusts the user and room IDs it is given. The live client takes them from the service and pins them per conversation in `src/live/pins.ts`. A conversation is used only with the IDs and username it was first seen with, and only after a verification in this installation. If the service changes them, or names one person or room in two conversations, the client pauses those conversations. It then encrypts nothing for them and shows nothing from them until they leave the contact list.
 
 ## What is persisted in IndexedDB
 
@@ -41,7 +44,7 @@ The SDK does not release its IndexedDB connection on `close()`, so a store opene
 
 ## What the adapter refuses
 
-- `encrypt()` refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The contact must have exactly one device and it must be verified (`device_count`, `unsigned_device`). The text is encrypted for that device alone with the SDK's `Device.encryptToDeviceEvent` (`m.olm.v1.curve25519-aes-sha2`, event type `cryptochat.message`) under `errorOnUnverifiedUserProblem`. The encrypted payload binds the conversation and message ID. No Megolm room key is shared. It never encrypts for a fallback or returns text.
+- `encrypt()` first fetches the contact's current keys from the service, so an identity change that no sync has announced yet is still seen. It refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The contact must have exactly one device and it must be verified (`device_count`, `unsigned_device`). The text is encrypted for that device alone with the SDK's `Device.encryptToDeviceEvent` (`m.olm.v1.curve25519-aes-sha2`, event type `cryptochat.message`) under `errorOnUnverifiedUserProblem`. The encrypted payload binds the conversation and message ID. No Megolm room key is shared. It never encrypts for a fallback or returns text.
 - `decrypt()` requires `TrustRequirement.CrossSigned`, the claimed sender, a device of that sender this installation verified, an `m.text` payload and the expected conversation and message ID. Otherwise it rejects with `undecryptable`. Megolm envelopes from earlier builds are refused the same way.
 - **Replays and deleted keys.** Olm deletes each message key once it has decrypted with it. The SDK refuses the same ciphertext again, including after a restart, and including a first message sent with a one-time or fallback key. The guard refuses a second ciphertext at a position it already accepted (`replayed`) and a retained copy of a message it already showed (`undecryptable`).
 - **Rollback.** See below. A refusal is `rolled_back`, and every later call on that session is refused too.

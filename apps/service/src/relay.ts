@@ -2,7 +2,16 @@
 // decides trust. Semantics follow proofs/verification/relay.mjs, kept in PostgreSQL.
 import type { Caller } from './accounts.ts';
 import { reachable } from './contacts.ts';
-import { accountOfUser, write, type Context, type Writer } from './context.ts';
+import {
+  accountOfUser,
+  rateLimited,
+  toDeviceQueuePerSender,
+  toDeviceQueueTotal,
+  toDeviceTxnSeconds,
+  write,
+  type Context,
+  type Writer,
+} from './context.ts';
 import type { Tx } from './db.ts';
 import { fail, object } from './http.ts';
 
@@ -232,6 +241,10 @@ export async function keysClaim(context: Context, caller: Caller, input: unknown
     for (const [user, wanted] of entries(body.one_time_keys)) {
       const account = accountOfUser(user);
       if (!account || !allowed.has(account)) continue;
+      // The same for every contact, blocked or not, so the answer never shows a block.
+      if (account !== caller.accountId) {
+        context.limiter.take('claimPair', caller.accountId + '>' + account);
+      }
       const current = await currentDevice(tx, account);
       for (const [device, algorithm] of entries(wanted)) {
         if (!current || device !== current.device_id) continue;
@@ -277,11 +290,17 @@ export async function sendToDevice(
   if (!eventType || eventType.length > 255 || !txnId || txnId.length > 255) {
     throw fail('invalid_request', 'Expected an event type and transaction ID.');
   }
+  context.limiter.take('toDevice', caller.accountId);
   await write(context, async (writer) => {
-    const { tx } = writer;
+    const { tx, now } = writer;
+    await tx.query('delete from to_device_txns where installation_id = $1 and created_at < $2', [
+      caller.installationId,
+      now - toDeviceTxnSeconds,
+    ]);
     const fresh = await tx.query(
-      'insert into to_device_txns (installation_id, txn_id) values ($1, $2) on conflict do nothing',
-      [caller.installationId, eventType + '|' + txnId],
+      `insert into to_device_txns (installation_id, txn_id, created_at) values ($1, $2, $3)
+       on conflict do nothing`,
+      [caller.installationId, eventType + '|' + txnId, now],
     );
     if (!fresh.rowCount) return;
     const allowed = await reachable(tx, caller.accountId);
@@ -300,6 +319,15 @@ export async function sendToDevice(
       if (!current) continue;
       for (const [device, content] of entries(targets)) {
         if (device !== '*' && device !== current.device_id) continue;
+        // A full queue refuses the whole request, so nothing is lost: the sender's client keeps
+        // the request and sends it again after the recipient has caught up.
+        const queued = await tx.query<{ mine: number; total: number }>(
+          `select count(*) filter (where event ->> 'sender' = $2)::int as mine, count(*)::int as total
+           from to_device where installation_id = $1`,
+          [current.id, caller.userId],
+        );
+        const { mine, total } = queued.rows[0]!;
+        if (mine >= toDeviceQueuePerSender || total >= toDeviceQueueTotal) throw rateLimited(60);
         const seq = await writer.seq();
         await tx.query('insert into to_device (seq, installation_id, event) values ($1, $2, $3)', [
           seq,

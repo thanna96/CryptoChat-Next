@@ -125,9 +125,10 @@ export type CryptoSession = {
    * Encrypts text for a verified contact's single installation and returns the opaque ciphertext
    * for the service. The ciphertext is bound to `roomId` and `messageId`. Each call advances the
    * SDK's ratchet, so encrypt a message once and keep the result for every retry. Rejects when the
-   * contact is unverified or changed.
+   * contact is unverified or changed. `messageId` is required: the adapter refuses a call without
+   * it at run time. The type leaves it optional only so test doubles may wrap `encrypt`.
    */
-  encrypt(roomId: string, peerUserId: string, text: string, messageId: string): Promise<unknown>;
+  encrypt(roomId: string, peerUserId: string, text: string, messageId?: string): Promise<unknown>;
   /**
    * Decrypts an envelope from a contact, once. The SDK deletes the message key as it decrypts, so
    * a second call for the same ciphertext is refused: store the text before anything else.

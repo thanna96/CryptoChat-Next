@@ -205,10 +205,35 @@ const missingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <p>Run <code>npm run export:live</code> from the repository root, then reload this page.</p>
 </body></html>`;
 
+/**
+ * The policy for pages without scripts: the development pages and the missing-export page. They
+ * may use inline styles and nothing else, and no other site may frame them.
+ */
+export const pagePolicy =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/**
+ * The policy for the live app. Scripts only from this origin and never inline, with WebAssembly
+ * compilation for the crypto SDK. Styles may be inline: React Native Web and Expo write their
+ * styles into `<style>` elements at run time, which a hash or nonce cannot cover.
+ */
+export const appPolicy = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 /** No other site may frame the app or the development pages and steer clicks on them. */
-export function refuseFraming(response: ServerResponse) {
+export function refuseFraming(response: ServerResponse, policy = pagePolicy) {
   response.setHeader('X-Frame-Options', 'DENY');
-  response.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  response.setHeader('Content-Security-Policy', policy);
 }
 
 export function serveStatic(root: string, path: string, response: ServerResponse) {
@@ -241,6 +266,7 @@ export function serveStatic(root: string, path: string, response: ServerResponse
     file = candidate + '.html';
   }
   const body = readFileSync(file);
+  refuseFraming(response, appPolicy);
   response.writeHead(200, {
     'Content-Type': types[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'Content-Length': body.length,

@@ -895,6 +895,13 @@ async function main() {
         opened.ok && traffic.filter((t) => t.kind === 'signing_keys_upload').length === 3,
         json(opened),
       );
+      // Alice has not synced since. Encrypting must still notice the new identity.
+      const beforeSync = await alice.call('encrypt', ROOM, BOB, 'synthetic text before a sync');
+      check(
+        'encrypt right after the contact replaced, before any sync, is refused',
+        beforeSync.error === 'changed' && !json(beforeSync).includes('synthetic text'),
+        json(beforeSync),
+      );
       const remaining = await bob.call('databases');
       check(
         'the retired store was deleted after the reload',

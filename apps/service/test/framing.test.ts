@@ -10,11 +10,7 @@ import { harness } from './harness.ts';
 
 function assertNotFramable(response: Response) {
   assert.equal(response.headers.get('x-frame-options'), 'DENY', response.url);
-  assert.equal(
-    response.headers.get('content-security-policy'),
-    "frame-ancestors 'none'",
-    response.url,
-  );
+  assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
 }
 
 test('the development pages and a missing export refuse to be framed', async (t) => {

@@ -104,4 +104,6 @@ Privacy controls now run through the interface too. They found that a block left
 
 The [#6 follow-up](../proofs/candidate/README.md#follow-up-in-the-live-build--16-december-2026-utc) moved chat text from Megolm to Olm and added a rollback check on the service. A browser profile restored from a copy is now retired and wiped, and its contacts verify the fresh installation again. Messages encrypted by an earlier build with Megolm show as unreadable. Its remaining exposures are listed there.
 
+An internal security review for [#65](https://github.com/thanna96/CryptoChat-Next/issues/65) found that the client used whatever contact identifiers the service listed, so a dishonest service could point a verified conversation at another verified person. It also found that encryption relied on the last sync to notice a contact's new installation. The client now pins each conversation's identifiers and pauses it if they change, and it fetches the contact's keys before encrypting. The review also bounded key claims, to-device traffic and long polls, and added a page policy and pinned hashes for the vendored SDK. It does not replace the outside assessment.
+
 Desktop Safari, a physical iPhone, a native binding, hosting and real mail are unverified. No independent review has assessed the build. Every finding above still applies to it.

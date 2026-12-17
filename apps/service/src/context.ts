@@ -153,14 +153,44 @@ export class Limiter {
   }
 }
 
+/**
+ * Long polls one installation may hold open at once. The app holds one; a reload can briefly
+ * overlap the old page's poll with the new one.
+ */
+export const maxPollsPerInstallation = 2;
+
 /** Wakes long-polls in this process. Keyed by account ID. */
 export class Waiters extends EventEmitter {
+  /** Waiting polls per installation, oldest first, each with a way to answer it now. */
+  private polls = new Map<string, (() => void)[]>();
   constructor() {
     super();
     this.setMaxListeners(0);
   }
   wake(accounts: Iterable<string>) {
     for (const account of accounts) this.emit(account);
+  }
+  /**
+   * Registers a waiting poll. Past the limit the oldest poll of the installation is answered at
+   * once, so the newest page always gets to wait and one session cannot hold every connection.
+   * Returns the function that unregisters it.
+   */
+  poll(installationId: string, answerNow: () => void): () => void {
+    const list = this.polls.get(installationId) ?? [];
+    list.push(answerNow);
+    this.polls.set(installationId, list);
+    while (list.length > maxPollsPerInstallation) list.shift()!();
+    return () => {
+      const index = list.indexOf(answerNow);
+      if (index >= 0) list.splice(index, 1);
+      if (list.length === 0 && this.polls.get(installationId) === list) {
+        this.polls.delete(installationId);
+      }
+    };
+  }
+  /** Waiting polls of an installation. For tests. */
+  waiting(installationId: string) {
+    return this.polls.get(installationId)?.length ?? 0;
   }
 }
 

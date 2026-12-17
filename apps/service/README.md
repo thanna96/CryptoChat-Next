@@ -64,6 +64,7 @@ The person running `npm run live` owns the environment: its data directory, its 
 | Host header         | `127.0.0.1:<port>` or `localhost:<port>`. Other names get 421, which stops DNS rebinding.    |
 | Slow clients        | Headers within 10 s, the whole request within 30 s. Long polls are responses and unaffected. |
 | Connections         | 256 open sockets per service.                                                                |
+| Long polls          | 2 waiting per installation. A third answers the oldest at once with an ordinary sync.        |
 | Database pool       | 10 connections per service of the cluster's 40. A request waiting over 10 s fails.           |
 | Statements          | 30 s per statement and 60 s idle in a transaction, set in the cluster.                       |
 | Mail page           | The newest 100 messages, in memory.                                                          |

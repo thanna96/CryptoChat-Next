@@ -423,9 +423,6 @@ class MatrixSession {
     }
     if (!verified) throw new CryptoRefused('not_verified', 'Verify this contact first.');
 
-    await this.sendRequest(
-      (await this.machine.getMissingSessions([this.uid(peerUserId)])) as Outgoing | null,
-    );
     const devices = await this.machine.getUserDevices(this.uid(peerUserId));
     const live = devices.devices().filter((device) => !device.isDeleted());
     let encrypted: string;
@@ -440,6 +437,11 @@ class MatrixSession {
       }
       const device = live[0] as Sdk.Device;
       recipientKey = device.curve25519Key?.toBase64();
+      // Claim a key and set up an Olm session only once the one installation is known to be
+      // verified, so a device the identity never signed costs no claim.
+      await this.sendRequest(
+        (await this.machine.getMissingSessions([this.uid(peerUserId)])) as Outgoing | null,
+      );
       const payload: MessagePayload = {
         msgtype: 'm.text',
         body: text,

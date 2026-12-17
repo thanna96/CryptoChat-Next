@@ -36,6 +36,7 @@ if (!engines[engineName]) {
 
 const ALICE = '@alice:example.invalid';
 const BOB = '@bob:example.invalid';
+const CAROL = '@carol:example.invalid';
 const ROOM = '!synthetic-conversation:example.invalid';
 const MARKER = 'synthetic-marker-' + randomUUID().slice(0, 8);
 const lines = [
@@ -65,9 +66,30 @@ const types = {
 const relay = createRelay();
 const traffic = [];
 
+// Devices whose cross-signing uploads the relay drops, as a service listing a device that the
+// account's identity never signed.
+const unsignedDevices = new Set();
+// Key claims the relay fails, as an interrupted Olm session setup.
+let failClaims = 0;
+// Cross-signing identities uploaded by Alice's and Bob's own installations.
+const identityUploads = () =>
+  traffic.filter(
+    (t) =>
+      t.kind === 'signing_keys_upload' &&
+      [ALICE, BOB].includes(t.user) &&
+      !unsignedDevices.has(t.device),
+  ).length;
+
 function relayRequest({ user, device, kind, body, route }) {
   const sender = { user, device };
-  traffic.push({ user, kind, text: JSON.stringify(body) });
+  traffic.push({ user, device, kind, text: JSON.stringify(body) });
+  if (unsignedDevices.has(device) && ['signing_keys_upload', 'signatures_upload'].includes(kind)) {
+    return {};
+  }
+  if (kind === 'keys_claim' && failClaims > 0) {
+    failClaims -= 1;
+    throw new Error('Synthetic claim failure');
+  }
   switch (kind) {
     case 'keys_upload':
       return relay.keysUpload(sender, body);
@@ -717,7 +739,20 @@ async function main() {
     await verify(alice, ALICE, bob, BOB, 'verification');
 
     // 6. Encrypt and decrypt both ways.
+    const uses = (who) => ({
+      claims: traffic.filter((t) => t.user === who && t.kind === 'keys_claim').length,
+      toDevice: traffic.filter((t) => t.user === who && t.kind === 'to_device').length,
+    });
+    const usedBefore = { alice: uses(ALICE), bob: uses(BOB) };
+    const usedSince = (who, key) => {
+      const now = uses(who);
+      return {
+        claims: now.claims - usedBefore[key].claims,
+        toDevice: now.toDevice - usedBefore[key].toDevice,
+      };
+    };
     const toBob = await exchange('first', alice, ALICE, bob, BOB);
+    const firstUse = usedSince(ALICE, 'alice');
     check(
       'Bob decrypts Alice’s long multiline Unicode text exactly',
       toBob.got === toBob.text,
@@ -739,6 +774,27 @@ async function main() {
       toBob.envelope?.ciphertext?.algorithm === 'm.olm.v1.curve25519-aes-sha2' &&
         Object.keys(toBob.envelope.ciphertext.ciphertext).length === 1,
       json(Object.keys(toBob.envelope?.ciphertext ?? {})),
+    );
+    const replyUse = usedSince(BOB, 'bob');
+    for (let i = 0; i < 10; i += 1) {
+      await exchange('ordinary ' + i, alice, ALICE, bob, BOB);
+      await exchange('ordinary reply ' + i, bob, BOB, alice, ALICE);
+    }
+    const conversationUse = { alice: usedSince(ALICE, 'alice'), bob: usedSince(BOB, 'bob') };
+    console.log('limits: ' + json({ firstUse, replyUse, conversationUse }));
+    check(
+      'a first message claims one key and sends no to-device event',
+      firstUse.claims === 1 && firstUse.toDevice === 0,
+      json(firstUse),
+    );
+    check(
+      'the reply and 20 more messages claim no key and send no to-device event',
+      replyUse.claims === 0 &&
+        conversationUse.alice.claims === 1 &&
+        conversationUse.bob.claims === 0 &&
+        conversationUse.alice.toDevice === 0 &&
+        conversationUse.bob.toDevice === 0,
+      json({ replyUse, conversationUse }),
     );
     check(
       'no room key or other encrypted to-device event was sent',
@@ -771,6 +827,104 @@ async function main() {
       check('the rejection carries no text', !json(tampered).includes(MARKER));
       const forged = await bob.call('decrypt', { ...envelope(BOB, original.ciphertext) });
       check('a forged sender is rejected', forged.error === 'undecryptable', json(forged));
+      // A third verified contact. A message from Alice delivered inside Carol's conversation.
+      const carol = await profile('carol');
+      await carol.load();
+      people.push(carol);
+      relay.register(CAROL, 'CAROLDEV');
+      const openC = await carol.call('open', {
+        userId: CAROL,
+        deviceId: 'CAROLDEV',
+        storeName: 'carol-' + randomUUID(),
+      });
+      check('a third person opens a store', openC.ok, json(openC));
+      await settle();
+      await verify(bob, BOB, carol, CAROL, 'third contact');
+      const crossId = randomUUID();
+      const crossText = 'synthetic text sent to Bob by Alice';
+      const cross = await alice.call('encrypt', ROOM, BOB, crossText, crossId);
+      const asCarol = await bob.call('decrypt', {
+        ...envelope(CAROL, cross.ok, crossId),
+        roomId: '!carol-conversation:example.invalid',
+      });
+      check(
+        'a verified contact’s message delivered in another verified contact’s conversation is refused',
+        asCarol.error === 'undecryptable' && !asCarol.ok,
+        json(asCarol),
+      );
+      const asAlice = await bob.call('decrypt', envelope(ALICE, cross.ok, crossId));
+      check(
+        'the refusal cost no key: the same message still decrypts in its own conversation',
+        asAlice.ok === crossText,
+        json(asAlice),
+      );
+      // Bob has no Olm session with Carol yet. A failed session setup refuses, sends nothing
+      // and leaves nothing readable, and the next attempt sets the session up.
+      failClaims = 1;
+      const quiet = traffic.filter((t) => t.user === BOB && t.kind === 'to_device').length;
+      const setupText = 'synthetic text while the session setup fails';
+      const failedSetup = await bob.call('encrypt', ROOM, CAROL, setupText, randomUUID());
+      check(
+        'a failed Olm session setup refuses with no ciphertext and no text',
+        !('ok' in failedSetup) && !json(failedSetup).includes('synthetic') && failClaims === 0,
+        json(failedSetup),
+      );
+      check(
+        'nothing left Bob and no readable text reached the relay',
+        traffic.filter((t) => t.user === BOB && t.kind === 'to_device').length === quiet &&
+          !traffic.some((t) => t.text.includes(setupText)),
+      );
+      const setupId = randomUUID();
+      const retried = await bob.call('encrypt', ROOM, CAROL, setupText, setupId);
+      const readByCarol = await carol.call('decrypt', envelope(BOB, retried.ok, setupId));
+      check(
+        'the next attempt sets the session up and Carol reads it',
+        readByCarol.ok === setupText,
+        json([retried.error, readByCarol.error]),
+      );
+      people.splice(people.indexOf(carol), 1);
+      retired.push({ user: CAROL, device: 'CAROLDEV' });
+      await carol.closeProfile();
+
+      // A device the service lists under Bob that Bob's identity never signed.
+      const extra = await profile('bob-extra');
+      await extra.load();
+      unsignedDevices.add('BOBEXTRA');
+      relay.register(BOB, 'BOBEXTRA');
+      await extra.call('open', {
+        userId: BOB,
+        deviceId: 'BOBEXTRA',
+        storeName: 'bob-extra-' + randomUUID(),
+      });
+      const claimsBefore = traffic.filter((t) => t.kind === 'keys_claim').length;
+      const toDeviceBefore = traffic.filter((t) => t.kind === 'to_device').length;
+      const listed = await alice.call(
+        'encrypt',
+        ROOM,
+        BOB,
+        'synthetic text with an extra device',
+        randomUUID(),
+      );
+      check(
+        'two listed devices, one never signed by the identity: encrypt is refused',
+        listed.error === 'unsigned_device' && !json(listed).includes('synthetic text'),
+        json(listed),
+      );
+      check(
+        'the refusal claimed no key and sent nothing',
+        traffic.filter((t) => t.kind === 'keys_claim').length === claimsBefore &&
+          traffic.filter((t) => t.kind === 'to_device').length === toDeviceBefore,
+      );
+      relay.remove(BOB, 'BOBEXTRA');
+      retired.push({ user: BOB, device: 'BOBEXTRA' });
+      await extra.closeProfile();
+      await settle();
+      const restoredOne = await exchange('after the extra device left', alice, ALICE, bob, BOB);
+      check(
+        'once the service lists one device again, messages flow',
+        restoredOne.got === restoredOne.text,
+        json(restoredOne.error),
+      );
       // Binding: the payload names its conversation and message ID inside the encryption.
       const boundId = randomUUID();
       const bound = await alice.call('encrypt', ROOM, BOB, 'synthetic bound text', boundId);
@@ -838,10 +992,7 @@ async function main() {
         reopened.every((r) => r.ok),
         json(reopened),
       );
-      check(
-        'reopening uploads no new cross-signing identity',
-        traffic.filter((t) => t.kind === 'signing_keys_upload').length === 2,
-      );
+      check('reopening uploads no new cross-signing identity', identityUploads() === 2);
       await settle();
       const peers = [await alice.call('peer', BOB), await bob.call('peer', ALICE)];
       check(
@@ -892,15 +1043,30 @@ async function main() {
       });
       check(
         'Bob’s new installation opens with a new identity',
-        opened.ok && traffic.filter((t) => t.kind === 'signing_keys_upload').length === 3,
+        opened.ok && identityUploads() === 3,
         json(opened),
       );
       // Alice has not synced since. Encrypting must still notice the new identity.
-      const beforeSync = await alice.call('encrypt', ROOM, BOB, 'synthetic text before a sync');
+      const aliceTraffic = () =>
+        traffic.filter((t) => t.user === ALICE && ['to_device', 'keys_claim'].includes(t.kind))
+          .length;
+      const quietBefore = aliceTraffic();
+      const beforeSync = await alice.call(
+        'encrypt',
+        ROOM,
+        BOB,
+        'synthetic text before a sync',
+        randomUUID(),
+      );
       check(
         'encrypt right after the contact replaced, before any sync, is refused',
         beforeSync.error === 'changed' && !json(beforeSync).includes('synthetic text'),
         json(beforeSync),
+      );
+      check(
+        'no ciphertext left Alice for the replaced device',
+        aliceTraffic() === quietBefore,
+        json(traffic.slice(-3)),
       );
       const remaining = await bob.call('databases');
       check(

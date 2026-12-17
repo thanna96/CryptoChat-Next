@@ -120,7 +120,7 @@ The adapter also records each Olm position it sent and received, read from the w
 | Through the service: old copies of both profiles retired, current long poll ended | Pass     | Pass              |
 | Through the interface: restored profile wiped and returned to sign-in             | Pass     | Pass              |
 
-The first four rows are in `node apps/client/scripts/crypto-check.mjs chromium|webkit` (72 checks each). The fifth is in `node scripts/live-check.mjs chromium|webkit` (57 checks each). The last is `tests/live/rollback.live.ts`. Without the check the same copies behaved as found above: the older receiver read a message handled after the copy was taken, and the older sender encrypted at a chain index it had already used.
+The first four rows are in `node apps/client/scripts/crypto-check.mjs chromium|webkit` (90 checks each). The fifth is in `node scripts/live-check.mjs chromium|webkit` (57 checks each). The last is `tests/live/rollback.live.ts`. Without the check the same copies behaved as found above: the older receiver read a message handled after the copy was taken, and the older sender encrypted at a chain index it had already used.
 
 Remaining exposure:
 

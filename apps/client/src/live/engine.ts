@@ -38,6 +38,7 @@ import {
   type LocalMessage,
   type Marker,
 } from './model.ts';
+import { conversationsToClear } from './privacy.ts';
 import { uuidv7 } from './uuid.ts';
 
 export type Account = {
@@ -417,6 +418,9 @@ export class LiveEngine {
   }
 
   private async setContacts(contacts: Contact[]) {
+    const { messages, drafts } = this.state;
+    const clear = conversationsToClear(this.state.contacts, contacts, messages, drafts);
+    if (clear.size) await this.clearConversations(clear);
     this.set({ contacts });
     await this.deps.kv.set('contacts', contacts);
     void this.refreshPeers();
@@ -445,6 +449,36 @@ export class LiveEngine {
         // Keys are refreshed again on the next contact change.
       }
     }
+  }
+
+  /**
+   * Removes every local copy, queued send, pending read and draft of these conversations. Each
+   * removed message keeps a marker without a pending read, so a repeated envelope is refused and
+   * nothing is reported about it.
+   */
+  private async clearConversations(ids: Set<string>) {
+    const now = this.now();
+    const messages = { ...this.state.messages };
+    const markers = { ...this.state.markers };
+    const drafts = { ...this.state.drafts };
+    const removed: string[] = [];
+    for (const message of Object.values(this.state.messages)) {
+      if (!ids.has(message.conversationId)) continue;
+      delete messages[message.id];
+      removed.push(message.id);
+      const marker = markerFor(message, now);
+      if (marker) markers[message.id] = { until: marker.until };
+      else delete markers[message.id];
+    }
+    for (const id of ids) delete drafts[id];
+    this.state = { ...this.state, messages, markers, drafts };
+    for (const id of removed) {
+      this.backoff.delete('read:' + id);
+      this.backoff.delete('delivered:' + id);
+      await this.deps.kv.delete('msg:' + id);
+      if (markers[id]) await this.deps.kv.set('marker:' + id, markers[id]);
+    }
+    for (const id of ids) await this.deps.kv.delete('draft:' + id);
   }
 
   private contactFor(conversationId: string) {
@@ -732,8 +766,11 @@ export class LiveEngine {
             message.text,
           );
           message = { ...message, ciphertext };
+          // A block or removal may have cleared the conversation meanwhile.
+          if (!this.state.messages[id]) return;
           await this.putMessage(message);
         } catch (error) {
+          if (!this.state.messages[id]) return;
           const code = (error as { code?: string } | null)?.code;
           await this.putMessage({ ...message, status: 'failed', needsConfirmation: true });
           if (code === 'changed' || code === 'unsigned_device' || code === 'not_verified')
@@ -745,11 +782,12 @@ export class LiveEngine {
       }
       try {
         const accepted = await this.api.send(message.conversationId, id, message.ciphertext);
-        const current = this.state.messages[id] ?? message;
-        await this.putMessage(applyAccepted(current, accepted));
+        const current = this.state.messages[id];
+        if (current) await this.putMessage(applyAccepted(current, accepted));
       } catch (error) {
         if (await this.failed(error)) return;
-        const current = this.state.messages[id] ?? message;
+        const current = this.state.messages[id];
+        if (!current) return;
         if (error instanceof ApiFailure && error.transient) {
           await this.putMessage(afterTransientFailure(current, this.nowMs(), error.retryAfter));
         } else {

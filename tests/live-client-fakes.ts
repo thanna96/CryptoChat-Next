@@ -42,6 +42,12 @@ export type FakeCrypto = CryptoPort & {
   failEncrypt: unknown[];
   peer: PeerIdentity;
   session: CryptoSession | null;
+  /** The crypto state counter. Each encrypt and decrypt advances it. */
+  generation: number;
+  /** When set, `open()` runs the caller's state check first, as the web adapter does. */
+  checkState: boolean;
+  /** Errors thrown by the next decrypt calls, in order, after `failDecrypt`. */
+  decryptErrors: unknown[];
 };
 
 export function fakeCrypto(): FakeCrypto {
@@ -52,7 +58,11 @@ export function fakeCrypto(): FakeCrypto {
     failEncrypt: [],
     peer: { known: true, verified: true, changed: false },
     session: null,
-    async open() {
+    generation: 0,
+    checkState: false,
+    decryptErrors: [],
+    async open(options) {
+      if (port.checkState) await options.checkState?.(port.generation);
       let counter = 0;
       const session: CryptoSession = {
         receiveSync: async () => {},
@@ -65,12 +75,16 @@ export function fakeCrypto(): FakeCrypto {
           if (port.failEncrypt.length) throw port.failEncrypt.shift();
           port.encrypted.push(text);
           counter += 1;
+          port.generation += 1;
           return { fake: counter, body: [...text].reverse().join('') };
         },
         decrypt: async ({ messageId, ciphertext }) => {
           if (port.failDecrypt.has(messageId)) throw new Error('Unknown session');
+          if (port.decryptErrors.length) throw port.decryptErrors.shift();
+          port.generation += 1;
           return [...(ciphertext as { body: string }).body].reverse().join('');
         },
+        generation: () => port.generation,
         close: async () => {},
       };
       port.session = session;
@@ -83,7 +97,12 @@ export function fakeCrypto(): FakeCrypto {
   return port;
 }
 
-export type Call = { method: string; path: string; body: unknown };
+export type Call = {
+  method: string;
+  path: string;
+  body: unknown;
+  headers?: Record<string, string>;
+};
 export type Reply = { status: number; body?: unknown } | 'network';
 export type Handler = (call: Call) => Reply | undefined;
 
@@ -96,6 +115,7 @@ export function fakeFetch(handler: Handler) {
       method: init.method ?? 'GET',
       path,
       body: init.body ? JSON.parse(String(init.body)) : undefined,
+      headers: { ...(init.headers as Record<string, string> | undefined) },
     };
     calls.push(call);
     const reply = handler(call);

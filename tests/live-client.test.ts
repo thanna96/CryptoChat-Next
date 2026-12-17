@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { limits, type Envelope } from '../packages/contracts/src/live.ts';
 import { ApiFailure, apiBase, createApi } from '../apps/client/src/live/api.ts';
+import { CryptoRefused } from '../apps/client/src/live/crypto-port.ts';
 import { LiveEngine, notices, type Account } from '../apps/client/src/live/engine.ts';
 import {
   admit,
@@ -390,12 +391,17 @@ const account: Account = {
 
 async function engine(
   handler: Handler,
-  options: { kv?: ReturnType<typeof memoryKv>; now?: { ms: number } } = {},
+  options: {
+    kv?: ReturnType<typeof memoryKv>;
+    now?: { ms: number };
+    prepare?: (port: ReturnType<typeof fakeCrypto>) => void;
+  } = {},
 ) {
   const kv = options.kv ?? memoryKv();
   const clock = options.now ?? { ms: t0 * 1000 };
   if (!kv.data.has('account')) await kv.set('account', account);
   const port = fakeCrypto();
+  options.prepare?.(port);
   const wipe = memoryWipe();
   const http = fakeFetch((call) => {
     const reply = handler(call);
@@ -406,7 +412,7 @@ async function engine(
   });
   let reloads = 0;
   const live = new LiveEngine({
-    api: (session) => createApi({ base: '/api', session, fetch: http.fetch }),
+    api: (session, state) => createApi({ base: '/api', session, state, fetch: http.fetch }),
     kv,
     port,
     wipe,
@@ -1181,4 +1187,109 @@ test('a block stops queued work at once, so an unblock before the next attempt s
   assert.equal(live.getState().messages[message.id]?.status, 'failed');
   assert.equal(http.calls.filter(isPut).length, 0);
   live.stop();
+});
+
+// -- Rollback check ----------------------------------------------------------------------------
+
+const stateOf = (call: { headers?: Record<string, string> }) =>
+  call.headers?.['x-cryptochat-state'];
+test('every call reports both counters once the crypto counter is known', async () => {
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('generation', 7);
+  const { live, http } = await engine(
+    ({ method, path }) => {
+      if (method === 'GET' && path === '/me') return { status: 200, body: {} };
+      if (path === '/messages/m1/delivered') return { status: 204 };
+      return undefined;
+    },
+    {
+      kv,
+      prepare: (port) => {
+        port.checkState = true;
+        port.generation = 4;
+      },
+    },
+  );
+  // The check runs before anything else, with the counters read from both stores.
+  const first = http.calls[0]!;
+  assert.equal(first.path, '/me');
+  const [run, crypto, app] = stateOf(first)!.split(':');
+  assert.match(run!, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual([crypto, app], ['4', '7']);
+  assert.ok(http.calls.every((call) => stateOf(call)?.startsWith(run + ':')));
+
+  // A decryption advances the crypto counter and the stored text advances the app counter
+  // before the receipt reports them.
+  await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+  await settle();
+  const receipt = http.calls.find((c) => c.path === '/messages/m1/delivered')!;
+  assert.equal(stateOf(receipt), `${run}:5:8`);
+  assert.equal(await kv.get('generation'), 8);
+
+  live.stop();
+
+  // A reload reads the committed counters again under a new run.
+  const later = await engine(
+    ({ method, path }) =>
+      method === 'GET' && path === '/me' ? { status: 200, body: {} } : undefined,
+    {
+      kv,
+      prepare: (port) => {
+        port.checkState = true;
+        port.generation = 5;
+      },
+    },
+  );
+  const [nextRun, ...counters] = stateOf(later.http.calls[0]!)!.split(':');
+  assert.notEqual(nextRun, run);
+  assert.deepEqual(counters, ['5', '8']);
+  later.live.stop();
+});
+
+test('a copy the service finds rolled back is signed out before crypto opens', async () => {
+  const { live, http, wipe, port, reloads } = await engine(
+    ({ method, path }) =>
+      method === 'GET' && path === '/me'
+        ? {
+            status: 401,
+            body: { error: { code: 'state_rolled_back', message: 'Older than reported.' } },
+          }
+        : undefined,
+    { prepare: (port) => void (port.checkState = true) },
+  );
+  assert.equal(port.session, null, 'the store never opened');
+  assert.equal(wipe.get()?.notice, notices.rolledBack);
+  assert.equal(live.getState().phase, 'signed-out');
+  assert.equal(reloads(), 1);
+  assert.equal(http.calls.filter((c) => c.path.startsWith('/sync')).length, 0);
+});
+
+test('a rollback found by the adapter retires the installation and sends nothing', async () => {
+  for (const where of ['encrypt', 'decrypt'] as const) {
+    const refusal = new CryptoRefused('rolled_back', 'The store is older than its records.');
+    const { live, http, wipe } = await engine(
+      ({ method, path }) => (method === 'POST' && path === '/logout' ? { status: 204 } : undefined),
+      {
+        prepare: (port) => {
+          if (where === 'encrypt') port.failEncrypt.push(refusal);
+          else port.decryptErrors.push(refusal);
+        },
+      },
+    );
+    if (where === 'encrypt') {
+      live.setDraft('c1', 'Invented note');
+      await live.send('c1');
+    } else {
+      await live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+    }
+    await settle();
+    assert.equal(http.calls.filter((c) => c.path === '/logout').length, 1, where);
+    assert.equal(wipe.get()?.notice, notices.rolledBack, where);
+    assert.equal(
+      http.calls.filter((c) => c.method === 'PUT' || c.path.endsWith('/delivered')).length,
+      0,
+      where,
+    );
+  }
 });

@@ -44,7 +44,7 @@ import {
   type SendFailure,
 } from './model.ts';
 import { conversationsToClear } from './privacy.ts';
-import { uuidv7 } from './uuid.ts';
+import { uuidv4, uuidv7 } from './uuid.ts';
 
 export type Account = {
   session: string;
@@ -86,8 +86,11 @@ export type EngineState = {
 };
 
 export type EngineDeps = {
-  /** Builds an API client bound to a session token getter. */
-  api: (session: () => string | null) => Api;
+  /**
+   * Builds an API client bound to a session token getter and the rollback check value, which it
+   * must send as `stateHeader` on every authenticated call.
+   */
+  api: (session: () => string | null, state: () => string | null) => Api;
   kv: Kv;
   port: CryptoPort;
   wipe: { get(): PendingWipe | null; set(value: PendingWipe): void; clear(): void };
@@ -105,6 +108,8 @@ export const notices = {
     'This browser was signed out because CryptoChat was set up somewhere else, or the session ended. Messages stored here were removed.',
   signedOut: 'You signed out. Messages stored in this browser were removed.',
   deleted: 'Your account was deleted. Messages stored in this browser were removed.',
+  rolledBack:
+    'This browser’s storage is older than what CryptoChat last saw from it, as if it was restored from a copy. To keep old keys from being used again, this browser was signed out and its messages removed. Sign in for a fresh start. Your contacts will need to verify you again.',
 };
 
 export const outboxAlerts = {
@@ -148,6 +153,12 @@ export class LiveEngine {
   private viewing: string | null = null;
   private visible = true;
   private unsubscribers: (() => void)[] = [];
+  /** A random ID for this page load, so the service can tell a late request from a restored copy. */
+  private readonly runId = uuidv4();
+  /** The app store's state counter, as committed. */
+  private appGeneration = 0;
+  /** The crypto store's counter, once the adapter has read it. */
+  private cryptoGeneration: number | null = null;
   readonly api: Api;
   private readonly nowMs: () => number;
   private readonly setTimer: (callback: () => void, ms: number) => unknown;
@@ -157,7 +168,10 @@ export class LiveEngine {
 
   constructor(deps: EngineDeps) {
     this.deps = deps;
-    this.api = deps.api(() => this.state.account?.session ?? null);
+    this.api = deps.api(
+      () => this.state.account?.session ?? null,
+      () => this.stateReport(),
+    );
     this.nowMs = deps.nowMs ?? (() => Date.now());
     this.setTimer = deps.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle as number));
@@ -183,6 +197,27 @@ export class LiveEngine {
     return clockNow(this.nowMs(), this.state.clock);
   }
 
+  /** The rollback check value for the service, once both counters are known. */
+  private stateReport(): string | null {
+    const crypto = this.session?.generation() ?? this.cryptoGeneration;
+    if (crypto === null) return null;
+    return `${this.runId}:${crypto}:${this.appGeneration}`;
+  }
+
+  /**
+   * Advances the app store's counter after a change a restored older copy must not undo: a
+   * message stored, removed or cleared. Calls after this report the new value.
+   */
+  private async advanceApp() {
+    const next = this.appGeneration + 1;
+    try {
+      await this.deps.kv.set('generation', next);
+      this.appGeneration = Math.max(this.appGeneration, next);
+    } catch {
+      // Not durable: keep reporting the committed value.
+    }
+  }
+
   // -------------------------------------------------------------------------------------------
   // Start, sign-in and retirement
   // -------------------------------------------------------------------------------------------
@@ -204,7 +239,7 @@ export class LiveEngine {
       this.set({ phase: 'signed-out' });
       return;
     }
-    const [messages, markers, drafts, favorites, contacts, cursor, clock, prefs] =
+    const [messages, markers, drafts, favorites, contacts, cursor, clock, prefs, generation] =
       await Promise.all([
         kv.entries<LocalMessage>('msg:'),
         kv.entries<Marker>('marker:'),
@@ -214,8 +249,10 @@ export class LiveEngine {
         kv.get<string>('cursor'),
         kv.get<number>('clock'),
         kv.get<{ readIndicators: boolean }>('prefs'),
+        kv.get<number>('generation'),
       ]);
     this.cursor = cursor ?? null;
+    this.appGeneration = generation ?? 0;
     // Apply deadlines to the loaded records before the first render.
     this.state = {
       ...this.state,
@@ -247,6 +284,8 @@ export class LiveEngine {
     await this.deps.kv.clear();
     await this.deps.kv.set('account', account);
     this.cursor = null;
+    this.appGeneration = 0;
+    this.cryptoGeneration = null;
     this.set({ account, notice: null, phase: 'ready' });
     void this.run();
   }
@@ -290,10 +329,26 @@ export class LiveEngine {
 
   private async failed(error: unknown) {
     if (error instanceof ApiFailure && error.retired && this.running) {
-      await this.wipe(notices.retired);
+      await this.wipe(error.code === 'state_rolled_back' ? notices.rolledBack : notices.retired);
+      return true;
+    }
+    if ((error as { code?: unknown } | null)?.code === 'rolled_back' && this.running) {
+      await this.rolledBack();
       return true;
     }
     return false;
+  }
+
+  /**
+   * The adapter found the SDK's store older than its own records and refused before anything
+   * left the browser. Retire the installation on the service, then remove everything here.
+   */
+  private async rolledBack() {
+    const session = this.session;
+    this.session = null;
+    if (session) await session.close().catch(() => {});
+    await this.api.logout().catch(() => {});
+    await this.wipe(notices.rolledBack);
   }
 
   private async run() {
@@ -315,6 +370,11 @@ export class LiveEngine {
         deviceId: account.cryptoDeviceId,
         storeName: account.storeName,
         send: (kind, body, route) => this.api.crypto(kind, body, route),
+        // Nothing reads or sends crypto state until the service accepts both counters.
+        checkState: async (generation) => {
+          this.cryptoGeneration = generation;
+          await this.api.me();
+        },
       });
       if (!this.running) {
         await session.close().catch(() => {});
@@ -509,6 +569,7 @@ export class LiveEngine {
       if (markers[id]) await this.deps.kv.set('marker:' + id, markers[id]);
     }
     for (const id of ids) await this.deps.kv.delete('draft:' + id);
+    await this.advanceApp();
   }
 
   private contactFor(conversationId: string) {
@@ -531,6 +592,7 @@ export class LiveEngine {
     this.state = { ...this.state, messages, markers };
     await this.deps.kv.delete('msg:' + id);
     if (marker) await this.deps.kv.set('marker:' + id, marker);
+    await this.advanceApp();
   }
 
   private async receive(envelope: Envelope) {
@@ -564,13 +626,17 @@ export class LiveEngine {
         ciphertext,
       });
     } catch (error) {
+      if (await this.failed(error)) return;
       const code = (error as { code?: string } | null)?.code;
       // A second ciphertext for the same key material is never shown or stored.
       if (code === 'replayed') return;
       if (code === 'missing_key') awaitingKey = ciphertext;
     }
     await this.putMessage({ ...message, text, awaitingKey });
-    if (text !== null) void this.receipt(message.id);
+    if (text !== null) {
+      await this.advanceApp();
+      void this.receipt(message.id);
+    }
   }
 
   private async retryAwaitingKeys() {
@@ -634,6 +700,7 @@ export class LiveEngine {
       if (!result.markers[id]) await this.deps.kv.delete('marker:' + id);
     for (const [id, marker] of Object.entries(result.markers))
       if (before.markers[id] !== marker) await this.deps.kv.set('marker:' + id, marker);
+    if (result.removed.length) await this.advanceApp();
     return true;
   }
 
@@ -867,7 +934,12 @@ export class LiveEngine {
       if (message.ciphertext === undefined) {
         let ciphertext: unknown;
         try {
-          ciphertext = await session.encrypt(contact.roomId, contact.cryptoUserId, message.text);
+          ciphertext = await session.encrypt(
+            contact.roomId,
+            contact.cryptoUserId,
+            message.text,
+            message.id,
+          );
         } catch (error) {
           if (await this.failed(error)) return;
           // A block or removal may have cleared the conversation meanwhile.

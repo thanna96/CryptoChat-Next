@@ -12,12 +12,12 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type ViewInstance,
   type TextInputInstance,
 } from 'react-native';
 import { useFocusOnRemoval } from '../platform/keyboard';
+import { TextField } from '../platform/TextField';
 
 export const colors = {
   ink: '#152C2B',
@@ -193,7 +193,7 @@ export function Search({
   return (
     <View style={styles.search}>
       <Icon name="search-outline" size={19} />
-      <TextInput
+      <TextField
         ref={input}
         accessibilityLabel={placeholder}
         placeholder={placeholder}

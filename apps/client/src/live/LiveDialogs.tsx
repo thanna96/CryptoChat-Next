@@ -7,13 +7,13 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
   type ViewInstance,
 } from 'react-native';
 import type { Sheet } from '../components/Dialogs';
 import { Avatar, Button, colors, Icon, shared, Tool } from '../components/ui';
 import { restoreFocus } from '../platform/keyboard';
+import { TextField } from '../platform/TextField';
 import type { EngineState, LiveEngine } from './engine';
 import { wording } from './deployment';
 import { describeInstallation } from './SignIn';
@@ -209,7 +209,7 @@ function Contacts({
         message.
       </Text>
       <View style={[shared.row, styles.addRow]}>
-        <TextInput
+        <TextField
           accessibilityLabel="Username to add"
           placeholder="Exact username"
           placeholderTextColor={colors.subtle}

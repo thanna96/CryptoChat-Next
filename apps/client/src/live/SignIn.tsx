@@ -6,8 +6,9 @@ import {
   type SignInGrant,
 } from '@cryptochat/contracts/live';
 import { useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, colors, Icon, shared } from '../components/ui';
+import { TextField } from '../platform/TextField';
 import { ApiFailure, type Api } from './api';
 import { hosted } from './deployment';
 import { uuidv4 } from './uuid';
@@ -340,7 +341,7 @@ function Field({
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput
+      <TextField
         accessibilityLabel={label}
         value={value}
         onChangeText={onChange}

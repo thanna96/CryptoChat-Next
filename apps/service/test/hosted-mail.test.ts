@@ -289,7 +289,8 @@ test('an accepted address is plain ASCII and is the mailbox the library addresse
     let host = word('abxnz0129--..', 3 + next(14));
     if (next(4) === 0) host = 'xn--' + host;
     if (next(5) === 0) host += '.xn--' + word('abz019-', 3);
-    const email = accepts(`${word("abcxyz0189!#$%&'*+/=?^_\`{|}~-..", 1 + next(8))}@${host}`);
+    const name = word("abcxyz0189!#$%&'*+/=?^_`{|}~-..", 1 + next(8));
+    const email = accepts(`${name}@${host}`);
     if (!email) continue;
     passed += 1;
     const info = await transport.sendMail({

@@ -1,5 +1,5 @@
 import type { Conversation } from '@cryptochat/contracts';
-import { useRef, type Dispatch, type Ref, type RefObject } from 'react';
+import { useRef, type Dispatch, type ReactNode, type Ref, type RefObject } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -30,6 +30,10 @@ type Props = {
   input: RefObject<TextInputInstance | null>;
   tool: ThreadTool;
   setTool: (tool: ThreadTool) => void;
+  /** Replaces the sample verification prompt for a conversation that cannot chat yet. */
+  pending?: ReactNode;
+  /** Receives the IDs of messages actually on screen. */
+  onPresented?: (ids: string[]) => void;
 };
 
 export function Thread({
@@ -43,6 +47,8 @@ export function Thread({
   input,
   tool,
   setTool,
+  pending,
+  onPresented,
 }: Props) {
   const { width, fontScale } = useWindowDimensions();
   const narrow = width / fontScale < 365;
@@ -84,7 +90,7 @@ export function Thread({
         {!iconTimer && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="24h after read, message lifetime"
+            accessibilityLabel="7d after read, message lifetime"
             onPress={() => show('expiry')}
             style={({ hovered, pressed }) => [
               shared.row,
@@ -93,7 +99,7 @@ export function Thread({
             ]}
           >
             <Icon name="timer-outline" size={17} />
-            <Text style={styles.timerText}>24h after read</Text>
+            <Text style={styles.timerText}>7d after read</Text>
           </Pressable>
         )}
         {iconTimer && (
@@ -134,6 +140,7 @@ export function Thread({
             query={query}
             compact={compact}
             retry={(messageId) => dispatch({ type: 'retry', id, messageId })}
+            onPresented={onPresented}
           />
           <Composer
             input={input}
@@ -150,14 +157,18 @@ export function Thread({
         </>
       ) : (
         <ScrollView style={shared.flex} contentContainerStyle={styles.pending}>
-          <Avatar index={person.portrait} size={76} />
-          <Text role="heading" aria-level={compact ? 1 : 2} style={shared.title}>
-            Verify {person.name} first
-          </Text>
-          <Text style={styles.explanation}>
-            Practice comparing a code before opening the sample conversation.
-          </Text>
-          <Button onPress={() => show('check')}>Verify contact</Button>
+          {pending ?? (
+            <>
+              <Avatar index={person.portrait} size={76} />
+              <Text role="heading" aria-level={compact ? 1 : 2} style={shared.title}>
+                Verify {person.name} first
+              </Text>
+              <Text style={styles.explanation}>
+                Practice comparing a code before opening the sample conversation.
+              </Text>
+              <Button onPress={() => show('check')}>Verify contact</Button>
+            </>
+          )}
         </ScrollView>
       )}
     </View>

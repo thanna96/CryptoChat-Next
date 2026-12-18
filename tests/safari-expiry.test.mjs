@@ -14,7 +14,7 @@ const expired = {
     ['visible', true, true],
   ],
   showedText: false,
-  retired: { original: { until: 691200 } },
+  retired: { original: { until: 1209600 } },
   copy: null,
 };
 const verify = (changes = {}, sample = blank) =>
@@ -51,7 +51,7 @@ test('an empty final DOM cannot conceal an earlier render or a retained payload'
   assert.throws(() => verify({ body: 'Synthetic' }));
   assert.throws(() => verify({ preview: 'Synthetic' }));
   assert.throws(() => verify({ copy: { id: 'old' } }));
-  assert.throws(() => verify({ deadline: 86400 }));
+  assert.throws(() => verify({ deadline: 604800 }));
 });
 
 test('a missing stored copy before the clock arrives cannot count as expiry', () => {

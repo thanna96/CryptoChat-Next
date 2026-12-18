@@ -1,7 +1,7 @@
 // All server state lives under a fresh owner-only directory. No existing cluster,
 // connection environment variables, service files or TCP listeners are used.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -25,12 +25,23 @@ function initialize(data, bin) {
   );
 }
 
-export function database(t, restore) {
+// Fail clearly when a distribution package lacks a tool instead of skipping a check.
+export function requireTools(bin, ...names) {
+  const missing = names.filter((name) => !existsSync(join(bin, name)));
+  if (missing.length)
+    throw Error(`PostgreSQL tools missing from pg_config --bindir: ${missing.join(', ')}`);
+}
+
+// An optional third argument adds server settings, given the private root directory.
+export function database(t, restore, { settings } = {}) {
   const bin = execFileSync('pg_config', ['--bindir'], options).trim();
   // A short Unix socket path also works on macOS with its long system TMPDIR.
   const root = mkdtempSync('/tmp/cryptochat-postgres-');
   const data = join(root, 'data');
   const clients = new Set();
+  // WAL receivers and background queries. They are killed before the server stops,
+  // because a fast shutdown waits for a connected receiver, even a paused one.
+  const processes = new Set();
   let attemptedStart = false;
   const control = (...args) =>
     execFileSync(join(bin, 'pg_ctl'), ['-D', data, '-w', '-t', '20', ...args], {
@@ -39,6 +50,8 @@ export function database(t, restore) {
     });
 
   t.after(() => {
+    for (const child of processes)
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     for (const child of clients) child.stdin.end();
     // pg_ctl can time out while the server keeps starting in the background.
     if (attemptedStart) {
@@ -63,6 +76,7 @@ export function database(t, restore) {
       'max_connections = 20',
       "timezone = 'UTC'",
       "log_timezone = 'UTC'",
+      ...(settings ? settings(root) : []),
       '',
     ].join('\n'),
   );
@@ -131,7 +145,84 @@ export function database(t, restore) {
       }
     };
   }
+  // Stop without restarting. Mode immediate simulates losing the server.
+  function stop(mode = 'fast') {
+    control('stop', '-m', mode);
+  }
+
+  // Run statements in a separate psql process and collect its exit code and output,
+  // including warnings. The process can be signalled while it waits.
+  function background(statement, user = 'operator', db = 'postgres') {
+    const child = spawn(psql, args(user, db), { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    processes.add(child);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    const result = new Promise((resolve) =>
+      child.on('close', (code, signal) => resolve({ code, signal, stdout: stdout.trim(), stderr })),
+    );
+    child.stdin.end(statement + '\n');
+    return { child, result };
+  }
+  function attempt(statement, user = 'operator', db = 'postgres') {
+    const { status, stdout, stderr } = spawnSync(psql, args(user, db), {
+      ...options,
+      input: statement + '\n',
+    });
+    return { status, stdout: stdout.trim(), stderr };
+  }
+
+  async function until(check, what, ms = 10000) {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      if (check()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw Error('Timed out waiting for ' + what);
+  }
+
+  // Stream WAL through a physical slot into a directory with pg_receivewal. When
+  // synchronous, the server acknowledges a commit only after this receiver flushed it.
+  async function receive(directory, { name = 'witness', synchronous = true } = {}) {
+    requireTools(bin, 'pg_receivewal');
+    mkdirSync(directory, { mode: 0o700 });
+    sql(`SELECT pg_create_physical_replication_slot('${name}', true)`);
+    const conninfo = `host=${root} port=5432 user=operator application_name=${name}`;
+    const child = spawn(
+      join(bin, 'pg_receivewal'),
+      ['-D', directory, '-d', conninfo, '--slot', name, '--synchronous', '--no-loop', '-w'],
+      { env, stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    processes.add(child);
+    let log = '';
+    child.stderr.on('data', (chunk) => (log += chunk));
+    const exited = new Promise((resolve) =>
+      child.on('exit', (code, signal) => resolve({ code, signal, log })),
+    );
+    const state = () =>
+      sql(
+        `SELECT state || '|' || sync_state FROM pg_stat_replication WHERE application_name = '${name}'`,
+      );
+    await until(() => state().startsWith('streaming|'), 'the WAL receiver to stream');
+    if (synchronous) {
+      appendFileSync(join(data, 'postgresql.conf'), `synchronous_standby_names = '${name}'\n`);
+      sql('SELECT pg_reload_conf()');
+      await until(() => state() === 'streaming|sync', 'the WAL receiver to become synchronous');
+    }
+    return {
+      child,
+      exited,
+      pause: () => child.kill('SIGSTOP'),
+      resume: () => child.kill('SIGCONT'),
+      kill: () => child.kill('SIGKILL'),
+    };
+  }
+
   // A restored server can still be replaying WAL when pg_ctl returns.
   if (!restore) t.diagnostic('PostgreSQL ' + sql('show server_version'));
-  return { sql, load, connect, tool, verifyBackup, restart, root, data };
+  return {
+    ...{ sql, load, connect, tool, verifyBackup, restart, root, data },
+    ...{ bin, stop, background, attempt, until, receive },
+  };
 }

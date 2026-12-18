@@ -37,16 +37,24 @@ const grant = {
   body: 'Local text',
   preview: 'Sample',
 };
-// A known deadline, then an unread copy with a shorter deadline discovered on return.
-const other = { id: 'later', epoch: 1, accepted: 86400, body: 'Later text', preview: 'Later' };
+// A known deadline, then a later local read shortened by an earlier companion read on return.
+const week = 7 * 86400;
+const other = {
+  id: 'later',
+  epoch: 1,
+  accepted: week,
+  read: week + 10,
+  body: 'Later text',
+  preview: 'Later',
+};
 const steps = [
   { now: 1, grant },
-  { now: 86399 },
-  { now: 86400 },
-  { now: 172799, grant: other },
+  { now: week - 1 },
+  { now: week },
+  { now: 2 * week - 1, grant: other },
   {
-    now: 172800,
-    sync: { indicators: false, read: { source: 'companion', id: other.id, at: 86400 } },
+    now: 2 * week,
+    sync: { indicators: false, read: { source: 'companion', id: other.id, at: week } },
   },
 ];
 const expected = [grant, grant, null, other, null];

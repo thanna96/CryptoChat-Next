@@ -70,7 +70,9 @@ test('required checks cover source, database proofs, audit, exports and browser 
   const commands = (id) => ci.jobs[id].steps.map((step) => step.run);
   const quality = commands('quality');
   assert.ok(quality.includes('npm run check'));
-  assert.ok(quality.includes('node --test --test-concurrency=1 proofs/postgres/*.test.mjs'));
+  const proofs = quality.indexOf('node --test --test-concurrency=1 proofs/postgres/*.test.mjs');
+  assert.ok(proofs >= 0);
+  assert.ok(quality.indexOf('npm run test:service') > proofs);
   assert.ok(quality.includes('npm audit --audit-level=high'));
   assert.ok(quality.includes('npm ls --all > /dev/null'));
   assert.ok(commands('ios').includes('npm run export:ios'));

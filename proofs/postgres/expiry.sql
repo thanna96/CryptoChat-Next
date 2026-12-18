@@ -16,8 +16,9 @@ SET search_path = pg_catalog, public, pg_temp;
 
 -- Policy, in hours so that daylight saving time cannot change a deadline:
 --   168  unread limit from service acceptance
---    24  lifetime after the earliest valid read, and the automatic retry window
---   192  longest local window (a read just before 168 keeps 24 more hours)
+--   168  lifetime after the earliest valid read
+--    24  automatic retry window
+--   336  longest local window (a read just before 168 keeps 168 more hours)
 --   5 minutes of tolerated clock skew.
 CREATE FUNCTION public.t(hours numeric) RETURNS timestamptz LANGUAGE sql STABLE
 SET search_path = pg_catalog, public, pg_temp AS $$
@@ -29,11 +30,35 @@ SET search_path = pg_catalog, public, pg_temp AS $$
     SELECT extract(epoch FROM ts - t(0))::float8 / 3600;
 $$;
 
+-- The operator sets `now`. Service time is the latest value set since the first update,
+-- so a clock stepped back cannot reopen access, undo a purge or reopen an acceptance
+-- window. The initial row is a placeholder that the first update may move either way.
+-- `latest - now` shows how far the operator clock lags after a backward step.
 CREATE TABLE public.clock (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    now timestamptz NOT NULL
+    now timestamptz NOT NULL,
+    latest timestamptz NOT NULL DEFAULT '-infinity'
 );
+CREATE FUNCTION public.hold_latest() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+    NEW.latest := CASE WHEN TG_OP = 'UPDATE' THEN greatest(NEW.now, OLD.latest) ELSE '-infinity' END;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER monotonic BEFORE INSERT OR UPDATE ON clock FOR EACH ROW EXECUTE FUNCTION hold_latest();
 INSERT INTO clock (now) VALUES (t(0));
+
+-- Retry window options for the owner. 'current' is the agreed rule. 'client-cutoff'
+-- changes only the client. 'service-window' accepts an ID until 24 hours 5 minutes
+-- after its attempt time. The earliest clear is 167 hours 55 minutes after the attempt,
+-- so a retry inside either window still meets the stored row.
+CREATE TABLE public.retry_policy (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    choice text NOT NULL DEFAULT 'current'
+        CHECK (choice IN ('current', 'client-cutoff', 'service-window'))
+);
+INSERT INTO retry_policy DEFAULT VALUES;
 
 CREATE TABLE public.accounts (
     person text PRIMARY KEY,
@@ -64,10 +89,10 @@ CREATE TABLE public.threads (
 INSERT INTO threads VALUES ('ab', 'a', 'b'), ('ac', 'a', 'c');
 
 -- While a payload exists the row holds the sender, indicator and envelope. A read-based
--- deadline is the earliest read plus 24 hours, so no separate read time is stored.
+-- deadline is the earliest read plus 168 hours, so no separate read time is stored.
 -- Clearing ends service access for good and leaves only the ID, thread, acceptance time,
 -- deadline, whether a read set it and the cleared flag, until no installation can hold a
--- copy (acceptance plus 192 hours).
+-- copy (acceptance plus 336 hours).
 CREATE TABLE public.messages (
     id uuid PRIMARY KEY,
     thread text NOT NULL REFERENCES threads,
@@ -90,7 +115,13 @@ CREATE TABLE public.copies (
 
 CREATE FUNCTION public.service_now() RETURNS timestamptz LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp AS $$
-    SELECT now FROM clock;
+    SELECT greatest(now, latest) FROM clock;
+$$;
+
+CREATE FUNCTION public.retry_cutoff() RETURNS interval LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp AS $$
+    SELECT CASE WHEN choice = 'service-window' THEN interval '24 hours 5 minutes'
+        ELSE interval '24 hours' - interval '5 minutes' END FROM retry_policy;
 $$;
 
 -- The account of the calling installation, if it is active. Only fresh statement
@@ -117,12 +148,12 @@ DECLARE
     sent timestamptz := attempted(message_id);
     now_ts timestamptz := service_now();
 BEGIN
-    -- Acceptance ends 5 minutes before 24 hours after the attempt. Any copy lives at least
-    -- 24 hours after acceptance, so a retry or replay can never arrive after a purge.
+    -- By default acceptance ends 5 minutes before 24 hours after the attempt. Any copy lives at least
+    -- 168 hours after acceptance, so a retry or replay can never arrive after a purge.
     IF author IS NULL OR payload IS NULL OR sent IS NULL
         OR NOT EXISTS (SELECT FROM threads WHERE id = thread_id AND author IN (first, second))
         OR now_ts < sent - interval '5 minutes'
-        OR now_ts >= sent + interval '24 hours' - interval '5 minutes' THEN
+        OR now_ts >= sent + retry_cutoff() THEN
         RETURN false;
     END IF;
     INSERT INTO messages (id, thread, accepted, deadline, sender, envelope)
@@ -217,18 +248,18 @@ BEGIN
     seen := least(seen, now_ts);
     IF received IS NULL OR seen < received THEN RETURN 'unseen'; END IF;
     IF late AND seen >= m.accepted + interval '168 hours' THEN RETURN 'expired'; END IF;
-    IF m.read_based AND m.deadline - interval '24 hours' <= seen THEN RETURN 'kept'; END IF;
+    IF m.read_based AND m.deadline - interval '168 hours' <= seen THEN RETURN 'kept'; END IF;
     -- Make the end of access permanent before the deadline can move later.
     IF late THEN PERFORM clear(now_ts, message_id); END IF;
     -- Show the indicator only if receipts were on continuously from before the read until
     -- now. The margin covers the tolerated device clock skew. Ties stay hidden.
     SELECT receipts AND (receipts_changed IS NULL OR receipts_changed + interval '5 minutes' < seen)
     INTO visible FROM accounts WHERE person = reader;
-    UPDATE messages SET deadline = seen + interval '24 hours', read_based = true,
+    UPDATE messages SET deadline = seen + interval '168 hours', read_based = true,
         receipt = CASE WHEN NOT late THEN coalesce(receipt, true) AND visible END
     WHERE id = message_id;
     -- A report that arrives after its own deadline conveys only expiry.
-    IF seen + interval '24 hours' <= now_ts THEN PERFORM clear(now_ts, message_id); END IF;
+    IF seen + interval '168 hours' <= now_ts THEN PERFORM clear(now_ts, message_id); END IF;
     RETURN 'recorded';
 END
 $$;
@@ -284,7 +315,7 @@ DECLARE
 BEGIN
     PERFORM FROM messages WHERE deadline <= now_ts ORDER BY id FOR UPDATE;
     payloads := clear(now_ts);
-    DELETE FROM messages WHERE accepted + interval '192 hours' <= now_ts;
+    DELETE FROM messages WHERE accepted + interval '336 hours' <= now_ts;
     GET DIAGNOSTICS records = ROW_COUNT;
 END
 $$;

@@ -5,6 +5,7 @@ coverage/
 playwright-report/
 test-results/
 artifacts/
+.local/
 *.log
 .env*
 !.env.example

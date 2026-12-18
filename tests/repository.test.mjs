@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -19,6 +20,17 @@ test('setup instructions and source links resolve from a clean checkout', () => 
   assert.equal(packageManager, 'npm@' + engines.npm);
   assert.ok(read('README.md').includes('Node.js ' + engines.node));
   assert.ok(read('README.md').includes('npm ' + engines.npm));
+});
+
+test('no tracked text file carries a leftover merge conflict marker', () => {
+  // Prettier reflows the markers in Markdown instead of failing, so formatting does not catch them.
+  const marker = /^\s*(?:<{7}|>{7}) \S|^\s*(?:> ){6}> \S/m;
+  const text = /\.(?:md|ts|tsx|mjs|js|json|yml|yaml|sql|html|css|sh|swift)$/;
+  const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0');
+  for (const file of files) {
+    if (!text.test(file) || file === 'package-lock.json' || !existsSync(file)) continue;
+    assert.doesNotMatch(read(file), marker, file + ' has a merge conflict marker');
+  }
 });
 
 test('public forms lead with the private reporting route and request synthetic evidence', () => {

@@ -176,6 +176,42 @@ test('only the most recent runs are remembered', async (t) => {
   assert.equal((await stated(h, ada, `${oldest}:1:1`)).status, 200);
 });
 
+test('a first report that arrives after a later page load advanced is taken for a restored copy', async (t) => {
+  const h = await harness(t);
+  // A tab loads a healthy profile at 5:7 and closes while its first request is still on the way.
+  // The next tab loads the same storage, reports 5:7, handles a message and reports 6:8.
+  const ada = await h.person('ada');
+  const closing = run();
+  const next = run();
+  assert.equal((await stated(h, ada, `${next}:5:7`)).status, 200);
+  assert.equal((await stated(h, ada, `${next}:6:8`)).status, 200);
+  // The held request arrives: a run the service has not seen, below the marks. Nothing in it
+  // differs from a restored older copy, so the service fails closed and retires the installation.
+  const held = await stated(h, ada, `${closing}:5:7`);
+  assert.equal(held.status, 401);
+  assert.equal(held.body.error.code, 'state_rolled_back');
+  assert.equal((await marks(h, ada)).status, 'retired');
+  // The healthy tab learns it on its next call.
+  assert.equal((await stated(h, ada, `${next}:6:8`)).body.error.code, 'installation_retired');
+
+  // The window is the first request only. Once one request of a page load has arrived, its
+  // delayed requests pass, however far another tab has moved the marks since.
+  const bea = await h.person('bea');
+  const [early, later] = [run(), run()];
+  assert.equal((await stated(h, bea, `${early}:5:7`)).status, 200);
+  assert.equal((await stated(h, bea, `${later}:5:7`)).status, 200);
+  assert.equal((await stated(h, bea, `${later}:6:8`)).status, 200);
+  assert.equal((await stated(h, bea, `${early}:5:7`)).status, 200);
+  assert.deepEqual(await marks(h, bea), { c: '6', a: '8', status: 'active' });
+
+  // A held first request passes as long as nothing advanced in between.
+  const cyn = await h.person('cyn');
+  const [slow, quick] = [run(), run()];
+  assert.equal((await stated(h, cyn, `${quick}:5:7`)).status, 200);
+  assert.equal((await stated(h, cyn, `${slow}:5:7`)).status, 200);
+  assert.deepEqual(await marks(h, cyn), { c: '5', a: '7', status: 'active' });
+});
+
 async function reenroll(h: Harness, name: string) {
   const email = name + '@example.invalid';
   const { grant, body } = await h.signIn(email);

@@ -5,6 +5,33 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 4
+    ignore:
+      # The Expo SDK names the exact version of each of these, and the source job fails on any
+      # other one. They move with an SDK upgrade, through `expo install --fix`.
+      - dependency-name: 'react'
+        update-types:
+          [
+            'version-update:semver-patch',
+            'version-update:semver-minor',
+            'version-update:semver-major',
+          ]
+      - dependency-name: 'react-dom'
+        update-types:
+          [
+            'version-update:semver-patch',
+            'version-update:semver-minor',
+            'version-update:semver-major',
+          ]
+      - dependency-name: 'react-native'
+        update-types:
+          [
+            'version-update:semver-patch',
+            'version-update:semver-minor',
+            'version-update:semver-major',
+          ]
+      # The Node types follow the pinned runtime in .nvmrc and move with it.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
       development-tools:
         dependency-type: development

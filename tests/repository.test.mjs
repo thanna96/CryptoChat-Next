@@ -53,4 +53,18 @@ test('public forms lead with the private reporting route and request synthetic e
     'github-actions',
     'npm',
   ]);
+  // The Expo SDK names the versions of these three, and the Node types follow the pinned runtime.
+  const ignored = Object.fromEntries(
+    updates
+      .find((entry) => entry['package-ecosystem'] === 'npm')
+      .ignore.map((rule) => [rule['dependency-name'], rule['update-types']]),
+  );
+  for (const name of ['react', 'react-dom', 'react-native']) {
+    assert.deepEqual(
+      ignored[name],
+      ['patch', 'minor', 'major'].map((level) => 'version-update:semver-' + level),
+      name,
+    );
+  }
+  assert.deepEqual(ignored['@types/node'], ['version-update:semver-major']);
 });

@@ -24,8 +24,17 @@ export function TextField({ value, onChangeText, ref, ...rest }: Props) {
   const attach = useCallback(
     (instance: TextInputInstance | null) => {
       node.current = instance;
-      if (typeof ref === 'function') ref(instance);
-      else if (ref) ref.current = instance;
+      if (typeof ref !== 'function') {
+        if (ref) ref.current = instance;
+        return;
+      }
+      const cleanup = ref(instance);
+      if (typeof cleanup !== 'function') return;
+      // React calls a returned cleanup in place of the ref with null.
+      return () => {
+        node.current = null;
+        cleanup();
+      };
     },
     [ref],
   );
@@ -39,7 +48,7 @@ export function TextField({ value, onChangeText, ref, ...rest }: Props) {
 
   useLayoutEffect(() => {
     if (!web) return;
-    const element = node.current as unknown as { value: string } | null;
+    const element = node.current as unknown as HTMLInputElement | HTMLTextAreaElement | null;
     if (!element) return;
     const action = settle(element.value, value, known.current);
     if (action === 'write') element.value = value;
@@ -47,12 +56,12 @@ export function TextField({ value, onChangeText, ref, ...rest }: Props) {
       known.current = value;
       return;
     }
-    // The change event normally follows in the same turn. If none does, take the text from the
-    // element, so that the app never holds something other than what the field shows.
+    // The change event normally follows in the same turn. If none does, the text got there
+    // without one. Send the event, so that React records the text and calls the handler as it
+    // does for typing, and the app never holds something other than what the field shows.
     const timer = setTimeout(() => {
-      if (node.current === (element as unknown) && element.value !== known.current) {
-        change(element.value);
-      }
+      if ((node.current as unknown) !== element || element.value === known.current) return;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
     }, 0);
     return () => clearTimeout(timer);
   });

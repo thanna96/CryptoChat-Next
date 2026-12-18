@@ -51,7 +51,19 @@ export const summary = (row: InstallationRow): InstallationSummary => ({
   enrolledAt: row.enrolled_at,
 });
 
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// One mailbox, spelled one way: the string accepted and counted here is, letter for letter, the one
+// the mail library puts on the wire. The library reads an address as a list and rewrites a domain,
+// so `1,bea@example.invalid`, a domain with an invisible or full-width character and `bea@127.1`
+// would each be one account here and a different mailbox there. Only ASCII passes: a local part of
+// atoms joined by single dots, and a domain of letter, digit and hyphen labels whose last label
+// starts with a letter, so no quoted part, comment, list, literal or number-like host. A domain
+// outside ASCII is entered in its `xn--` form. Spellings a mail provider itself treats as one
+// mailbox, such as a `+tag`, stay distinct here.
+const emailAtom = "[a-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const emailLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const emailPattern = new RegExp(
+  `^(?=[^@]{1,64}@)${emailAtom}(?:\\.${emailAtom})*@(?:${emailLabel}\\.)+(?![0-9])${emailLabel}$`,
+);
 
 export function normalizeEmail(value: unknown): string {
   if (typeof value !== 'string') throw fail('invalid_request', 'Expected an email address.');

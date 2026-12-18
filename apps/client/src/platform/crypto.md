@@ -68,6 +68,7 @@ What it does not cover:
 - Detection is only as fresh as the last report. A change made offline, then restored before the next report, is not detected by the service. The guard still covers it if only the SDK databases were restored.
 - A profile restored with the guard and app store together but no counter advance since the last report is not detected.
 - A restored copy shows its stored conversation until the service answers. It shows nothing new.
+- A healthy page load can be retired like a restored copy. It takes a tab that closes while its first request is still on the way, and a next tab that loads, reports and advances a counter before that request arrives. The late request then comes from a run the service has not seen and reports less than the marks. The service cannot tell this from a restored copy and fails closed. Once one request of a page load has arrived, its delayed requests pass. A [service test](../../../service/test/rollback.test.ts) pins both.
 - Undelivered ciphertext that the service deletes on expiry stays decryptable to a copy of the recipient's store, because Olm keeps the keys it has not used yet.
 - Old ratchet state may remain in browser files after it changes. This was not measured for Olm.
 

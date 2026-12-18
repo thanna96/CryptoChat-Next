@@ -51,7 +51,16 @@ export const summary = (row: InstallationRow): InstallationSummary => ({
   enrolledAt: row.enrolled_at,
 });
 
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// One mailbox, spelled one way. An address list gives meaning to `,` `;` `:` `<` `>` `(` `)` `[` `]`
+// `"` and `\`, and the mail library reads the address as such a list: `1,bea@example.invalid` would
+// be one account here and mail for `bea@example.invalid` there. Refusing those characters, white
+// space, control characters and an empty part between dots keeps the two readings the same.
+// Spellings a mail provider itself treats as one mailbox, such as a `+tag`, stay distinct here.
+const emailSyntax = String.raw`\s@,;:<>()\[\]"\\\x00-\x1f\x7f`;
+const emailAtom = `[^.${emailSyntax}]+`;
+const emailPattern = new RegExp(
+  `^${emailAtom}(?:\\.${emailAtom})*@${emailAtom}(?:\\.${emailAtom})+$`,
+);
 
 export function normalizeEmail(value: unknown): string {
   if (typeof value !== 'string') throw fail('invalid_request', 'Expected an email address.');

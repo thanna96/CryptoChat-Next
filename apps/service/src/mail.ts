@@ -102,7 +102,8 @@ export function smtpMailer(options: SmtpOptions, log: (line: string) => void): M
       const work = transport
         .sendMail({
           from: options.from,
-          to: message.to,
+          // As one mailbox, never as a list for the library to split.
+          to: { name: '', address: message.to },
           subject: mailSubject,
           text: mailText(message.code),
           headers: { 'Auto-Submitted': 'auto-generated' },

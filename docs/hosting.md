@@ -99,6 +99,8 @@ Its security has not been independently reviewed.
 
 Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Each provider in the cost table has it off by default.
 
+An address is one mailbox spelled one way. The service refuses white space, control characters, an empty part between dots and the characters an address list gives meaning to, such as `,` `;` `<` `(` and `"`, so the mail library cannot read an accepted address as a different mailbox. The limits on codes count each spelling. Spellings a mail provider treats as one mailbox, such as a `+tag`, are separate accounts with separate limits, and the limit on each client address still applies to them.
+
 ### DNS for mail
 
 Use a sending subdomain such as `mail.example.invalid` so the app's own domain stays separate. The provider gives the exact values. The shape is:

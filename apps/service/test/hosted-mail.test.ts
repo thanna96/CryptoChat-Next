@@ -150,3 +150,64 @@ test('a server without TLS is sent nothing', async (t) => {
     'no envelope or password in clear',
   );
 });
+
+test('an address the mail library would read as another mailbox is refused and nothing is sent', async (t) => {
+  const h = await hosted(t, { open: true });
+  const ask = (email: unknown) => h.call('POST', '/api/auth/code', { body: { email } });
+  const refused = [
+    // Each of these named `bea_list@example.invalid` to the mail library before this check.
+    '1,bea_list@example.invalid',
+    '2;bea_list@example.invalid',
+    '<bea_list@example.invalid>',
+    'x<bea_list@example.invalid>',
+    '(x)bea_list@example.invalid',
+    'x:bea_list@example.invalid;',
+    'bea_list@example.invalid,',
+    'bea_list@example.invalid(x)',
+    'x\\,bea_list@example.invalid',
+    // A quoted part is dropped from the mailbox name, and a literal is no domain.
+    '"x"bea_list@example.invalid',
+    'bea_list@[192.0.2.1]',
+    // One mailbox to a mail server that ignores the root dot, and no address at all.
+    'bea_list@example.invalid.',
+    'bea_list@example..invalid',
+    'bea_list@.example.invalid',
+    '.bea_list@example.invalid',
+    'bea_list.@example.invalid',
+    'bea..list@example.invalid',
+    // White space and control characters, inside the address.
+    'bea list@example.invalid',
+    'bea\tlist@example.invalid',
+    'bea\u00a0list@example.invalid',
+    'bea\u0001list@example.invalid',
+    'bea\u007flist@example.invalid',
+    'bea_list@example.invalid\r\nx',
+    'bea_list@example@example.invalid',
+  ];
+  for (const email of refused) {
+    const answer = await ask(email);
+    assert.equal(answer.status, 400, JSON.stringify(email));
+    assert.equal(answer.body.error.code, 'invalid_request', JSON.stringify(email));
+  }
+  const { rows } = await h.service.context.db.query<{ n: number }>(
+    'select count(*)::int as n from sign_in_codes',
+  );
+  assert.equal(rows[0]!.n, 0, 'no code was issued');
+
+  // Every spelling that is accepted reaches the mail server as that one mailbox, letter for letter.
+  // These also show the mail server was listening while the spellings above were refused.
+  const accepted = [
+    'bea_list@example.invalid',
+    "bea.o'list+tag@example.invalid",
+    'bea!#$%&*/=?^`{|}~-list@sub.example.invalid',
+  ];
+  for (const email of accepted) assert.equal((await ask(email)).status, 202, email);
+  assert.equal((await ask('  BEA_List@Example.INVALID ')).status, 202, 'trimmed and lower case');
+  await until(() => h.smtp.received.length === accepted.length + 1);
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(
+    h.smtp.received.map((mail) => mail.to).sort(),
+    [...accepted, 'bea_list@example.invalid'].map((email) => [email]).sort(),
+  );
+  assert.deepEqual(h.logs, []);
+});

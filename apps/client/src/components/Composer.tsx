@@ -1,15 +1,8 @@
 import type { RefObject } from 'react';
-import {
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  type TextInputInstance,
-  View,
-} from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, type TextInputInstance, View } from 'react-native';
 import { textLimit } from '../features/demo';
 import { isComposing } from '../platform/keyboard';
+import { TextField } from '../platform/TextField';
 import { colors, Icon, shared, Tool } from './ui';
 
 type Props = {
@@ -61,7 +54,7 @@ export function Composer({ draft, change, send, input, compact, showEmoji, setEm
           size={25}
           color={colors.accent}
         />
-        <TextInput
+        <TextField
           ref={input}
           accessibilityLabel="Message"
           multiline

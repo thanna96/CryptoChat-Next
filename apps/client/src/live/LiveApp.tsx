@@ -26,7 +26,8 @@ import { LiveEngine, type EngineState } from './engine';
 import { wording } from './deployment';
 import { LiveDialogs, type LiveSheet } from './LiveDialogs';
 import { droppedCount, droppedSummary, toView } from './model';
-import { SignIn } from './SignIn';
+import { SignIn, Unlock } from './SignIn';
+import { useIdleLock } from './idle';
 
 const base = apiBase(process.env.EXPO_PUBLIC_CRYPTOCHAT_API);
 const mailPage = base.replace(/\/api$/, '') + '/dev/mail';
@@ -95,11 +96,12 @@ function Engine() {
     let created: LiveEngine | null = null;
     let cancelled = false;
     void openKv()
-      .then(async (kv) => {
+      .then(async ({ kv, vault }) => {
         if (cancelled) return;
         created = new LiveEngine({
           api: (session, state) => createApi({ base, session, state }),
           kv,
+          vault,
           port: createCryptoPort(),
           wipe: pendingWipe,
           reload: () => window.location.reload(),
@@ -116,7 +118,8 @@ function Engine() {
   if (failure)
     return (
       <Message title="Local storage unavailable">
-        CryptoChat needs IndexedDB in this browser profile. Private windows may block it.
+        CryptoChat needs IndexedDB and a secure connection in this browser profile. Private windows
+        may block it.
       </Message>
     );
   if (!engine) return <Loading />;
@@ -147,14 +150,22 @@ function Session({ engine }: { engine: LiveEngine }) {
       window.removeEventListener('online', online);
     };
   }, [engine]);
-  if (state.phase === 'loading') return <Loading />;
+  useIdleLock(engine, state.phase === 'ready');
+  if (state.phase === 'loading' || state.locking) return <Loading />;
   if (state.phase === 'signed-out')
     return (
       <SignIn
         api={signInApi}
         mailPage={mailPage}
         notice={state.notice}
-        onEnrolled={(enrollment) => engine.signedIn(enrollment)}
+        onEnrolled={(enrollment, passphrase) => engine.signedIn(enrollment, passphrase)}
+      />
+    );
+  if (state.phase === 'locked')
+    return (
+      <Unlock
+        unlock={(passphrase) => engine.unlock(passphrase)}
+        forget={() => engine.forgetPassphrase()}
       />
     );
   return <Messenger engine={engine} state={state} />;

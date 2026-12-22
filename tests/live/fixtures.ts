@@ -9,6 +9,7 @@ import {
   type BrowserContext,
   type Page,
 } from '@playwright/test';
+import { passphrase } from './records.ts';
 
 const root = join(import.meta.dirname, '..', '..');
 
@@ -86,6 +87,28 @@ export type Person = {
   page: Page;
 };
 
+/**
+ * Chooses or enters the passphrase whenever the app asks, so a journey about something else can
+ * reload freely. `vault.live.ts` checks these screens themselves.
+ */
+export async function answerPassphrase(page: Page) {
+  await page.addLocatorHandler(
+    page.getByRole('heading', { name: 'Protect this browser' }),
+    async () => {
+      await page.getByLabel('New passphrase').fill(passphrase);
+      await page.getByLabel('Repeat the passphrase').fill(passphrase);
+      await page.getByRole('button', { name: 'Continue' }).click();
+    },
+  );
+  await page.addLocatorHandler(
+    page.getByRole('heading', { name: 'CryptoChat is locked' }),
+    async () => {
+      await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
+      await page.getByRole('button', { name: 'Unlock' }).click();
+    },
+  );
+}
+
 const suffix = () => Math.random().toString(36).slice(2, 7);
 
 /** A synthetic person in an isolated browser profile. */
@@ -94,6 +117,7 @@ export async function person(
   live: LiveService,
   profiles: BrowserContext[],
   label: string,
+  options: { passphrase?: 'by hand' } = {},
 ) {
   const name = `${label}_${suffix()}`;
   const context = await browser.newContext();
@@ -101,6 +125,8 @@ export async function person(
   await context.route('**/*', (route) =>
     new URL(route.request().url()).origin === live.url ? route.continue() : route.abort(),
   );
+  if (options.passphrase !== 'by hand')
+    context.on('page', (opened) => void answerPassphrase(opened));
   const page = await context.newPage();
   return { name, email: `${name}@example.invalid`, context, page } satisfies Person;
 }

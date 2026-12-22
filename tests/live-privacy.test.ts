@@ -10,6 +10,7 @@ import {
   fakeCrypto,
   fakeFetch,
   memoryKv,
+  memoryVault,
   memoryWipe,
   syncResponse,
   type Handler,
@@ -81,6 +82,7 @@ async function engine(handler: Handler) {
   const live = new LiveEngine({
     api: (session) => createApi({ base: '/api', session, fetch: http.fetch }),
     kv,
+    vault: memoryVault(),
     port: fakeCrypto(),
     wipe: memoryWipe(),
     reload: () => {},

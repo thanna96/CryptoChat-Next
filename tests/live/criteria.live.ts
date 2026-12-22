@@ -14,6 +14,7 @@ import {
   verifyEachOther,
   type Person,
 } from './fixtures.ts';
+import { records } from './records.ts';
 
 // Cases named by the M2 and M3 criteria that the other browser tests did not cover. Invented
 // people and text against the real service and crypto adapter.
@@ -176,31 +177,17 @@ test('the lifetime explanation says expiry can still reveal roughly when a messa
   await alice.page.getByRole('button', { name: 'Got it' }).click();
 });
 
-/** IndexedDB databases of this origin and the record count of the app's own database. */
+/** Crypto databases of this origin, and the app's own records: how many, and decrypted. */
 async function stored(page: Page) {
-  return page.evaluate(async () => {
-    const names = (await indexedDB.databases()).map((d) => d.name ?? '');
-    let appRecords = 0;
-    let text = '';
-    if (names.includes('cryptochat-live')) {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const open = indexedDB.open('cryptochat-live');
-        open.onsuccess = () => resolve(open.result);
-        open.onerror = () => reject(open.error);
-      });
-      for (const store of Array.from(db.objectStoreNames)) {
-        const all = await new Promise<unknown[]>((resolve, reject) => {
-          const request = db.transaction(store).objectStore(store).getAll();
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        appRecords += all.length;
-        text += JSON.stringify(all);
-      }
-      db.close();
-    }
-    return { cryptoStores: names.filter((name) => name.includes('::')), appRecords, text };
-  });
+  const names = await page.evaluate(async () =>
+    (await indexedDB.databases()).map((d) => d.name ?? ''),
+  );
+  const { entries, count } = await records(page);
+  return {
+    cryptoStores: names.filter((name) => name.includes('::')),
+    appRecords: count,
+    text: JSON.stringify([...entries]),
+  };
 }
 
 test('a retired profile that stayed closed wipes itself on return without showing old messages', async ({

@@ -106,6 +106,8 @@ window.harness = {
         userId,
         deviceId,
         storeName,
+        // The same key for every store: a copied store opens only with it.
+        storeKey: new Uint8Array(32).fill(7),
         send: (kind, body, route) => post('/__relay/request', { ...me, kind, body, route }),
         checkState: check
           ? async (generation) => {

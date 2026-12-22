@@ -5,26 +5,29 @@ import {
   type InstallationSummary,
   type SignInGrant,
 } from '@cryptochat/contracts/live';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, colors, Icon, shared } from '../components/ui';
 import { TextField } from '../platform/TextField';
 import { ApiFailure, type Api } from './api';
 import { hosted } from './deployment';
 import { uuidv4 } from './uuid';
+import { passphraseProblem } from './vault';
 
 type Step =
   | { kind: 'email' }
   | { kind: 'code' }
   | { kind: 'username'; grant: SignInGrant }
   | { kind: 'replace'; grant: SignInGrant; installation: InstallationSummary }
+  /** Choose the passphrase, then set up this browser, replacing `replaces` if there is one. */
+  | { kind: 'protect'; grant: SignInGrant; replaces: InstallationSummary | null }
   | { kind: 'enrolling'; grant: SignInGrant; attempt: EnrollRequest };
 
 type Props = {
   api: Api;
   mailPage: string;
   notice: string | null;
-  onEnrolled: (enrollment: Enrollment) => Promise<void>;
+  onEnrolled: (enrollment: Enrollment, passphrase: string) => Promise<void>;
 };
 
 const kinds = { browser: 'browser', iphone: 'iPhone' } as const;
@@ -67,6 +70,10 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [username, setUsername] = useState('');
+  const [passphrase, setPassphrase] = useState('');
+  const [repeated, setRepeated] = useState('');
+  /** The accepted passphrase, until this browser is set up. */
+  const chosen = useRef('');
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(notice);
   const [busy, setBusy] = useState(false);
@@ -94,7 +101,8 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
     try {
       const enrollment = await api.enroll(attempt);
       setUnanswered(null);
-      await onEnrolled(enrollment);
+      await onEnrolled(enrollment, chosen.current);
+      chosen.current = '';
     } catch (failure) {
       if (!(failure instanceof ApiFailure)) throw failure;
       if (failure.code === 'installation_active' && failure.installation) {
@@ -137,7 +145,11 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
         setStep({ kind: 'username', grant });
         return;
       }
-      await enroll(grant, { grant: grant.grant, requestId: uuidv4(), kind: 'browser' });
+      setStep(
+        grant.installation
+          ? { kind: 'replace', grant, installation: grant.installation }
+          : { kind: 'protect', grant, replaces: null },
+      );
     });
 
   const chooseUsername = (grant: SignInGrant) =>
@@ -148,29 +160,53 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
         return;
       }
       await api.createAccount(grant.grant, name);
-      await enroll(
-        { ...grant, account: { username: name } },
-        { grant: grant.grant, requestId: uuidv4(), kind: 'browser' },
-      );
+      setStep({
+        kind: 'protect',
+        grant: { ...grant, account: { username: name } },
+        replaces: null,
+      });
+    });
+
+  const setUp = (grant: SignInGrant, replaces: InstallationSummary | null) =>
+    enroll(grant, {
+      grant: grant.grant,
+      requestId: uuidv4(),
+      kind: 'browser',
+      ...(replaces && {
+        replace: {
+          installationId: replaces.installationId,
+          generation: replaces.generation,
+          acknowledgeReset: true as const,
+        },
+      }),
+    });
+
+  const protect = (grant: SignInGrant, replaces: InstallationSummary | null) =>
+    act(async () => {
+      const problem = passphraseProblem(passphrase, grant.account?.username);
+      if (problem || passphrase !== repeated) {
+        setError(problem ?? 'The two passphrases are different.');
+        return;
+      }
+      chosen.current = passphrase;
+      setPassphrase('');
+      setRepeated('');
+      await setUp(grant, replaces);
     });
 
   const replace = (grant: SignInGrant, installation: InstallationSummary) =>
-    act(() =>
-      enroll(grant, {
-        grant: grant.grant,
-        requestId: uuidv4(),
-        kind: 'browser',
-        replace: {
-          installationId: installation.installationId,
-          generation: installation.generation,
-          acknowledgeReset: true,
-        },
-      }),
-    );
+    act(async () => {
+      // Another setup won the race after the passphrase was chosen: it still holds.
+      if (chosen.current) await setUp(grant, installation);
+      else setStep({ kind: 'protect', grant, replaces: installation });
+    });
 
   const restart = (message: string | null) => {
     setStep({ kind: 'email' });
     setCode('');
+    setPassphrase('');
+    setRepeated('');
+    chosen.current = '';
     setUnanswered(null);
     setError(null);
     setNote(message);
@@ -294,6 +330,43 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
           </>
         )}
 
+        {step.kind === 'protect' && (
+          <>
+            <Text role="heading" aria-level={2} style={shared.title}>
+              Protect this browser
+            </Text>
+            <Text style={styles.copy}>
+              Choose a passphrase that encrypts the messages and keys stored here. You enter it each
+              time you open CryptoChat.
+            </Text>
+            <Text style={styles.copy}>
+              It never leaves this browser and nobody can reset it. If you forget it, you start over
+              here without your messages and your contacts verify you again.
+            </Text>
+            <Field
+              label="New passphrase"
+              value={passphrase}
+              onChange={setPassphrase}
+              placeholder="At least 12 characters"
+              secret="new-password"
+            />
+            <Field
+              label="Repeat the passphrase"
+              value={repeated}
+              onChange={setRepeated}
+              placeholder="The same again"
+              onSubmit={() => protect(step.grant, step.replaces)}
+              secret="new-password"
+            />
+            <Button onPress={() => protect(step.grant, step.replaces)} disabled={busy}>
+              Continue
+            </Button>
+            <Button quiet onPress={() => restart(null)}>
+              Cancel
+            </Button>
+          </>
+        )}
+
         {step.kind === 'enrolling' && (
           <>
             <Text style={shared.sub}>Setting up this browser…</Text>
@@ -323,6 +396,87 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
   );
 }
 
+/** Asks for the passphrase before anything stored in this browser is read. */
+export function Unlock({
+  unlock,
+  forget,
+}: {
+  unlock: (passphrase: string) => Promise<boolean>;
+  forget: () => Promise<void>;
+}) {
+  const [passphrase, setPassphrase] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [forgetting, setForgetting] = useState(false);
+  const act = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch {
+      setError('This browser’s storage could not be read. Reload and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = () =>
+    act(async () => {
+      if (await unlock(passphrase)) return;
+      setPassphrase('');
+      setError('That passphrase is not right.');
+    });
+  return (
+    <ScrollView style={styles.page} contentContainerStyle={styles.center}>
+      <View style={styles.card}>
+        <View style={[shared.row, styles.brand]}>
+          <Icon name="lock-closed" size={26} color={colors.accent} />
+          <Text role="heading" aria-level={1} style={styles.title}>
+            CryptoChat is locked
+          </Text>
+        </View>
+        <Text style={shared.sub}>
+          Messages and keys in this browser are encrypted with your passphrase.
+        </Text>
+        <Field
+          label="Passphrase"
+          value={passphrase}
+          onChange={setPassphrase}
+          placeholder="Your passphrase"
+          onSubmit={submit}
+          secret="current-password"
+        />
+        <Button onPress={submit} disabled={busy}>
+          Unlock
+        </Button>
+        {!forgetting ? (
+          <Button quiet onPress={() => setForgetting(true)}>
+            Forgot the passphrase?
+          </Button>
+        ) : (
+          <>
+            <Text style={styles.copy}>
+              Nobody can recover it. You can remove the messages and keys stored here and sign in
+              again. Your contacts then verify you again. This cannot be undone.
+            </Text>
+            <Button onPress={() => act(forget)} disabled={busy}>
+              Remove them and start over
+            </Button>
+            <Button quiet onPress={() => setForgetting(false)}>
+              Keep them
+            </Button>
+          </>
+        )}
+        {error && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
 function Field({
   label,
   value,
@@ -330,13 +484,16 @@ function Field({
   placeholder,
   onSubmit,
   keyboard,
+  secret,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
-  onSubmit: () => void;
+  onSubmit?: () => void;
   keyboard?: 'email-address' | 'number-pad';
+  /** Hides the text and tells a password manager what it is. */
+  secret?: 'new-password' | 'current-password';
 }) {
   return (
     <View style={styles.field}>
@@ -350,6 +507,8 @@ function Field({
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType={keyboard}
+        secureTextEntry={!!secret}
+        autoComplete={secret}
         onSubmitEditing={onSubmit}
         style={styles.input}
       />

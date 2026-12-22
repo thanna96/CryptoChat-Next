@@ -59,6 +59,8 @@ export type OpenOptions = {
   deviceId: string;
   /** One persistent store per installation. A replacement uses a new name. */
   storeName: string;
+  /** 32 bytes under which the SDK encrypts that store. It never leaves the browser. */
+  storeKey: Uint8Array;
   send: CryptoSend;
   /**
    * Called with the store's crypto state counter before the SDK opens the store or sends

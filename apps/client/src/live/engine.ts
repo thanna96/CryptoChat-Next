@@ -18,7 +18,7 @@ import {
   type PeerIdentity,
   type Verification,
 } from './crypto-port.ts';
-import type { Kv, PendingWipe } from './kv.ts';
+import type { Kv, PendingWipe, Vault } from './kv.ts';
 import {
   admit,
   afterTransientFailure,
@@ -62,7 +62,9 @@ export type Account = {
 export type CryptoStatus = 'closed' | 'opening' | 'ready' | 'unavailable';
 
 export type EngineState = {
-  phase: 'loading' | 'signed-out' | 'ready';
+  phase: 'loading' | 'signed-out' | 'locked' | 'ready';
+  /** The page is about to reload without its keys. Show nothing. */
+  locking: boolean;
   /** Why the person is back at sign-in. Never contains message text. */
   notice: string | null;
   account: Account | null;
@@ -96,7 +98,9 @@ export type EngineDeps = {
    * must send as `stateHeader` on every authenticated call.
    */
   api: (session: () => string | null, state: () => string | null) => Api;
+  /** Readable only while `vault` is open. */
   kv: Kv;
+  vault: Vault;
   port: CryptoPort;
   wipe: { get(): PendingWipe | null; set(value: PendingWipe): void; clear(): void };
   /** Reloads the page. The crypto store can only be removed before the SDK opens it. */
@@ -111,6 +115,10 @@ export type EngineDeps = {
 export const notices = {
   retired:
     'This browser was signed out because CryptoChat was set up somewhere else, or the session ended. Messages stored here were removed.',
+  unprotected:
+    'An earlier version of CryptoChat stored messages in this browser without encryption. They were removed and this browser was signed out. Sign in again and choose a passphrase. Your contacts will need to verify you again.',
+  forgotten:
+    'The messages and keys in this browser were removed. Sign in again and choose a new passphrase. Your contacts will need to verify you again.',
   signedOut: 'You signed out. Messages stored in this browser were removed.',
   deleted: 'Your account was deleted. Messages stored in this browser were removed.',
   rolledBack:
@@ -127,6 +135,7 @@ const tickMs = 1000;
 export class LiveEngine {
   private state: EngineState = {
     phase: 'loading',
+    locking: false,
     notice: null,
     account: null,
     contacts: [],
@@ -150,6 +159,8 @@ export class LiveEngine {
   private cursor: string | null = null;
   private session: CryptoSession | null = null;
   private running = false;
+  /** The sync response being applied, or the last one. */
+  private applying: Promise<void> | null = null;
   private abort: AbortController | null = null;
   private ticker: unknown = null;
   private wake: (() => void) | null = null;
@@ -256,7 +267,7 @@ export class LiveEngine {
   // Start, sign-in and retirement
   // -------------------------------------------------------------------------------------------
 
-  /** Loads local records, applying deadlines before anything can be rendered. */
+  /** Finishes a wipe, asks for the passphrase or loads what is stored. */
   async start() {
     const pending = this.deps.wipe.get();
     if (pending) {
@@ -267,6 +278,57 @@ export class LiveEngine {
       this.set({ phase: 'signed-out', notice: pending.notice });
       return;
     }
+    const { vault } = this.deps;
+    const old = vault.unprotected();
+    if (old) {
+      // The SDK cannot encrypt a store it created in clear, so this installation ends here.
+      this.state = { ...this.state, account: { ...old } as Account };
+      await this.api.logout().catch(() => {});
+      await this.wipe(notices.unprotected);
+      return;
+    }
+    if (vault.state() === 'locked') {
+      this.set({ phase: 'locked' });
+      return;
+    }
+    if (vault.state() === 'empty') {
+      this.set({ phase: 'signed-out' });
+      return;
+    }
+    await this.load();
+  }
+
+  /** Opens the records with the passphrase. False when it is wrong. */
+  async unlock(passphrase: string): Promise<boolean> {
+    if (!(await this.deps.vault.unlock(passphrase))) return false;
+    await this.load();
+    return true;
+  }
+
+  /**
+   * Hides everything at once, then forgets the keys. Only a fresh page is certain to hold none of
+   * them, so it reloads. A sync being applied finishes first: a message is decrypted only once, so
+   * it has to be stored before the page goes.
+   */
+  async lock() {
+    if (this.state.phase !== 'ready' || this.state.locking) return;
+    this.set({ locking: true });
+    await this.applying?.catch(() => {});
+    const session = this.session;
+    this.stop();
+    // Waits for a running encryption. The read then waits for every write made so far.
+    await session?.close().catch(() => {});
+    await this.deps.kv.get('account').catch(() => {});
+    this.deps.reload();
+  }
+
+  /** Without the passphrase nothing here can be read again, so start over. */
+  async forgetPassphrase() {
+    await this.wipe(notices.forgotten);
+  }
+
+  /** Reads the open records, applying deadlines before anything can be rendered. */
+  private async load() {
     const { kv } = this.deps;
     const account = await kv.get<Account>('account');
     if (!account) {
@@ -305,7 +367,7 @@ export class LiveEngine {
   }
 
   /** Persists a new enrollment and starts the client. */
-  async signedIn(enrollment: Enrollment) {
+  async signedIn(enrollment: Enrollment, passphrase: string) {
     const account: Account = {
       session: enrollment.session,
       accountId: enrollment.accountId,
@@ -315,7 +377,7 @@ export class LiveEngine {
       cryptoDeviceId: enrollment.cryptoDeviceId,
       storeName: 'cryptochat-' + enrollment.installation.installationId,
     };
-    await this.deps.kv.clear();
+    await this.deps.vault.create(passphrase, account.storeName);
     this.pins = undefined;
     this.pinsLoaded = false;
     await this.deps.kv.set('account', account);
@@ -329,7 +391,7 @@ export class LiveEngine {
 
   /** Removes local data now, then reloads so the crypto store can be removed before use. */
   async wipe(notice: string) {
-    const storeName = this.state.account?.storeName ?? null;
+    const storeName = this.state.account?.storeName ?? this.deps.vault.storeName();
     const session = this.session;
     this.session = null;
     this.stop();
@@ -409,6 +471,7 @@ export class LiveEngine {
         userId: account.cryptoUserId,
         deviceId: account.cryptoDeviceId,
         storeName: account.storeName,
+        storeKey: this.deps.vault.storeKey(),
         send: (kind, body, route) => this.api.crypto(kind, body, route),
         // Nothing reads or sends crypto state until the service accepts both counters.
         checkState: async (generation) => {
@@ -471,7 +534,8 @@ export class LiveEngine {
         if (!this.running) return;
         failures = 0;
         if (this.state.offline) this.set({ offline: false });
-        await this.applySync(response, query.since === null);
+        this.applying = this.applySync(response, query.since === null);
+        await this.applying;
         if (this.state.crypto !== 'ready') await this.sleep(20_000);
       } catch (error) {
         if (!this.running) return;

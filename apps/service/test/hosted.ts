@@ -49,7 +49,7 @@ export async function hosted(t: TestContext, options: HostedOptions = {}) {
   const clock = heldClock();
   const logs: string[] = [];
   // A provider URL may ask for weaker TLS. The service ignores it and verifies anyway.
-  const databaseUrl = `postgres://${cluster.user}@127.0.0.1:${pgPort}/${cluster.database}?sslmode=disable`;
+  const databaseUrl = `postgres://${cluster.user}@127.0.0.1:${pgPort}/${cluster.database}?sslmode=disable&channel_binding=require`;
   const serviceOptions = (): ServiceOptions => ({
     deployment: 'hosted',
     publicOrigin: origin,

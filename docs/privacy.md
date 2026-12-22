@@ -27,10 +27,11 @@ Retries live only in the outbox above and in memory. The web build sends no noti
 
 ## Hosted mode
 
-The [hosting guide](hosting.md) prepares a hosted service. It is not deployed. Hosted mode keeps the same copies as above, minus the development mail page, plus copies the service cannot remove:
+The [hosting guide](hosting.md) describes a free hosted service. It is not deployed yet. Hosted mode keeps the same copies as above, minus the development mail page, plus copies the service cannot remove:
 
 - **Sign-in mail.** The mail provider and the recipient's mailbox hold each message: the address, the code and the time. The code is useless after ten minutes or one use. The provider keeps its own logs for its own retention period, which the [cost table](hosting.md#costs) lists.
-- **Database backups.** The managed database keeps backups and write-ahead log for its retention period, 7 days on the recommended plan. They contain deleted ciphertext, metadata, addresses of deleted accounts and username hashes until they age out. A restore must never bring deleted or expired messages back, so the guide allows restoring only to the latest point and says what to clear first otherwise ([backups](hosting.md#backups-and-the-deletion-rules)).
+- **Database backups.** The managed database keeps backups and write-ahead log for its retention period, up to 6 hours on the free plan. They contain deleted ciphertext, metadata, addresses of deleted accounts and username hashes until they age out. A restore must never bring deleted or expired messages back, so the guide allows restoring only to the latest point and says what to clear first otherwise ([backups](hosting.md#backups-and-the-deletion-rules)).
+- **Expired ciphertext while the app sleeps.** The free host stops an unused service, and the periodic sweep with it. Every read still refuses an expired message, but its ciphertext, and any other row the sweep removes, stays in the database until the next visit.
 - **Platform logs.** The service logs no address, code, username, message or ciphertext. The platform's own request logs can record paths, so keep them off or limited to status and timing.
 
 ## Sign-out and account deletion

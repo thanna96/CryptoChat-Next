@@ -21,7 +21,7 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 
 4. **Check the address.** If the name was taken, Render adds a suffix. Copy the real address from the top of the service page into `CRYPTOCHAT_PUBLIC_ORIGIN` and save. Until they match, every page answers 421.
 5. **Turn Auto Sync off** in the blueprint's settings, so a change to `render.yaml` waits for you.
-6. **Try it.** Open the address, request a code, sign in and pick a username. Then work through [the first deployment checks](#not-yet-verified).
+6. **Try it.** Open the address, request a code, sign in, pick a username and set a passphrase for this browser. Nobody can reset the passphrase. Then work through [the first deployment checks](#not-yet-verified).
 
 **A second person** needs a domain, because Resend's shared sender reaches only its account holder. A domain is the one thing here that costs money, usually about $10–15 a year. Verify it in Resend with [these records](#dns-for-mail), change `CRYPTOCHAT_MAIL_FROM` and add their address to the allowlist. Letting anyone else in is a separate owner decision.
 

@@ -74,7 +74,7 @@ The person running `npm run live` owns the environment: its data directory, its 
 | To-device queue     | 100 waiting events per sender and 500 in all per installation. A send past either gets 429.      |
 | To-device IDs       | A repeated transaction ID is ignored for 7 days, then forgotten (`010_to_device_limits`).        |
 
-The local build has no running cost: it uses the machine it runs on and sends nothing. The [hosting guide](../../docs/hosting.md#costs) estimates a hosted service with real mail at about $20–25 a month. Hosting and real mail still need the owner's approval.
+The local build has no running cost: it uses the machine it runs on and sends nothing. The [hosting guide](../../docs/hosting.md#costs) describes a hosted service with real mail on free plans.
 
 ## Recovery and teardown
 

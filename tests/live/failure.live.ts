@@ -193,12 +193,12 @@ test('reconnects: offline and back, a dropped long-poll, a reload with a queued 
   await test.step('a dropped long-poll recovers without a duplicate', async () => {
     let dropped = 0;
     await bob.page.route('**/api/sync?*', (route) =>
-      dropped++ < 2 ? route.abort('connectionreset') : route.continue(),
+      dropped++ < 2 ? route.abort('connectionreset') : route.fallback(),
     );
     // Wake the poll so the drop happens now.
     await roundTrip(alice, bob, 'Synthetic note across a dropped poll.');
     await once(alice.page, 'Synthetic note across a dropped poll.');
-    await bob.page.unroute('**/api/sync?*');
+    // The route stays: removing it under a waiting poll would answer that poll twice.
     await roundTrip(bob, alice, 'Synthetic reply after the dropped poll.');
     await once(bob.page, 'Synthetic note across a dropped poll.');
   });

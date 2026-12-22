@@ -8,6 +8,7 @@ import type {
   ReportReason,
   SyncResponse,
 } from '@cryptochat/contracts/live';
+import { stateEarlierRuns } from '@cryptochat/contracts/live';
 import { ApiFailure, type Api } from './api.ts';
 import { wording } from './deployment.ts';
 import {
@@ -165,6 +166,8 @@ export class LiveEngine {
   private unsubscribers: (() => void)[] = [];
   /** A random ID for this page load, so the service can tell a late request from a restored copy. */
   private readonly runId = uuidv4();
+  /** Earlier page loads of this profile, named to the service until it accepts a call. */
+  private earlierRuns: string[] = [];
   /** The app store's state counter, as committed. */
   private appGeneration = 0;
   /** The crypto store's counter, once the adapter has read it. */
@@ -211,7 +214,8 @@ export class LiveEngine {
   private stateReport(): string | null {
     const crypto = this.session?.generation() ?? this.cryptoGeneration;
     if (crypto === null) return null;
-    return `${this.runId}:${crypto}:${this.appGeneration}`;
+    const earlier = this.earlierRuns.length ? ':' + this.earlierRuns.join(',') : '';
+    return `${this.runId}:${crypto}:${this.appGeneration}${earlier}`;
   }
 
   /**
@@ -226,6 +230,21 @@ export class LiveEngine {
       this.appGeneration = Math.max(this.appGeneration, next);
     } catch {
       // Not durable: keep reporting the committed value.
+    }
+  }
+
+  /**
+   * Leaves this page load's ID in the profile for the next one, and reads the earlier ones. Runs
+   * before the first report, so a report that outlives its tab is never from an unnamed run.
+   */
+  private async recordRun() {
+    try {
+      const runs = (await this.deps.kv.get<string[]>('runs')) ?? [];
+      const earlier = runs.filter((run) => run !== this.runId).slice(-stateEarlierRuns);
+      this.earlierRuns = earlier;
+      await this.deps.kv.set('runs', [...earlier, this.runId].slice(-stateEarlierRuns));
+    } catch {
+      // Without the record a late first report fails closed.
     }
   }
 
@@ -303,6 +322,7 @@ export class LiveEngine {
     this.cursor = null;
     this.appGeneration = 0;
     this.cryptoGeneration = null;
+    this.earlierRuns = [];
     this.set({ account, notice: null, phase: 'ready' });
     void this.run();
   }
@@ -392,11 +412,14 @@ export class LiveEngine {
         send: (kind, body, route) => this.api.crypto(kind, body, route),
         // Nothing reads or sends crypto state until the service accepts both counters.
         checkState: async (generation) => {
-          this.cryptoGeneration = generation;
+          await this.recordRun();
           // A tab that waited for another to close reads what that tab committed, not what it
           // loaded at start, so its first report is never lower than the last one.
           this.appGeneration = Math.max(this.appGeneration, await this.storedGeneration());
+          // From here on every call reports.
+          this.cryptoGeneration = generation;
           await this.api.me();
+          this.earlierRuns = [];
         },
       });
       if (!this.running) {

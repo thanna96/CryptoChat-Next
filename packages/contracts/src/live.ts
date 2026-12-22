@@ -167,10 +167,18 @@ export type Enrollment = {
  * retires the installation, exactly as a replacement would, and answers 401 `state_rolled_back`.
  * A lower value from a run it has seen is an earlier request arriving late and changes nothing.
  * Calls without the header are not checked.
+ *
+ * A page load writes its run into the profile before its first call and adds the earlier runs it
+ * finds there, as `<run>:<crypto>:<app>:<earlier>,<earlier>`, until a call is accepted. The service
+ * remembers those as seen, so the first call of a tab that closed cannot be mistaken for a restored
+ * copy when it arrives late. It takes them only from a run that passed the check. A restored copy
+ * starts a run that nobody named, so it is still caught.
  */
 export const stateHeader = 'x-cryptochat-state';
 export const stateHeaderPattern =
-  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d{1,15}):(\d{1,15})$/;
+  /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):(\d{1,15}):(\d{1,15})(?::((?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12},){0,7}[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?$/;
+/** Earlier runs a page load names at most. The pattern above allows no more. */
+export const stateEarlierRuns = 8;
 
 // ---------------------------------------------------------------------------------------------
 // Everything below needs `Authorization: Bearer <session>`. A retired installation gets 401

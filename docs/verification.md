@@ -25,6 +25,8 @@ The source job runs [Expo version validation](https://docs.expo.dev/more/expo-cl
 
 The root pins the same fingerprint package as the client to keep npm’s dependency tree consistent. The dependency override limits the `minimatch` update to the Expo fingerprint tool. Recheck its upstream dependency, audit, both exports and the clean install before changing or removing the override. Track [the glob pattern advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [the escaping advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4).
 
+The root also pins `simple-plist`, which Expo's configuration tools use, so that an override can move its `plist` to 5.0.1 for [the binary parser advisory](https://github.com/advisories/GHSA-rwwr-mcmf-whxp). An override does not reach a package that only a workspace depends on. `plist` 5 is an ES module, which the pinned Node.js can load from CommonJS. Remove both once `simple-plist` accepts a patched `plist`.
+
 ## Isolated database proofs
 
 The source job also runs the [PostgreSQL experiments](../proofs/postgres/README.md). With PostgreSQL 16 server binaries on the path and a non-root account, repeat them locally from the repository root.

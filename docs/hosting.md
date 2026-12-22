@@ -1,6 +1,6 @@
 # Hosting the live build
 
-How to run the live build as one hosted service with real sign-in mail, for free, for one or two people. On 21 December 2026 the owner asked for a free setup and to go ahead with it ([decisions](decisions.md#free-hosting--21-december-2026-utc)). Nothing here is deployed yet. The owner creates the accounts and enters the credentials. The hosted build is a test build. Its security has not been independently reviewed, and the [M1 review](m1-review.md) still lists open findings, so the first deployment is for the owner alone and uses invented names and text.
+How to run the live build as one hosted service with real sign-in mail, for free, for one or two people. On 21 December 2026 the owner asked for a free setup and to go ahead with it ([decisions](decisions.md#free-hosting--21-december-2026-utc)). The [first deployment](#first-deployment) went live on 22 December 2026 UTC, for the owner's address only. The owner creates the accounts and supplies the credentials. The hosted build is a test build. Its security has not been independently reviewed, and the [M1 review](m1-review.md) still lists open findings, so the deployment is for the owner alone and uses invented names and text.
 
 The local build is unchanged: `npm run live` still runs on one machine with the development mail page. Everything below applies only when `CRYPTOCHAT_DEPLOYMENT=hosted`.
 
@@ -21,9 +21,11 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 
 4. **Check the address.** If the name was taken, Render adds a suffix. Copy the real address from the top of the service page into `CRYPTOCHAT_PUBLIC_ORIGIN` and save. Until they match, every page answers 421.
 5. **Turn Auto Sync off** in the blueprint's settings, so a change to `render.yaml` waits for you.
-6. **Try it.** Open the address, request a code, sign in, pick a username and set a passphrase for this browser. Nobody can reset the passphrase. Then work through [the first deployment checks](#not-yet-verified).
+6. **Try it.** Open the address, request a code, sign in, pick a username and set a passphrase for this browser. Nobody can reset the passphrase. Then work through [what is not yet verified](#not-yet-verified).
 
 **A second person** needs a domain, because Resend's shared sender reaches only its account holder. A domain is the one thing here that costs money, usually about $10–15 a year. Verify it in Resend with [these records](#dns-for-mail), change `CRYPTOCHAT_MAIL_FROM` and add their address to the allowlist. Letting anyone else in is a separate owner decision.
+
+**An invented second person** needs no domain. Resend refuses an alias of the account's address (`EMESSAGE 550`), but accepts its own [test addresses](https://resend.com/docs/dashboard/emails/send-test-emails), such as `delivered+label@resend.dev`, and shows the mail in the account's dashboard. Add one to the allowlist, read the code there and take the address off the list afterwards. That ends new codes, not the session already open.
 
 ## What free means here
 
@@ -86,11 +88,11 @@ Every answer carries `Strict-Transport-Security: max-age=31536000` (subdomains a
 
 Rate limits per client use the address the proxy reports, never one the client wrote. With `CRYPTOCHAT_PROXY_HOPS=N`, the client is the entry N places from the end of `X-Forwarded-For`, which the nearest proxies added. With `CRYPTOCHAT_CLIENT_IP_HEADER`, it is that header's last value. A malformed or short header falls back to the proxy's address. IPv6 clients count by their /64.
 
-| Platform                  | Setting                                                                   | Source                                                                                                                                                                                                                                               |
-| ------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DigitalOcean App Platform | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=do-connecting-ip` | [DigitalOcean support](https://docs.digitalocean.com/support/where-can-i-find-the-client-ip-address-of-a-request-connecting-to-my-app/): `X-Forwarded-For` holds the ingress address.                                                                |
-| Fly.io                    | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=fly-client-ip`    | [Fly.io request headers](https://docs.fly.io/networking/request-headers/)                                                                                                                                                                            |
-| Render                    | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=cf-connecting-ip` | Render does not document it. Community reports say `X-Forwarded-For` keeps entries the client wrote. Cloudflare [sets this header itself](https://developers.cloudflare.com/fundamentals/reference/http-headers/). Check it on the first deployment. |
+| Platform                  | Setting                                                                   | Source                                                                                                                                                                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DigitalOcean App Platform | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=do-connecting-ip` | [DigitalOcean support](https://docs.digitalocean.com/support/where-can-i-find-the-client-ip-address-of-a-request-connecting-to-my-app/): `X-Forwarded-For` holds the ingress address.                                                                                                       |
+| Fly.io                    | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=fly-client-ip`    | [Fly.io request headers](https://docs.fly.io/networking/request-headers/)                                                                                                                                                                                                                   |
+| Render                    | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=cf-connecting-ip` | Render does not document it. Community reports say `X-Forwarded-For` keeps entries the client wrote. Cloudflare [sets this header itself](https://developers.cloudflare.com/fundamentals/reference/http-headers/). On the [first deployment](#first-deployment) a forged value was refused. |
 
 Check this on the first deployment, because a wrong setting either merges every client into one address or lets a client choose its own. The per-address code limits (5 per 10 minutes, 20 per day) do not depend on it.
 
@@ -192,9 +194,20 @@ On 22 December 2026 the hosted service ran on one Mac against a temporary branch
 
 [`neon.ts`](../neon.ts) declares the Neon project's services: Postgres only. `neon config plan` shows what `neon deploy` would change. Both need `.neon` and a signed-in CLI. `neon deploy` also writes the production connection strings to `.env.local`. Git and the image build ignore that file, and neither the service nor `npm run live` loads it.
 
+## First deployment
+
+On 22 December 2026 UTC the owner approved the deployment and `82542d5` went live on Render's free plan in Virginia, with automatic deploys off. The service was created through Render's API with the values in `render.yaml`, so no blueprint is linked and Auto Sync does not apply. Checked from one Mac:
+
+- Render built the image and the service started against the Neon database, which was empty before. `show log_statement` answered `none`.
+- The page, its main script and `/api/health` answered 200. Plain HTTP redirected to HTTPS. `/dev/mail`, `/dev/mail.json` and `/dev/clock` answered 404, and a development origin got no CORS header.
+- Real sign-in mail went out through Resend on port 2465 and its codes worked, for the owner and for one invented person at a Resend test address.
+- The two connected by username, compared emoji and exchanged messages in both directions, shown as read. The invented person's address was then taken off the allowlist.
+- A request with its own `cf-connecting-ip` was refused with 403 before it reached the service. One with its own `x-forwarded-for` counted against the same client in `rate_windows` as one without.
+
+These are checks of one deployment, not a security review.
+
 ## Not yet verified
 
-- The container image was not built or run: no container runtime was available. The runtime stage's file set and `npm ci` command were replayed in a temporary directory and served the hosted export against a TLS database and a fake SMTP server.
-- Render's proxy headers. Request codes from two networks and check in `rate_windows` that they count as two clients, and that a `cf-connecting-ip` header sent by hand changes nothing.
-- A 25-second long poll through Render, and the client's behaviour during the minute it takes to wake.
-- No real mail has been sent. SMTP was tested against a fake server with TLS inside the tests. Port 2465 from Render's free plan rests on both providers' documentation.
+- Two networks counting as two clients. Every request so far came from one address, so this would not show a header that merges everyone. Request codes from two networks and check that `rate_windows` gains a second client.
+- A 25-second long poll through Render held to its full length, and the client's behaviour while the service wakes.
+- A rollback on Render.

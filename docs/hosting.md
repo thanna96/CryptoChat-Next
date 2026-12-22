@@ -119,6 +119,8 @@ CryptoChat is a test build.
 Its security has not been independently reviewed.
 ```
 
+**Sign up** sends its own message, with the subject `Finish signing up for CryptoChat`. It carries the code and says what comes next: a username and a passphrase. The person's choice words the mail and nothing else. The service does not look the address up, so the mail says that an existing account is signed in instead, and either code works either way.
+
 Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Each provider in the cost table has it off by default.
 
 An address is one mailbox spelled one way, in plain ASCII. The local part is letters, digits and the usual punctuation in parts joined by single dots. The domain is labels of letters, digits and hyphens, and its last label starts with a letter. A quoted part, a comment, a list, an address literal, a number-like host and any character outside ASCII are refused, because the mail library would deliver each to a mailbox other than the one the service counted. A domain outside ASCII is entered in its `xn--` form. The limits on codes count each spelling. Spellings a mail provider treats as one mailbox, such as a `+tag`, are separate accounts with separate limits, and the limit on each client address still applies to them.

@@ -50,6 +50,41 @@ test('a listed address gets a plain-text code over TLS and nothing else', async 
   assert.deepEqual(h.logs, []);
 });
 
+test('a sign-up request gets its own mail, the same answer and a code that works either way', async (t) => {
+  const h = await hosted(t, { allowlist: ['ada_mail@example.invalid', 'bea@example.invalid'] });
+  await h.signIn('ada_mail@example.invalid', 'ada_mail');
+  const ask = (email: string, purpose?: unknown) =>
+    h.call('POST', '/api/auth/code', { body: { email, purpose } });
+  const plain = await ask('bea@example.invalid');
+  await until(() => h.smtp.received.length === 2);
+  const texts: string[] = [];
+  // One address has an account and one does not. Neither the answer nor the mail tells them apart.
+  for (const email of ['ada_mail@example.invalid', 'bea@example.invalid']) {
+    const asked = await ask(email, 'sign-up');
+    assert.equal(asked.status, plain.status);
+    assert.deepEqual(asked.body, plain.body);
+    await until(() => h.smtp.received.length === 3 + texts.length);
+    const { headers, body } = parse(h.smtp.received.at(-1)!.data);
+    assert.equal(headers.get('subject'), 'Finish signing up for CryptoChat');
+    assert.equal(headers.get('content-transfer-encoding'), '7bit');
+    for (const name of headers.keys()) assert.ok(allowedHeaders.has(name), name);
+    assert.doesNotMatch(body, /https?:|www\.|<[a-z]|ada_mail/i, 'no link, markup or username');
+    assert.match(body, /test build/);
+    const code = /sign-up code is (\d{6})\n/.exec(body)![1]!;
+    texts.push(body.replace(code, 'CODE'));
+    const verified = await h.call('POST', '/api/auth/verify', { body: { email, code } });
+    assert.equal(verified.status, 200);
+    assert.equal(Boolean(verified.body.account), email.startsWith('ada'));
+  }
+  assert.equal(texts[0], texts[1]);
+  // The purpose is one of two words. Anything else sends nothing.
+  for (const purpose of ['', 'SIGN-UP', 1, null, {}, ['sign-up'], 'x\r\nBcc: eve@example.invalid'])
+    assert.equal((await ask('bea@example.invalid', purpose)).status, 400);
+  await new Promise((done) => setTimeout(done, 200));
+  assert.equal(h.smtp.received.length, 4);
+  assert.deepEqual(h.logs, []);
+});
+
 test('an address not on the list gets the same answer, no mail and no way in', async (t) => {
   const h = await hosted(t, { allowlist: ['listed@example.invalid'] });
   const ask = (email: string) => h.call('POST', '/api/auth/code', { body: { email } });
@@ -241,7 +276,12 @@ test('an address the mail library would read as another mailbox is refused and n
 
   // The mailer itself never splits what it is given: were a list to get past the check, the
   // listed mailbox would still get nothing.
-  h.service.context.mailer!.post({ to: '1,bea_list@example.invalid', code: '000000', at: 0 });
+  h.service.context.mailer!.post({
+    to: '1,bea_list@example.invalid',
+    code: '000000',
+    at: 0,
+    purpose: 'sign-in',
+  });
   await until(() => h.smtp.received.length === accepted.length + 2);
   assert.deepEqual(h.smtp.received.at(-1)!.to, ['"1,bea_list"@example.invalid']);
   assert.deepEqual(h.logs, []);

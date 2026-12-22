@@ -2,6 +2,7 @@ import {
   stateHeader,
   type Accepted,
   type ApiError,
+  type CodePurpose,
   type Contact,
   type CryptoRequestKind,
   type Enrollment,
@@ -135,7 +136,8 @@ export function createApi({
   const id = encodeURIComponent;
   const open = { auth: false };
   return {
-    requestCode: (email: string) => call<object>('POST', '/auth/code', { email }, open),
+    requestCode: (email: string, purpose: CodePurpose) =>
+      call<object>('POST', '/auth/code', { email, purpose }, open),
     verifyCode: (email: string, code: string) =>
       call<SignInGrant>('POST', '/auth/verify', { email, code }, open),
     createAccount: (grant: string, username: string) =>

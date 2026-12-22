@@ -285,7 +285,7 @@ test('limiter and mail sink memory stay bounded', () => {
   }
   const sink = new MailSink();
   for (let i = 0; i < 500; i += 1)
-    sink.deliver({ to: `m${i}@example.invalid`, code: '000000', at: i });
+    sink.deliver({ to: `m${i}@example.invalid`, code: '000000', at: i, purpose: 'sign-in' });
   assert.equal(sink.messages.length, 100);
   assert.equal(sink.messages[0]!.to, 'm499@example.invalid');
 });

@@ -1,5 +1,6 @@
 import {
   usernamePattern,
+  type CodePurpose,
   type Enrollment,
   type EnrollRequest,
   type InstallationSummary,
@@ -27,6 +28,11 @@ type Props = {
   api: Api;
   mailPage: string;
   notice: string | null;
+  /** Words the screens and the mail. The code decides whether an account is created. */
+  purpose: CodePurpose;
+  onPurpose: (purpose: CodePurpose) => void;
+  /** Back to the landing page. */
+  onBack: () => void;
   onEnrolled: (enrollment: Enrollment, passphrase: string) => Promise<void>;
 };
 
@@ -65,7 +71,8 @@ function explain(error: unknown) {
   }
 }
 
-export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
+export function SignIn({ api, mailPage, notice, purpose, onPurpose, onBack, onEnrolled }: Props) {
+  const signingUp = purpose === 'sign-up';
   const [step, setStep] = useState<Step>({ kind: 'email' });
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -132,7 +139,7 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
         setError('Enter an email address.');
         return;
       }
-      await api.requestCode(address);
+      await api.requestCode(address, purpose);
       setNote(null);
       setCode('');
       setStep({ kind: 'code' });
@@ -229,7 +236,15 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
 
         {step.kind === 'email' && (
           <>
-            <Text style={shared.sub}>Sign in or create an account with an emailed code.</Text>
+            <Text role="heading" aria-level={2} style={shared.title}>
+              {signingUp ? 'Create your account' : 'Welcome back'}
+            </Text>
+            <Text style={shared.sub}>
+              {signingUp
+                ? 'Enter your email address and we send you a sign-up code. Next, you pick a username and a passphrase.'
+                : 'Enter your email address and we send you a sign-in code.'}
+              {hosted && ' This test build sends codes to invited addresses only.'}
+            </Text>
             <Field
               label="Email address"
               value={email}
@@ -241,6 +256,12 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
             <Button onPress={requestCode} disabled={busy}>
               Send code
             </Button>
+            <Button quiet onPress={() => onPurpose(signingUp ? 'sign-in' : 'sign-up')}>
+              {signingUp ? 'I already have an account' : 'I am new here'}
+            </Button>
+            <Button quiet onPress={onBack}>
+              Back
+            </Button>
           </>
         )}
 
@@ -248,8 +269,9 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
           <>
             {hosted ? (
               <Text style={shared.sub}>
-                If this address may sign in, a code is on its way to its inbox. It works for 10
-                minutes.
+                {signingUp
+                  ? 'If this address is invited, a sign-up email is on its way to its inbox. The code in it works for 10 minutes.'
+                  : 'If this address may sign in, a code is on its way to its inbox. It works for 10 minutes.'}
               </Text>
             ) : (
               <>
@@ -266,7 +288,7 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
               </>
             )}
             <Field
-              label="Sign-in code"
+              label={signingUp ? 'Sign-up code' : 'Sign-in code'}
               value={code}
               onChange={setCode}
               placeholder={hosted ? 'Code from the email' : 'Code from the mail page'}
@@ -274,7 +296,7 @@ export function SignIn({ api, mailPage, notice, onEnrolled }: Props) {
               keyboard="number-pad"
             />
             <Button onPress={verify} disabled={busy}>
-              Sign in
+              {signingUp ? 'Continue' : 'Sign in'}
             </Button>
             <Button quiet onPress={() => restart(null)}>
               Use another email address

@@ -64,6 +64,10 @@ On 22 December the owner supplied the credentials and approved the [first deploy
 
 The owner also settled the two questions left open on 17 December. A native iPhone app stays in scope for later and is not a priority. Stored messages and keys get the protection that puts security first: a passphrase for each browser, never stored and never recoverable, that is asked for on every start and after 15 minutes without use ([stored data](privacy.md#stored-data)). A forgotten passphrase costs the messages in that browser and a fresh verification.
 
+## Landing page and sign-up mail · 22 December 2026 UTC
+
+The owner asked for a landing page with **Sign in** and **Sign up** ([#107](https://github.com/thanna96/CryptoChat-Next/issues/107)), a catchier description and a separate email for signing up. The page describes what the build does and lists its limits. It makes no claim about how safe the build is. Both buttons lead into one emailed-code flow, so neither shows whether an address has an account.
+
 ## Trade-offs in the answers to #6 · 17 December 2026 UTC
 
 The answers to the two [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) findings, a restored browser profile and received message keys that could not be deleted, came with five trade-offs. The owner accepted all five:

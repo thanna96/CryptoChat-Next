@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import {
   codeFromMailPage,
+  openSignIn,
   connect,
   expect,
   person,
@@ -65,10 +66,11 @@ async function everything(page: Page) {
 async function signUpByHand(p: Person, live: Parameters<typeof signUp>[1]) {
   const { page } = p;
   await page.goto(live.url + '/');
+  await openSignIn(page, 'Sign up');
   await page.getByLabel('Email address').fill(p.email);
   await page.getByRole('button', { name: 'Send code' }).click();
-  await page.getByLabel('Sign-in code').fill(await codeFromMailPage(p.context, live, p.email));
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByLabel('Sign-up code').fill(await codeFromMailPage(p.context, live, p.email));
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Username').fill(p.name);
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByRole('heading', { name: 'Protect this browser' })).toBeVisible();

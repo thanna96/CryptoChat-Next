@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import type { CodePurpose } from '@cryptochat/contracts/live';
 import type { Clock } from './clock.ts';
 import { lockWriter, nextSeq, transaction, type Db, type Tx } from './db.ts';
 import { ApiFailure } from './http.ts';
@@ -98,7 +99,7 @@ export function rateLimitsFromEnv(value: string | undefined): Partial<RateLimits
   return limits;
 }
 
-export type MailMessage = { to: string; code: string; at: number };
+export type MailMessage = { to: string; code: string; at: number; purpose: CodePurpose };
 
 export class MailSink {
   messages: MailMessage[] = [];

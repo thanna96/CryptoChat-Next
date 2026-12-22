@@ -17,8 +17,8 @@ import {
 import { wording } from './deployment.ts';
 
 /**
- * A failed call. `status` is 0 when no reply arrived, so the outcome is unknown and the same
- * request may be repeated. Messages never contain request or response bodies.
+ * A failed call. `status` is 0 when no reply of the service arrived, so the outcome is unknown
+ * and the same request may be repeated. Messages never contain request or response bodies.
  */
 export class ApiFailure extends Error {
   readonly status: number;
@@ -75,6 +75,7 @@ export function createApi({
   state,
   fetch: send = (u, i) => fetch(u, i),
 }: ApiOptions) {
+  const unanswered = () => new ApiFailure(0, 'network', `${wording.Service} did not answer.`);
   async function call<T>(
     method: string,
     path: string,
@@ -97,17 +98,24 @@ export function createApi({
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      throw new ApiFailure(0, 'network', `${wording.Service} did not answer.`);
+      throw unanswered();
     }
     if (response.status === 204) return undefined as T;
     let parsed: unknown;
     try {
       const text = await response.text();
       parsed = text ? JSON.parse(text) : undefined;
-    } catch {
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
       parsed = undefined;
     }
-    if (response.ok) return parsed as T;
+    if (response.ok) {
+      // Every success the service gives is a 204 or JSON. Anything else is a reply cut short or a
+      // page from a host in front of it, such as one shown while it wakes, so the outcome is
+      // unknown. Taking it for a success would lose a receipt or fail a message for good.
+      if (parsed === undefined) throw unanswered();
+      return parsed as T;
+    }
     const error = (parsed as ApiError | undefined)?.error;
     if (error && typeof error.code === 'string') {
       throw new ApiFailure(

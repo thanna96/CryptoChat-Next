@@ -1,5 +1,13 @@
 import type { Conversation } from '@cryptochat/contracts';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { CodePurpose } from '@cryptochat/contracts/live';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+} from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -26,6 +34,7 @@ import { LiveEngine, type EngineState } from './engine';
 import { wording } from './deployment';
 import { LiveDialogs, type LiveSheet } from './LiveDialogs';
 import { droppedCount, droppedSummary, toView } from './model';
+import { Landing } from './Landing';
 import { SignIn, Unlock } from './SignIn';
 import { useIdleLock } from './idle';
 
@@ -59,7 +68,7 @@ export function LiveApp() {
 
 function Notice() {
   return (
-    <View style={[shared.row, styles.notice]}>
+    <View role="region" aria-label="About this build" style={[shared.row, styles.notice]}>
       <Icon name="construct-outline" size={14} color={colors.accent} />
       <Text style={styles.noticeText}>
         <Text style={styles.brand}>{wording.build}</Text> · {wording.notice}
@@ -154,9 +163,8 @@ function Session({ engine }: { engine: LiveEngine }) {
   if (state.phase === 'loading' || state.locking) return <Loading />;
   if (state.phase === 'signed-out')
     return (
-      <SignIn
+      <SignedOut
         api={signInApi}
-        mailPage={mailPage}
         notice={state.notice}
         onEnrolled={(enrollment, passphrase) => engine.signedIn(enrollment, passphrase)}
       />
@@ -169,6 +177,27 @@ function Session({ engine }: { engine: LiveEngine }) {
       />
     );
   return <Messenger engine={engine} state={state} />;
+}
+
+/** The landing page, then sign-in. A browser that was just signed out is told why at once. */
+function SignedOut({
+  api,
+  notice,
+  onEnrolled,
+}: Pick<ComponentProps<typeof SignIn>, 'api' | 'notice' | 'onEnrolled'>) {
+  const [purpose, setPurpose] = useState<CodePurpose | null>(notice ? 'sign-in' : null);
+  if (!purpose) return <Landing start={setPurpose} />;
+  return (
+    <SignIn
+      api={api}
+      mailPage={mailPage}
+      notice={notice}
+      purpose={purpose}
+      onPurpose={setPurpose}
+      onBack={() => setPurpose(null)}
+      onEnrolled={onEnrolled}
+    />
+  );
 }
 
 function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }) {

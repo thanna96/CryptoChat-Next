@@ -85,7 +85,13 @@ const sameText = (a: string, b: string) => {
 const codeLock = 7_262_002;
 
 export async function requestCode(context: Context, body: unknown, client: string) {
-  const email = normalizeEmail(object(body).email);
+  const { email: address, purpose = 'sign-in' } = object(body);
+  const email = normalizeEmail(address);
+  // The purpose only words the mail. It is the caller's own, never looked up, so neither the
+  // answer nor the mail says whether an account exists.
+  if (purpose !== 'sign-in' && purpose !== 'sign-up') {
+    throw fail('invalid_request', 'Expected a known purpose.');
+  }
   const emailHash = keyed(context.secret, 'email:' + email);
   // The client limit comes first so that a flood of invented addresses from one client stops
   // before it creates a window for each address.
@@ -128,7 +134,7 @@ export async function requestCode(context: Context, body: unknown, client: strin
   });
   // The same answer whether or not an account exists. Codes never reach the log. Delivery happens
   // after the answer, so a slow or failing mail server changes neither the answer nor its timing.
-  if (allowed) context.mailer?.post({ to: email, code, at: now });
+  if (allowed) context.mailer?.post({ to: email, code, at: now, purpose });
   return {};
 }
 

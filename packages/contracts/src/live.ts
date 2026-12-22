@@ -90,8 +90,14 @@ export type ApiError = {
 // Sign-in, account and installation. No session is needed for these four calls.
 // ---------------------------------------------------------------------------------------------
 
-/** `POST /auth/code` → 202 `{}` whether or not the address has an account. */
-export type CodeRequest = { email: string };
+/** What the person set out to do. It words the mail and changes nothing else. */
+export type CodePurpose = 'sign-in' | 'sign-up';
+
+/**
+ * `POST /auth/code` → 202 `{}` whether or not the address has an account. `purpose` is `sign-in`
+ * when absent. Either kind of code signs in an existing account or starts a new one.
+ */
+export type CodeRequest = { email: string; purpose?: CodePurpose };
 
 /** `POST /auth/verify` → 200 `SignInGrant`. The code is single use. */
 export type VerifyRequest = { email: string; code: string };

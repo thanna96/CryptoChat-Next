@@ -132,7 +132,7 @@ test('sign-in calls send no session token', async () => {
       return new Response('{}', { status: 200 });
     },
   });
-  await api.requestCode('a@example.invalid');
+  await api.requestCode('a@example.invalid', 'sign-in');
   await api.me();
   assert.deepEqual(seen, [null, 'Bearer secret-session']);
 });
@@ -163,7 +163,7 @@ test('a success that is not the answer of the service counts as no answer', asyn
       error.code === 'network' &&
       error.transient &&
       !error.retired;
-    await assert.rejects(api.requestCode('a@example.invalid'), unanswered);
+    await assert.rejects(api.requestCode('a@example.invalid', 'sign-in'), unanswered);
     await assert.rejects(api.send('c1', 'm1', {}), unanswered);
     await assert.rejects(api.read('m1', t0), unanswered);
     await assert.rejects(

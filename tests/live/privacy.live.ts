@@ -4,6 +4,7 @@ import {
   connect,
   expect,
   openContacts,
+  openSignIn,
   person,
   requestAndEnterCode,
   said,
@@ -256,7 +257,7 @@ test('sign-out completes its wipe even when the tab closes mid-way', async ({
   // The next page load in the profile finishes the job: back at sign-in, nothing left.
   const next = await bob.context.newPage();
   await next.goto(live.url + '/');
-  await expect(next.getByLabel('Email address')).toBeVisible();
+  await openSignIn(next);
   await expect.poll(async () => cryptoStores(await inspect(next))).toEqual([]);
   expectClean(await inspect(next), [words, bob.email]);
 

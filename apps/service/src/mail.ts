@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { createTransport } from 'nodemailer';
-import { limits } from '@cryptochat/contracts/live';
+import { limits, type CodePurpose } from '@cryptochat/contracts/live';
 import type { MailMessage, MailSink } from './context.ts';
 
 /**
@@ -40,18 +40,37 @@ export type SmtpOptions = {
 };
 
 /** The subject never carries the code, so a lock screen preview does not show it. */
-export const mailSubject = 'Your CryptoChat sign-in code';
+export const mailSubjects = {
+  'sign-in': 'Your CryptoChat sign-in code',
+  'sign-up': 'Finish signing up for CryptoChat',
+} as const satisfies Record<CodePurpose, string>;
 
 /**
  * The whole message: the code, how long it lasts and what the build is. Plain text, no link, no
- * image and nothing about the reader's contacts or activity.
+ * image and nothing about the reader's contacts or activity. A sign-up message also says what
+ * comes next. It cannot say whether the address already has an account, so it covers both.
  */
-export function mailText(code: string) {
+export function mailText(code: string, purpose: CodePurpose) {
   // Short ASCII lines, so the message goes out as plain 7-bit text without any encoding.
+  const lifetime = `It works once, for ${limits.codeSeconds / 60} minutes.`;
+  const opening =
+    purpose === 'sign-up'
+      ? [
+          'Welcome to CryptoChat.',
+          '',
+          `Your CryptoChat sign-up code is ${code}`,
+          '',
+          'Enter it on the page where you signed up.',
+          lifetime,
+          '',
+          'Next, you pick a username and a passphrase.',
+          'Keep the passphrase safe. Nobody can reset it.',
+          'If you already have an account, the code signs you in.',
+          '',
+        ]
+      : [`Your CryptoChat sign-in code is ${code}`, '', lifetime];
   return [
-    `Your CryptoChat sign-in code is ${code}`,
-    '',
-    `It works once, for ${limits.codeSeconds / 60} minutes.`,
+    ...opening,
     'If you did not ask for it, ignore this message.',
     '',
     'CryptoChat is a test build.',
@@ -104,8 +123,8 @@ export function smtpMailer(options: SmtpOptions, log: (line: string) => void): M
           from: options.from,
           // As one mailbox, never as a list for the library to split.
           to: { name: '', address: message.to },
-          subject: mailSubject,
-          text: mailText(message.code),
+          subject: mailSubjects[message.purpose],
+          text: mailText(message.code, message.purpose),
           headers: { 'Auto-Submitted': 'auto-generated' },
           disableFileAccess: true,
           disableUrlAccess: true,
@@ -152,7 +171,7 @@ export function mailPage(messages: MailMessage[]) {
     .map(
       (m) =>
         `<tr><td>${escape(new Date(m.at * 1000).toISOString().replace('T', ' ').slice(0, 19))}</td>` +
-        `<td>${escape(m.to)}</td><td class="code">${escape(m.code)}</td></tr>`,
+        `<td>${escape(m.to)}</td><td>${m.purpose === 'sign-up' ? 'Sign up' : 'Sign in'}</td><td class="code">${escape(m.code)}</td></tr>`,
     )
     .join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -166,6 +185,6 @@ table { border-collapse: collapse; width: 100%; } td, th { text-align: left; pad
 </style></head><body>
 <h1>Development mail</h1>
 <p>Sign-in codes for this local build. Nothing is sent. The page refreshes every five seconds.</p>
-${messages.length ? `<table><thead><tr><th>Time (UTC)</th><th>To</th><th>Code</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>No messages yet.</p>'}
+${messages.length ? `<table><thead><tr><th>Time (UTC)</th><th>To</th><th>For</th><th>Code</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>No messages yet.</p>'}
 </body></html>`;
 }

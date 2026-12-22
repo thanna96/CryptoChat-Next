@@ -144,9 +144,19 @@ export async function codeFromMailPage(context: BrowserContext, live: LiveServic
   return code;
 }
 
+/** From the landing page, or from the sign-in card a signed-out browser may already show. */
+export async function openSignIn(page: Page, start: 'Sign in' | 'Sign up' = 'Sign in') {
+  const email = page.getByLabel('Email address');
+  const button = page.getByRole('button', { name: start, exact: true }).first();
+  await expect(email.or(button).first()).toBeVisible();
+  if (!(await email.isVisible())) await button.click();
+  await expect(email).toBeVisible();
+}
+
 /** Signs in with an emailed code and stops at the next sign-in step. */
 export async function requestAndEnterCode(p: Person, live: LiveService, page = p.page) {
   await page.goto(live.url + '/');
+  await openSignIn(page);
   await page.getByLabel('Email address').fill(p.email);
   await page.getByRole('button', { name: 'Send code' }).click();
   await expect(page.getByLabel('Sign-in code')).toBeVisible();
@@ -155,8 +165,15 @@ export async function requestAndEnterCode(p: Person, live: LiveService, page = p
 }
 
 export async function signUp(p: Person, live: LiveService) {
-  await requestAndEnterCode(p, live);
-  await p.page.getByLabel('Username').fill(p.name);
+  const { page } = p;
+  await page.goto(live.url + '/');
+  await openSignIn(page, 'Sign up');
+  await page.getByLabel('Email address').fill(p.email);
+  await page.getByRole('button', { name: 'Send code' }).click();
+  await expect(page.getByLabel('Sign-up code')).toBeVisible();
+  await page.getByLabel('Sign-up code').fill(await codeFromMailPage(page.context(), live, p.email));
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Username').fill(p.name);
   await p.page.getByRole('button', { name: 'Create account' }).click();
   await expect(p.page.getByRole('button', { name: 'New chat' }).first()).toBeVisible();
 }

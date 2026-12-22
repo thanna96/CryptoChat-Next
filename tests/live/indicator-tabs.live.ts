@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { connect, expect, person, said, send, test } from './fixtures.ts';
+import { messagesByText, putRecord, records } from './records.ts';
 
 // Read indicators switched off in one tab, a read made offline in another tab of the same
 // profile whose stored setting is stale, then a reconnect (#13). Invented people and text.
@@ -11,39 +12,11 @@ import { connect, expect, person, said, send, test } from './fixtures.ts';
 type Stored = { text: string | null; readAt?: number; status?: string; deadline?: number };
 
 async function store(page: Page, write?: { key: string; value: unknown }) {
-  return page.evaluate(async (change) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('cryptochat-live');
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    const done = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    if (change)
-      await done(
-        db.transaction('records', 'readwrite').objectStore('records').put(change.value, change.key),
-      );
-    const keys = (await done(
-      db.transaction('records').objectStore('records').getAllKeys(),
-    )) as string[];
-    const values = (await done(db.transaction('records').objectStore('records').getAll())) as {
-      text?: string | null;
-    }[];
-    db.close();
-    const messages: Record<string, unknown> = {};
-    let prefs: unknown;
-    keys.forEach((key, i) => {
-      if (key === 'prefs') prefs = values[i];
-      if (key.startsWith('msg:') && values[i]?.text) messages[values[i].text!] = values[i];
-    });
-    return { messages, prefs } as {
-      messages: Record<string, Stored>;
-      prefs: { readIndicators: boolean } | undefined;
-    };
-  }, write);
+  if (write) await putRecord(page, write.key, write.value);
+  return {
+    messages: await messagesByText<Stored>(page),
+    prefs: (await records(page)).entries.get('prefs') as { readIndicators: boolean } | undefined,
+  };
 }
 
 const WEEK = 7 * 24 * 3600;

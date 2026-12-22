@@ -21,14 +21,14 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 
 4. **Check the address.** If the name was taken, Render adds a suffix. Copy the real address from the top of the service page into `CRYPTOCHAT_PUBLIC_ORIGIN` and save. Until they match, every page answers 421.
 5. **Turn Auto Sync off** in the blueprint's settings, so a change to `render.yaml` waits for you.
-6. **Try it.** Open the address, request a code, sign in and pick a username. Then work through [the first deployment checks](#not-yet-verified).
+6. **Try it.** Open the address, request a code, sign in, pick a username and set a passphrase for this browser. Nobody can reset the passphrase. Then work through [the first deployment checks](#not-yet-verified).
 
 **A second person** needs a domain, because Resend's shared sender reaches only its account holder. A domain is the one thing here that costs money, usually about $10–15 a year. Verify it in Resend with [these records](#dns-for-mail), change `CRYPTOCHAT_MAIL_FROM` and add their address to the allowlist. Letting anyone else in is a separate owner decision.
 
 ## What free means here
 
-- **It sleeps.** After 15 minutes without a request Render stops the app. The next visit takes about a minute ([free services](https://render.com/docs/free)). An open tab keeps it awake.
-- **Close the tab when you are done.** Neon allows 100 compute hours a month for each project, which is about 400 hours awake at its smallest size ([plans](https://neon.com/docs/introduction/plans)). A tab left open all month needs about 720, and the database would then stop until the next month.
+- **It sleeps.** After 15 minutes without a request Render stops the app. The next visit takes about a minute ([free services](https://render.com/docs/free)). An unlocked tab keeps it awake. The app locks after 15 minutes without use and then stops calling, so the service can sleep.
+- **Lock it or close the tab when you are done.** Neon allows 100 compute hours a month for each project, which is about 400 hours awake at its smallest size ([plans](https://neon.com/docs/introduction/plans)). Being awake all month needs about 720, and the database would then stop until the next month.
 - **Expired messages can stay stored while the app sleeps.** The sweep that clears them runs only while the app is awake. An expired message is never served, because every read checks its deadline first. Its ciphertext stays in the database until the next visit, so the seven-day limit holds for reading but not for storage.
 - **Six hours of recovery.** Neon keeps up to six hours of history, and there is no other backup. After a longer unnoticed failure, treat the data as lost. That also means deleted data leaves the history sooner than on a paid plan.
 - **Resend keeps each message for 30 days**, with the address and the code ([retention](https://resend.com/docs/knowledge-base/account-quotas-and-limits)). A code is useless after ten minutes or one use.

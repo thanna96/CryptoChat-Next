@@ -96,7 +96,7 @@ export function createMatrixPort(load: () => Promise<SdkModule>): CryptoPort {
         await options.checkState?.(guard.generation);
         const sdk = await load();
         touched.add(storeName);
-        const handle = await sdk.StoreHandle.open(storeName, undefined);
+        const handle = await sdk.StoreHandle.openWithKey(storeName, options.storeKey);
         const machine = await sdk.OlmMachine.initFromStore(
           new sdk.UserId(options.userId),
           new sdk.DeviceId(options.deviceId),

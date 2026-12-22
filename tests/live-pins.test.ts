@@ -11,6 +11,7 @@ import {
   fakeCrypto,
   fakeFetch,
   memoryKv,
+  memoryVault,
   memoryWipe,
   syncResponse,
 } from './live-client-fakes.ts';
@@ -86,6 +87,7 @@ async function engine(first: Contact[]) {
   const live = new LiveEngine({
     api: (session) => createApi({ base: '/api', session, fetch: http.fetch }),
     kv,
+    vault: memoryVault(),
     port,
     wipe: memoryWipe(),
     reload: () => {},

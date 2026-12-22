@@ -12,6 +12,7 @@ import {
   type LiveService,
   type Person,
 } from './fixtures.ts';
+import { records as storedRecords } from './records.ts';
 
 // Privacy controls in the real interface against the real service: what sign-out, account
 // deletion, blocking and reporting leave in each browser profile, and what the other person sees.
@@ -32,8 +33,10 @@ type Inspection = {
 };
 
 /** Reads everything this origin keeps in the browser profile. */
-async function inspect(page: Page): Promise<Inspection> {
-  return page.evaluate(async () => {
+async function inspect(page: Page): Promise<Inspection & { opened: string }> {
+  // `records` is what the profile holds as it is. `opened` is what the passphrase reveals.
+  const opened = JSON.stringify([...(await storedRecords(page)).entries]);
+  const found = await page.evaluate(async () => {
     const result = <T>(request: IDBRequest<T>) =>
       new Promise<T>((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -75,6 +78,7 @@ async function inspect(page: Page): Promise<Inspection> {
       url: location.href,
     };
   });
+  return { ...found, opened };
 }
 
 /** The crypto SDK's databases and the adapter's replay record for any store. */
@@ -160,8 +164,11 @@ test('account deletion clears the browser and the service and the address starts
   await send(bob.page, reply);
   await expect(said(alice.page, reply)).toBeVisible();
   for (const p of [alice, bob]) expect(await p.page.title()).not.toContain(words);
-  // Text is not encrypted at rest yet: before deletion it is in Bob's local store, as documented.
-  expect((await inspect(bob.page)).records).toContain(words);
+  // Bob's profile holds the text, readable only with his passphrase.
+  const held = await inspect(bob.page);
+  expect(held.opened).toContain(words);
+  for (const secret of [words, reply, bob.name, alice.name])
+    expect(JSON.stringify([held.databases, held.records, held.local])).not.toContain(secret);
 
   // Cancelling changes nothing.
   await openSettings(bob.page);
@@ -191,8 +198,8 @@ test('account deletion clears the browser and the service and the address starts
   await expect(alice.page.getByRole('button', { name: new RegExp('^' + bob.name) })).toHaveCount(0);
   await expect
     .poll(async () => {
-      const { records } = await inspect(alice.page);
-      return records.includes(words) || records.includes(reply);
+      const { opened } = await inspect(alice.page);
+      return opened.includes(words) || opened.includes(reply);
     })
     .toBe(false);
   await openContacts(alice.page);
@@ -256,7 +263,7 @@ test('sign-out completes its wipe even when the tab closes mid-way', async ({
   // Alice keeps her own copy until its deadline. The chat is locked until Bob verifies a new
   // installation, so the thread shows the verification prompt instead of the history.
   await expect(alice.page.getByText(`Verify @${bob.name} first`)).toBeVisible();
-  expect((await inspect(alice.page)).records).toContain(words);
+  expect((await inspect(alice.page)).opened).toContain(words);
   expectNoSecrets(watched.lines.join('\n'), [words, bob.email], await codesFor(live));
 });
 
@@ -286,10 +293,10 @@ test('a block clears the blocker’s history for good and sends no report', asyn
   await expect(bob.page.getByText(`You blocked @${alice.name}`)).toBeVisible();
   // Bob's thread and store hold nothing from before. Alice's copy follows its own deadline.
   await expect(bob.page.getByText(before)).toHaveCount(0);
-  expect((await inspect(bob.page)).records).not.toContain(before);
+  expect((await inspect(bob.page)).opened).not.toContain(before);
   // Alice keeps her copy until its deadline. Her locked chat looks like an unverified one.
   await expect(alice.page.getByText(`Verify @${bob.name} first`)).toBeVisible();
-  expect((await inspect(alice.page)).records).toContain(before);
+  expect((await inspect(alice.page)).opened).toContain(before);
 
   // Alice cannot send, and asking again does not reach Bob as a new request.
   await expect(alice.page.getByLabel('Message', { exact: true })).toHaveCount(0);

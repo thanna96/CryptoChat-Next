@@ -33,6 +33,7 @@ import {
   fakeCrypto,
   fakeFetch,
   memoryKv,
+  memoryVault,
   memoryWipe,
   syncResponse,
   type Handler,
@@ -417,6 +418,7 @@ async function engine(
   const live = new LiveEngine({
     api: (session, state) => createApi({ base: '/api', session, state, fetch: http.fetch }),
     kv,
+    vault: memoryVault(),
     port,
     wipe,
     reload: () => void (reloads += 1),
@@ -698,6 +700,7 @@ test('a retired installation wipes local data, reloads and removes the crypto st
   const next = new LiveEngine({
     api: (session) => createApi({ base: '/api', session, fetch: async () => new Response('{}') }),
     kv,
+    vault: memoryVault(),
     port,
     wipe,
     reload: () => {},

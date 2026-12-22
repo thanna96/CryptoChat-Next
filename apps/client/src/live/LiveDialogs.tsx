@@ -16,6 +16,7 @@ import { restoreFocus } from '../platform/keyboard';
 import { TextField } from '../platform/TextField';
 import type { EngineState, LiveEngine } from './engine';
 import { wording } from './deployment';
+import { idleLockMs } from './idle';
 import { describeInstallation } from './SignIn';
 
 export type LiveSheet = Sheet;
@@ -591,6 +592,14 @@ function Settings({
       <Button quiet onPress={() => show('expiry')}>
         How expiry works
       </Button>
+      <Button quiet onPress={() => void engine.lock()}>
+        Lock now
+      </Button>
+      <Text style={shared.sub}>
+        Messages and keys in this browser are encrypted with your passphrase. CryptoChat locks when
+        you close or reload it, and after {idleLockMs / 60_000} minutes without use. New messages
+        arrive once you unlock it.
+      </Text>
       <Button onPress={async () => setFeedback(await engine.signOut())}>Sign out</Button>
       <Text style={shared.sub}>
         Signing out ends this installation and removes messages stored in this browser.

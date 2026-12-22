@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { closeDialog, connect, expect, person, said, send, test } from './fixtures.ts';
+import { messagesByText } from './records.ts';
 
 // A message counts as read only once it is on screen in the open thread. Invented people and
 // text against the real service and crypto adapter.
@@ -13,31 +14,7 @@ type Stored = {
 };
 
 /** The live client's own message records in this profile, keyed by text. */
-async function records(page: Page): Promise<Record<string, Stored>> {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('cryptochat-live');
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    const read = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    const store = db.transaction('records').objectStore('records');
-    const keys = (await read(store.getAllKeys())) as string[];
-    const values = (await read(db.transaction('records').objectStore('records').getAll())) as {
-      text: string | null;
-    }[];
-    db.close();
-    const out: Record<string, unknown> = {};
-    keys.forEach((key, i) => {
-      if (key.startsWith('msg:') && values[i]?.text) out[values[i].text!] = values[i];
-    });
-    return out as Record<string, Stored>;
-  });
-}
+const records = (page: Page) => messagesByText<Stored>(page);
 
 const note = (n: number) => `Synthetic thread note ${String(n).padStart(2, '0')}.`;
 const WEEK = 7 * 24 * 3600;

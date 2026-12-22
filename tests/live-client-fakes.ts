@@ -7,7 +7,7 @@ import type {
   PeerIdentity,
   Verification,
 } from '../apps/client/src/live/crypto-port.ts';
-import type { Kv, PendingWipe } from '../apps/client/src/live/kv.ts';
+import type { Kv, PendingWipe, Vault, VaultState } from '../apps/client/src/live/kv.ts';
 
 export function memoryKv(): Kv & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>();
@@ -23,6 +23,33 @@ export function memoryKv(): Kv & { data: Map<string, unknown> } {
         .map(([key, value]): [string, T] => [key.slice(prefix.length), copy(value) as T]),
     clear: async () => data.clear(),
   };
+}
+
+/** A vault without encryption, already open unless told otherwise. */
+export function memoryVault(options: { state?: VaultState; passphrase?: string } = {}) {
+  let state = options.state ?? 'open';
+  let passphrase = options.passphrase ?? '';
+  let storeName: string | null = 'cryptochat-i1';
+  const created: string[] = [];
+  return {
+    created,
+    state: () => state,
+    create: async (next, name) => {
+      passphrase = next;
+      storeName = name;
+      created.push(name);
+      state = 'open';
+    },
+    unlock: async (attempt) => {
+      if (attempt !== passphrase) return false;
+      state = 'open';
+      return true;
+    },
+    storeName: () => storeName,
+    unprotected: () =>
+      state === 'unprotected' ? { session: 'old-session', storeName: 'cryptochat-old' } : null,
+    storeKey: () => new Uint8Array(32),
+  } satisfies Vault & { created: string[] };
 }
 
 export function memoryWipe() {

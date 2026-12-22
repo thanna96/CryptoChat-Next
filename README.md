@@ -31,14 +31,14 @@ npm run live
 
 Open `http://127.0.0.1:4400/` in two separate browser profiles, such as two browsers or a normal and a private window. Tabs in one profile share one installation, so a second tab only says the app is open elsewhere. Sign-in codes appear on the local mail page at `http://127.0.0.1:4400/dev/mail`. Nothing is emailed.
 
-1. Enter an invented address, read the code from the mail page and choose a username.
+1. Enter an invented address, read the code from the mail page, choose a username and set a passphrase for this browser.
 2. Add the other person by exact username. Accept the request in the other profile.
 3. Start verification, compare the emoji and numbers, and confirm on both sides.
 4. Chat. Text is encrypted in the browser before it leaves. A message lasts seven days unread and seven days after it is first read.
 
 Signing in from a third profile offers to replace the installation. Replacing retires the old profile, keeps no history and makes contacts verify again. `npm run live:reset` deletes the local data in `.local/`. The [service notes](apps/service/README.md) list the configuration and what the service can see.
 
-**Limits.** Web only. An iPhone build needs a native SDK binding and signing. One machine only, with no real mail. A hosted mode with real mail is prepared but not deployed: the [hosting guide](docs/hosting.md) sets it up on free plans. The [single-candidate proof](proofs/candidate/README.md) found that a restored older browser profile can replay a message and reuse a message key, and that received message keys could not be deleted. The [follow-up](proofs/candidate/README.md#follow-up-in-the-live-build--16-december-2026-utc) carries text over Olm, which deletes each key once used, and retires a restored profile when it next reaches the service. Undelivered ciphertext stays readable to the recipient's store, so expiry still depends on the service deleting it on time. A crash between decrypting and storing loses that message. A restored copy run outside the client, or restored after changes it never reported, is not caught. Message text and keys are stored unencrypted in the browser profile.
+**Limits.** Web only. An iPhone build needs a native SDK binding and signing. One machine only, with no real mail. A hosted mode with real mail is prepared but not deployed: the [hosting guide](docs/hosting.md) sets it up on free plans. The [single-candidate proof](proofs/candidate/README.md) found that a restored older browser profile can replay a message and reuse a message key, and that received message keys could not be deleted. The [follow-up](proofs/candidate/README.md#follow-up-in-the-live-build--16-december-2026-utc) carries text over Olm, which deletes each key once used, and retires a restored profile when it next reaches the service. Undelivered ciphertext stays readable to the recipient's store, so expiry still depends on the service deleting it on time. A crash between decrypting and storing loses that message. A restored copy run outside the client, or restored after changes it never reported, is not caught. Messages and keys in the browser profile are [encrypted under a passphrase](docs/privacy.md#stored-data), which protects a copied or stolen profile only as well as the passphrase resists guessing.
 
 ## What the beta must prove
 

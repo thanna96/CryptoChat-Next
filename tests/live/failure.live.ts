@@ -35,15 +35,30 @@ const retryButton = (page: Page) => page.getByRole('button', { name: 'Failed · 
 /** Lets the test fail chosen writes of outgoing messages to the app's own IndexedDB store. */
 async function injectStorageFaults(p: Person) {
   await p.context.addInitScript(() => {
+    // Records are encrypted before they are stored. Remember what went into each ciphertext.
+    const clear = new WeakMap<ArrayBuffer, BufferSource>();
+    const encrypt = SubtleCrypto.prototype.encrypt;
+    SubtleCrypto.prototype.encrypt = async function (algorithm, key, data) {
+      const sealed = await encrypt.call(this, algorithm, key, data);
+      clear.set(sealed, data);
+      return sealed;
+    };
+    const opened = (value: unknown) => {
+      const data = (value as { data?: Uint8Array<ArrayBuffer> } | null)?.data;
+      const source = data && clear.get(data.buffer);
+      return source
+        ? (JSON.parse(new TextDecoder().decode(source)) as [
+            string,
+            { from?: string; ciphertext?: unknown },
+          ])
+        : null;
+    };
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
       const mode = (globalThis as { __cryptochatFault?: string }).__cryptochatFault;
-      const record = value as { from?: string; ciphertext?: unknown } | null;
+      const [name, record] = (mode && this.name === 'records' && opened(value)) || [];
       if (
-        mode &&
-        this.name === 'records' &&
-        typeof key === 'string' &&
-        key.startsWith('msg:') &&
+        name?.startsWith('msg:') &&
         record?.from === 'me' &&
         (mode === 'all' || (mode === 'ciphertext' && record.ciphertext !== undefined))
       )
@@ -287,7 +302,7 @@ test('duplicate, reordered and replayed deliveries show each message once in ord
       body.messages = [...body.messages, ...body.messages].reverse();
       replay ??= JSON.stringify(body);
     }
-    await route.fulfill({ response, json: body });
+    await route.fulfill({ response, json: body }).catch(() => {});
   });
   await alice.page.route(messagePut, (route) => route.abort('internetdisconnected'));
   for (const n of [1, 2, 3]) {
@@ -305,7 +320,7 @@ test('duplicate, reordered and replayed deliveries show each message once in ord
       .allInnerTexts();
     expect(texts).toEqual([1, 2, 3, 4].map((n) => `Synthetic ordered note ${n}.`));
   }
-  await bob.page.unrouteAll({ behavior: 'ignoreErrors' });
+  // The route stays: removing it under a waiting poll would answer that poll twice.
 });
 
 test('after 24 hours a queued message waits for a person, and a confirmed retry sends it once', async ({

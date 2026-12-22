@@ -6,7 +6,7 @@ What sign-out, history erasure, account deletion, blocking and reporting remove 
 
 | Copy                                                                                                                     | Owner                  | Lifetime                                                                                                              | Removed by                                                                                                                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Message text, outbox, drafts, read markers in IndexedDB `cryptochat-live`                                                | Each browser profile   | Until the message deadline. A marker without text stays one day past the latest possible deadline to refuse a replay. | Deadline, sign-out, deletion, replacement, a block, or the conversation leaving the contact list. Not encrypted at rest.                                                                     |
+| Message text, outbox, drafts, read markers in IndexedDB `cryptochat-live`                                                | Each browser profile   | Until the message deadline. A marker without text stays one day past the latest possible deadline to refuse a replay. | Deadline, sign-out, deletion, replacement, a block, or the conversation leaving the contact list. [Encrypted](#stored-data) under the passphrase.                                            |
 | SDK account, keys and sessions in `<store>::matrix-sdk-crypto`, counter and Olm positions in `<store>::cryptochat-guard` | Each browser profile   | The installation                                                                                                      | Sign-out, deletion, replacement. The SDK holds the database open, so it is deleted on the next page load.                                                                                    |
 | Pending wipe and pending store deletion in `localStorage`                                                                | Each browser profile   | Until the next page load                                                                                              | That load. They hold a store name and a fixed notice only.                                                                                                                                   |
 | Ciphertext in `messages.ciphertext`                                                                                      | Service                | Until the deadline, delivery to a retired installation, or a block before delivery                                    | Deadline sweep, sign-out or replacement of the recipient, a block, account deletion.                                                                                                         |
@@ -24,6 +24,25 @@ What sign-out, history erasure, account deletion, blocking and reporting remove 
 | Rate-limit windows in `rate_windows` (hosted mode only)                                                                  | Service                | Until the window ends, at most a day                                                                                  | The periodic sweep. Each key is a keyed hash of the rule and what it counts, never a client address or account ID.                                                                           |
 
 Retries live only in the outbox above and in memory. The web build sends no notifications. It has no push service, analytics or crash reporting.
+
+## Stored data
+
+Everything the web client keeps in a browser profile is encrypted under a passphrase the person chooses when they set the browser up. The owner asked on 21 December 2026 for the option that puts security first. A key kept in the profile without a passphrase would be copied along with the profile, so it was not used.
+
+- **How.** PBKDF2 with SHA-256, 1,000,000 rounds and a random salt turns the passphrase into a key. That key wraps one random 256-bit data key with AES-GCM. HKDF derives separate keys for the app's records, their names and the crypto SDK's store. All of it is WebCrypto, and the SDK encrypts its own store with `StoreHandle.openWithKey`. The code is in [`vault.ts`](../apps/client/src/live/vault.ts).
+- **The passphrase** needs at least 12 characters. It is never stored or sent. Nobody can reset it. Someone who forgets it removes what is stored and starts over with a fresh identity, and their contacts verify them again.
+- **Locking.** The keys live only in the page's memory. Closing or reloading the page, **Lock now** in the settings or 15 minutes without use locks it. A locked page reads nothing and calls nothing, so new messages arrive after it is unlocked. The deadline sweep in the browser also waits for that, and expired messages are removed before anything shows.
+- **Deleting.** A wipe removes the wrapped key together with the records, so what the browser's files still hold of them cannot be opened with the passphrase alone.
+- **Records from earlier builds** were readable. The next start removes them and signs that browser out, because the SDK cannot encrypt a store it created in clear.
+
+No independent review has checked this. The [M1 review](m1-review.md) still governs what may be claimed.
+
+What it does not cover:
+
+- A page that is unlocked, a compromised browser or computer, an extension with access to the page, or someone who watches the passphrase being typed.
+- A weak passphrase. Someone with a copy of the profile can guess without limit, slowed only by PBKDF2. A dedicated password hash such as Argon2id would slow them more. WebCrypto does not offer one.
+- What is still visible in a copy: how many records there are and their sizes, the random store name, the SDK's fixed row names, and the crypto guard's counter, Olm positions and message IDs.
+- The [hosted](#hosted-mode) and local service, which never sees the passphrase and stores only what this document lists.
 
 ## Hosted mode
 

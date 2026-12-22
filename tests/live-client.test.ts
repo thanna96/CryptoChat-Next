@@ -1315,6 +1315,7 @@ test('every call reports both counters once the crypto counter is known', async 
   const [run, crypto, app] = stateOf(first)!.split(':');
   assert.match(run!, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.deepEqual([crypto, app], ['4', '7']);
+  assert.deepEqual(await kv.get('runs'), [run]);
   assert.ok(http.calls.every((call) => stateOf(call)?.startsWith(run + ':')));
 
   // A decryption advances the crypto counter and the stored text advances the app counter
@@ -1341,9 +1342,13 @@ test('every call reports both counters once the crypto counter is known', async 
       },
     },
   );
+  // It names the earlier page load until the service accepts a call, then stops.
   const [nextRun, ...counters] = stateOf(later.http.calls[0]!)!.split(':');
   assert.notEqual(nextRun, run);
-  assert.deepEqual(counters, ['5', String(before + 1)]);
+  assert.deepEqual(counters, ['5', String(before + 1), run]);
+  assert.deepEqual(await kv.get('runs'), [run, nextRun]);
+  assert.ok(later.http.calls.length > 1);
+  assert.ok(later.http.calls.slice(1).every((call) => stateOf(call)!.split(':').length === 3));
   later.live.stop();
 });
 
@@ -1408,7 +1413,7 @@ function stateRule() {
     check(call: { headers?: Record<string, string> }) {
       const state = stateOf(call);
       if (!state) return false;
-      const [run, c, a] = state.split(':');
+      const [run, c, a, earlier] = state.split(':');
       const crypto = Number(c);
       const app = Number(a);
       const lower = crypto < high.crypto || app < high.app;
@@ -1416,7 +1421,7 @@ function stateRule() {
         flagged.push(state);
         return true;
       }
-      runs.add(run!);
+      for (const seen of [...(earlier?.split(',') ?? []), run!]) runs.add(seen);
       high = { crypto: Math.max(high.crypto, crypto), app: Math.max(high.app, app) };
       return false;
     },
@@ -1549,4 +1554,37 @@ test('a tab that takes over reports what the closed tab committed, not what it l
   assert.equal(second.live.getState().account?.username, account.username);
   second.live.stop();
   assert.deepEqual(rule.flagged, []);
+});
+
+test('a first report held up until a later page load advanced does not look like a restore', async () => {
+  const rule = stateRule();
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('generation', 5);
+  const prepare = (port: ReturnType<typeof fakeCrypto>) => {
+    port.checkState = true;
+    port.generation = 2;
+  };
+  // The first tab closes before its first call reaches the service.
+  const closing = await engine(() => 'network', { kv, prepare });
+  const held = closing.http.calls.find((call) => stateOf(call))!;
+  closing.live.stop();
+
+  const next = await engine(
+    (call) => {
+      if (rule.check(call)) {
+        return { status: 401, body: { error: { code: 'state_rolled_back', message: 'x' } } };
+      }
+      if (call.method === 'GET' && call.path === '/me') return { status: 200, body: {} };
+      return call.path.endsWith('/delivered') ? { status: 204 } : undefined;
+    },
+    { kv, prepare },
+  );
+  await next.live.applySync(syncResponse({ messages: [envelope()], serverTime: t0 }), false);
+  await settle();
+  const reported = next.http.calls.map(stateOf).filter(Boolean).at(-1)!.split(':').map(Number);
+  assert.ok(reported[2]! > 5);
+  assert.equal(rule.check(held), false);
+  assert.deepEqual(rule.flagged, []);
+  next.live.stop();
 });

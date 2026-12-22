@@ -56,7 +56,7 @@ The [candidate proof](../../../../proofs/candidate/README.md#older-profile-resto
 
 1. The guard counter and the live client's own counter (`generation` in `cryptochat-live`) each rise with every change and are written with strict durability.
 2. The live client sends `x-cryptochat-state: <run>:<crypto>:<app>` on every authenticated call. `<run>` is new on every page load. The service keeps the highest pair it has seen for the installation and the last 32 runs.
-3. A new run reporting a lower counter is a restored copy. The service retires the installation, as if it was replaced, and answers `state_rolled_back`. The client wipes the profile. The person signs in again with a fresh identity and their contacts verify them again. A lower counter from a run already seen is a late request and is ignored.
+3. A new run reporting a lower counter is a restored copy. The service retires the installation, as if it was replaced, and answers `state_rolled_back`. The client wipes the profile. The person signs in again with a fresh identity and their contacts verify them again. A lower counter from a run already seen is a late request and is ignored. Each page load also writes its run into the profile before its first call and names up to eight earlier ones it finds there, so the first request of a tab that closed passes when it arrives late. The service takes names only from a run that passed the check, and a restored copy starts a run nobody named. A [service test](../../../service/test/rollback.test.ts) covers both. The owner approved this on 21 December 2026.
 4. `open()` runs that check before the SDK loads. A restored profile therefore never sends with the older ratchet state and never decrypts with it inside the client.
 5. If only the SDK databases are restored, the guard still holds the newer positions. Encrypting again at a sent position with different bytes, or decrypting at a received position, is refused with `rolled_back` before anything leaves. The live client signs out and wipes.
 
@@ -68,7 +68,7 @@ What it does not cover:
 - Detection is only as fresh as the last report. A change made offline, then restored before the next report, is not detected by the service. The guard still covers it if only the SDK databases were restored.
 - A profile restored with the guard and app store together but no counter advance since the last report is not detected.
 - A restored copy shows its stored conversation until the service answers. It shows nothing new.
-- A healthy page load can be retired like a restored copy. It takes a tab that closes while its first request is still on the way, and a next tab that loads, reports and advances a counter before that request arrives. The late request then comes from a run the service has not seen and reports less than the marks. The service cannot tell this from a restored copy and fails closed. Once one request of a page load has arrived, its delayed requests pass. A [service test](../../../service/test/rollback.test.ts) pins both.
+- A healthy page load can still be retired like a restored copy if the profile could not record its run ID, for example because storage was full, and its first request then arrives after a later page load advanced a counter. The service fails closed.
 - Undelivered ciphertext that the service deletes on expiry stays decryptable to a copy of the recipient's store, because Olm keeps the keys it has not used yet.
 - Old ratchet state may remain in browser files after it changes. This was not measured for Olm.
 

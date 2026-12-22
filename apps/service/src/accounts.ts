@@ -473,7 +473,8 @@ const keptRuns = 32;
  * a counter below the installation's highest is a restored older copy of the browser storage. The
  * installation is retired as a replacement would retire it, so the account needs a fresh identity,
  * keeps no history and its contacts must verify again. A run already seen may report lower values
- * when an earlier request arrives late, so those only raise the marks.
+ * when an earlier request arrives late, so those only raise the marks. A run that passes also names
+ * the earlier page loads of its profile. They count as seen from then on.
  */
 export async function checkState(
   context: Context,
@@ -482,8 +483,10 @@ export async function checkState(
 ) {
   if (header === undefined) return;
   const match = typeof header === 'string' ? stateHeaderPattern.exec(header) : null;
-  if (!match) throw fail('invalid_request', 'Expected the state header as run:crypto:app.');
+  if (!match)
+    throw fail('invalid_request', 'Expected the state header as run:crypto:app[:earlier].');
   const [run, crypto, app] = [match[1]!, match[2]!, match[3]!];
+  const earlier = match[4]?.split(',') ?? [];
   const { rows } = await context.db.query<{ settled: boolean }>(
     `select (r.run_id is not null and i.state_crypto >= $3::bigint and i.state_app >= $4::bigint)
        as settled
@@ -517,10 +520,14 @@ export async function checkState(
       [caller.installationId, crypto, app],
     );
     if (!row.known) {
-      await tx.query('insert into installation_runs (installation_id, run_id) values ($1, $2)', [
-        caller.installationId,
-        run,
-      ]);
+      // Oldest first, so this run is forgotten last.
+      await tx.query(
+        `insert into installation_runs (installation_id, run_id)
+         select $1, named.run from unnest($2::uuid[]) with ordinality as named (run, place)
+         order by named.place
+         on conflict (installation_id, run_id) do nothing`,
+        [caller.installationId, [...earlier, run]],
+      );
       await tx.query(
         `delete from installation_runs where installation_id = $1 and id not in (
            select id from installation_runs where installation_id = $1 order by id desc limit $2)`,

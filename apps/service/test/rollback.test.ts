@@ -176,23 +176,39 @@ test('only the most recent runs are remembered', async (t) => {
   assert.equal((await stated(h, ada, `${oldest}:1:1`)).status, 200);
 });
 
-test('a first report that arrives after a later page load advanced is taken for a restored copy', async (t) => {
+test('a first report that arrives late passes once a later page load named its run', async (t) => {
   const h = await harness(t);
   // A tab loads a healthy profile at 5:7 and closes while its first request is still on the way.
-  // The next tab loads the same storage, reports 5:7, handles a message and reports 6:8.
+  // So does the one after it. The third loads the same storage, finds both runs there, names them
+  // with its first report, handles a message and reports 6:8.
   const ada = await h.person('ada');
-  const closing = run();
-  const next = run();
-  assert.equal((await stated(h, ada, `${next}:5:7`)).status, 200);
+  const [closing, second, next] = [run(), run(), run()];
+  assert.equal((await stated(h, ada, `${next}:5:7:${closing},${second}`)).status, 200);
   assert.equal((await stated(h, ada, `${next}:6:8`)).status, 200);
-  // The held request arrives: a run the service has not seen, below the marks. Nothing in it
-  // differs from a restored older copy, so the service fails closed and retires the installation.
-  const held = await stated(h, ada, `${closing}:5:7`);
-  assert.equal(held.status, 401);
-  assert.equal(held.body.error.code, 'state_rolled_back');
+  // The held requests arrive below the marks, from page loads that never reported. They pass and
+  // lower nothing.
+  assert.equal((await stated(h, ada, `${closing}:5:7`)).status, 200);
+  assert.equal((await stated(h, ada, `${second}:5:7:${closing}`)).status, 200);
+  assert.deepEqual(await marks(h, ada), { c: '6', a: '8', status: 'active' });
+  // A restored copy holds the same earlier runs. Its own run is one nobody named, so naming
+  // them does not help it, and what it names is not remembered.
+  const restored = await stated(h, ada, `${run()}:5:7:${closing},${second}`);
+  assert.equal(restored.body.error.code, 'state_rolled_back');
   assert.equal((await marks(h, ada)).status, 'retired');
-  // The healthy tab learns it on its next call.
-  assert.equal((await stated(h, ada, `${next}:6:8`)).body.error.code, 'installation_retired');
+
+  // Without a name, as when the profile could not record the run, the check still fails closed.
+  const dan = await h.person('dan');
+  const quiet = run();
+  assert.equal((await stated(h, dan, `${run()}:6:8`)).status, 200);
+  assert.equal((await stated(h, dan, `${quiet}:5:7`)).body.error.code, 'state_rolled_back');
+
+  // At most eight, and only identifiers.
+  const eve = await h.person('eve');
+  const names = (count: number) => Array.from({ length: count }, run).join(',');
+  assert.equal((await stated(h, eve, `${run()}:1:1:${names(8)}`)).status, 200);
+  for (const bad of [names(9), '', 'x', `${run()},`]) {
+    assert.equal((await stated(h, eve, `${run()}:1:1:${bad}`)).status, 400, bad);
+  }
 
   // The window is the first request only. Once one request of a page load has arrived, its
   // delayed requests pass, however far another tab has moved the marks since.

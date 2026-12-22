@@ -66,6 +66,24 @@ test('hosted mode starts from a complete configuration with sign-in closed', () 
   assert.equal(readConfig({ ...hostedEnv, CRYPTOCHAT_REGISTRATION: 'open' }).signIn.open, true);
 });
 
+test('hosted mode takes the direct connection string that Neon names, and refuses a pooled one', () => {
+  const { CRYPTOCHAT_DATABASE_URL: own, ...rest } = hostedEnv;
+  const direct = 'postgresql://owner:invented@ep-synthetic-1.region.aws.example.invalid/app';
+  const pooled = direct.replace('synthetic-1.', 'synthetic-1-pooler.');
+  assert.deepEqual(readConfig({ ...rest, DATABASE_URL_UNPOOLED: direct }).database, {
+    url: direct,
+    ca: undefined,
+  });
+  // The service's own name wins.
+  const both = readConfig({ ...hostedEnv, DATABASE_URL_UNPOOLED: direct }).database;
+  assert.equal('url' in both && both.url, own);
+  refuses({ ...rest, DATABASE_URL_UNPOOLED: pooled }, /^DATABASE_URL_UNPOOLED must be the direct/);
+  refuses({ ...rest, CRYPTOCHAT_DATABASE_URL: pooled }, /must be the direct/);
+  // Neon's pooled name alone is not enough, and the local build never reaches for either.
+  refuses({ ...rest, DATABASE_URL: pooled }, /needs CRYPTOCHAT_DATABASE_URL/);
+  refuses({ DATABASE_URL_UNPOOLED: direct }, /CRYPTOCHAT_DB_HOST/);
+});
+
 test('hosted mode refuses every development setting', () => {
   for (const name of developmentSettings) {
     refuses(

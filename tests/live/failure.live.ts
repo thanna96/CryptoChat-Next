@@ -302,7 +302,7 @@ test('duplicate, reordered and replayed deliveries show each message once in ord
       body.messages = [...body.messages, ...body.messages].reverse();
       replay ??= JSON.stringify(body);
     }
-    await route.fulfill({ response, json: body });
+    await route.fulfill({ response, json: body }).catch(() => {});
   });
   await alice.page.route(messagePut, (route) => route.abort('internetdisconnected'));
   for (const n of [1, 2, 3]) {
@@ -320,7 +320,7 @@ test('duplicate, reordered and replayed deliveries show each message once in ord
       .allInnerTexts();
     expect(texts).toEqual([1, 2, 3, 4].map((n) => `Synthetic ordered note ${n}.`));
   }
-  await bob.page.unrouteAll({ behavior: 'ignoreErrors' });
+  // The route stays: removing it under a waiting poll would answer that poll twice.
 });
 
 test('after 24 hours a queued message waits for a person, and a confirmed retry sends it once', async ({

@@ -127,7 +127,10 @@ test('a browser is set up only with a passphrase, opens only with it and can sta
   await page.getByRole('button', { name: 'Forgot the passphrase?' }).click();
   await page.getByRole('button', { name: 'Keep them' }).click();
   await page.getByRole('button', { name: 'Forgot the passphrase?' }).click();
+  // The page reloads itself, because only a fresh one can delete the SDK's store.
+  const fresh = page.waitForEvent('load');
   await page.getByRole('button', { name: 'Remove them and start over' }).click();
+  await fresh;
   await expect(page.getByText('were removed. Sign in again', { exact: false })).toBeVisible();
   await expect
     .poll(async () => Object.keys(await everything(page)))

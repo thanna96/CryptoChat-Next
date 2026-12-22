@@ -27,8 +27,8 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 
 ## What free means here
 
-- **It sleeps.** After 15 minutes without a request Render stops the app. The next visit takes about a minute ([free services](https://render.com/docs/free)). An open tab keeps it awake.
-- **Close the tab when you are done.** Neon allows 100 compute hours a month for each project, which is about 400 hours awake at its smallest size ([plans](https://neon.com/docs/introduction/plans)). A tab left open all month needs about 720, and the database would then stop until the next month.
+- **It sleeps.** After 15 minutes without a request Render stops the app. The next visit takes about a minute ([free services](https://render.com/docs/free)). An unlocked tab keeps it awake. The app locks after 15 minutes without use and then stops calling, so the service can sleep.
+- **Lock it or close the tab when you are done.** Neon allows 100 compute hours a month for each project, which is about 400 hours awake at its smallest size ([plans](https://neon.com/docs/introduction/plans)). Being awake all month needs about 720, and the database would then stop until the next month.
 - **Expired messages can stay stored while the app sleeps.** The sweep that clears them runs only while the app is awake. An expired message is never served, because every read checks its deadline first. Its ciphertext stays in the database until the next visit, so the seven-day limit holds for reading but not for storage.
 - **Six hours of recovery.** Neon keeps up to six hours of history, and there is no other backup. After a longer unnoticed failure, treat the data as lost. That also means deleted data leaves the history sooner than on a paid plan.
 - **Resend keeps each message for 30 days**, with the address and the code ([retention](https://resend.com/docs/knowledge-base/account-quotas-and-limits)). A code is useless after ten minutes or one use.

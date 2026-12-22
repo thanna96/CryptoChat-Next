@@ -104,13 +104,16 @@ test('a browser is set up only with a passphrase, opens only with it and can sta
   await expect(page.getByRole('button', { name: 'New chat' }).first()).toBeVisible();
 
   // A reload locks. Nothing is asked of the service until it opens.
-  sent.length = 0;
+  // The old page may still poll until the new one takes over, so count from there.
+  let reloaded = -1;
+  page.once('framenavigated', () => (reloaded = sent.length));
   await page.reload();
+  expect(reloaded).toBeGreaterThan(0);
   await expect(lockedHeading(page)).toBeVisible();
   await expect(page.getByText(alice.name)).toHaveCount(0);
   await unlock(page, 'synthetic wrong guess');
   await expect(page.getByRole('alert')).toHaveText('That passphrase is not right.');
-  expect(sent.filter((line) => line.includes('/api/'))).toEqual([]);
+  expect(sent.slice(reloaded).filter((line) => line.includes('/api/'))).toEqual([]);
   await unlock(page, passphrase);
   await expect(page.getByRole('button', { name: 'New chat' }).first()).toBeVisible();
 

@@ -34,7 +34,7 @@ The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if
 
 ## What is persisted in IndexedDB
 
-- `<storeName>::matrix-sdk-crypto` and `<storeName>::matrix-sdk-crypto-meta` hold the SDK's account, device keys, private cross-signing keys, Olm sessions, tracked users and trust. **They are not encrypted at rest.** There is no platform-protected key to wrap them, and a key stored next to them would add nothing.
+- `<storeName>::matrix-sdk-crypto` and `<storeName>::matrix-sdk-crypto-meta` hold the SDK's account, device keys, private cross-signing keys, Olm sessions, tracked users and trust. The SDK encrypts them with the `storeKey` passed to `open()`, which the live client derives from the person's passphrase ([stored data](../../../../docs/privacy.md#stored-data)). A store opens only with the key it was created with.
 - `<storeName>::cryptochat-guard` holds a counter that rises with every change and the Olm positions this installation sent and received. A sent position is the recipient key, the sender's ratchet key, the chain index and a SHA-256 of the ciphertext. A received position is the sender key, ratchet key and chain index with the message ID. It holds no text and no key material. Positions are read from the Olm wire format, not computed. It lives as long as the installation.
 - `localStorage` key `cryptochat.crypto.pending-deletes` lists stores that are waiting to be deleted. A legacy `<storeName>::cryptochat-replay` from earlier builds is deleted with the store.
 

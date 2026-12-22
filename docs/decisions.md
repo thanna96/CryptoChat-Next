@@ -60,7 +60,7 @@ The owner asked for a hosted build with real mail soon. Preparing the service to
 
 The owner asked for a free hosted setup and to go ahead with it. The [hosting guide](hosting.md) uses the free plans of Render, Neon and Resend. The owner creates the accounts and enters the credentials, and sign-in stays limited to the owner's own address. Any spending, a domain, a second person and open registration still need separate approval. The free plan sleeps when unused, so an expired message can stay stored as ciphertext, never served, until the next visit.
 
-The owner also settled the two questions left open on 17 December. A native iPhone app stays in scope for later and is not a priority. Stored messages and keys get the protection that puts security first.
+The owner also settled the two questions left open on 17 December. A native iPhone app stays in scope for later and is not a priority. Stored messages and keys get the protection that puts security first: a passphrase for each browser, never stored and never recoverable, that is asked for on every start and after 15 minutes without use ([stored data](privacy.md#stored-data)). A forgotten passphrase costs the messages in that browser and a fresh verification.
 
 ## Trade-offs in the answers to #6 · 17 December 2026 UTC
 

@@ -137,6 +137,63 @@ test('sign-in calls send no session token', async () => {
   assert.deepEqual(seen, [null, 'Bearer secret-session']);
 });
 
+// A host in front of the service can answer for it, for example with a page while it wakes.
+const wakingPage = () =>
+  new Response('<!doctype html><title>Waking up</title>', {
+    status: 200,
+    headers: { 'Content-Type': 'text/html' },
+  });
+
+test('a success that is not the answer of the service counts as no answer', async () => {
+  const cut = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"messageId":'));
+          controller.error(new TypeError('The connection was lost.'));
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  for (const answer of [wakingPage, cut, () => new Response('', { status: 200 })]) {
+    const api = createApi({ base: '/api', session: () => 'token', fetch: async () => answer() });
+    const unanswered = (error: ApiFailure) =>
+      error instanceof ApiFailure &&
+      error.status === 0 &&
+      error.code === 'network' &&
+      error.transient &&
+      !error.retired;
+    await assert.rejects(api.requestCode('a@example.invalid'), unanswered);
+    await assert.rejects(api.send('c1', 'm1', {}), unanswered);
+    await assert.rejects(api.read('m1', t0), unanswered);
+    await assert.rejects(
+      api.crypto('to_device', {}, { eventType: 'm.room.encrypted', txnId: 't1' }),
+      unanswered,
+    );
+    await assert.rejects(api.sync(null, 0), unanswered);
+  }
+  // A 204 never has a body, and an aborted call stays an abort.
+  const empty = createApi({
+    base: '/api',
+    session: () => 'token',
+    fetch: async () => new Response(null, { status: 204 }),
+  });
+  assert.equal(await empty.delivered('m1'), undefined);
+  const stop = new AbortController();
+  const aborted = createApi({
+    base: '/api',
+    session: () => 'token',
+    fetch: async () => {
+      stop.abort();
+      return cut();
+    },
+  });
+  await assert.rejects(
+    aborted.sync('1', 25, stop.signal),
+    (error) => !(error instanceof ApiFailure),
+  );
+});
+
 test('outbox timing backs off and stops after the retry window', () => {
   assert.equal(retryDelayMs(1), 1000);
   assert.equal(retryDelayMs(3), 4000);
@@ -468,6 +525,40 @@ test('sending encrypts once and retries the identical ciphertext under the same 
   assert.deepEqual(port.encrypted, ['Invented note']);
   assert.equal(live.getState().messages[id]?.status, 'sent');
   assert.equal(live.getState().drafts.c1, '');
+  live.stop();
+});
+
+test('a page answered in place of the service leaves a message queued and sends it once later', async () => {
+  let waking = 2;
+  const { live, http, clock, port } = await engine(({ method, path }) => {
+    if (method === 'PUT' && path.startsWith('/conversations/c1/messages/')) {
+      if (waking-- > 0) return wakingPage();
+      return {
+        status: 200,
+        body: {
+          messageId: path.split('/').at(-1),
+          acceptedAt: t0 + 3,
+          deadline: t0 + 3 + limits.unreadSeconds,
+        },
+      };
+    }
+    return undefined;
+  });
+  live.setDraft('c1', 'Invented note');
+  const id = (await live.send('c1'))!;
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(live.getState().messages[id]?.status, 'queued');
+  for (const ms of [1000, 5000]) {
+    clock.ms += ms;
+    await live.tick();
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+  }
+  const puts = http.calls.filter((c) => c.method === 'PUT' && c.path.startsWith('/conversations/'));
+  assert.equal(puts.length, 3);
+  assert.ok(puts.every((c) => c.path === puts[0]!.path));
+  assert.ok(puts.every((c) => JSON.stringify(c.body) === JSON.stringify(puts[0]!.body)));
+  assert.deepEqual(port.encrypted, ['Invented note']);
+  assert.equal(live.getState().messages[id]?.status, 'sent');
   live.stop();
 });
 

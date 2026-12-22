@@ -131,7 +131,7 @@ export type Call = {
   headers?: Record<string, string>;
 };
 export type Reply = { status: number; body?: unknown } | 'network';
-export type Handler = (call: Call) => Reply | undefined;
+export type Handler = (call: Call) => Reply | Response | undefined;
 
 /** A scripted fetch. Unhandled calls answer 404. Long-polls without a handler never answer. */
 export function fakeFetch(handler: Handler) {
@@ -156,6 +156,7 @@ export function fakeFetch(handler: Handler) {
         status: 404,
       });
     }
+    if (reply instanceof Response) return reply;
     return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
       status: reply.status,
     });

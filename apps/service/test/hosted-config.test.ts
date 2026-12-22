@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { ConfigError, developmentSettings, hostedSettings, readConfig } from '../src/config.ts';
 import { checkOptions, clientAddress } from '../src/service.ts';
 
@@ -181,4 +183,41 @@ test('the client address comes from forwarded headers only behind a configured p
   assert.equal(clientAddress(peer, '2001:db8:1:2:bbbb:cccc:dddd:eeee', 1), '2001:db8:1:2::/64');
   assert.equal(clientAddress(peer, '2001:db8::1', 1), '2001:db8:0:0::/64');
   assert.equal(clientAddress('::ffff:203.0.113.9', undefined, 0), '203.0.113.9');
+});
+
+test('render.yaml is free, holds no secret and completes a hosted configuration', () => {
+  const file = readFileSync(new URL('../../../render.yaml', import.meta.url), 'utf8');
+  const { services, databases } = parse(file);
+  assert.equal(databases, undefined);
+  assert.equal(services.length, 1);
+  const [service] = services;
+  assert.equal(service.plan, 'free');
+  assert.equal(service.autoDeployTrigger, 'off');
+
+  const env: NodeJS.ProcessEnv = { CRYPTOCHAT_DEPLOYMENT: 'hosted', CRYPTOCHAT_PORT: '8080' };
+  const asked: string[] = [];
+  for (const { key, value, sync } of service.envVars) {
+    if (sync === false) asked.push(key);
+    else env[key] = value;
+  }
+  assert.deepEqual(asked.sort(), [
+    'CRYPTOCHAT_DATABASE_URL',
+    'CRYPTOCHAT_PUBLIC_ORIGIN',
+    'CRYPTOCHAT_SIGN_IN_ALLOWLIST',
+    'CRYPTOCHAT_SMTP_PASSWORD',
+  ]);
+  const config = readConfig({
+    ...env,
+    CRYPTOCHAT_PUBLIC_ORIGIN: 'https://chat.example.invalid',
+    CRYPTOCHAT_DATABASE_URL:
+      'postgresql://owner:invented@db.example.invalid/app?sslmode=require&channel_binding=require',
+    CRYPTOCHAT_SMTP_PASSWORD: 'invented',
+    CRYPTOCHAT_SIGN_IN_ALLOWLIST: 'ada@example.invalid',
+  });
+  assert.equal(Number(env.PORT), config.port);
+  assert.equal(config.signIn.open, false);
+  assert.ok(config.mail.kind === 'smtp');
+  assert.equal(config.mail.smtp.tls, 'implicit');
+  // The free plan blocks outbound traffic on these.
+  assert.ok(![25, 465, 587].includes(config.mail.smtp.port));
 });

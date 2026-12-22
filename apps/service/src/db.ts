@@ -38,19 +38,25 @@ const urlTlsParameters = [
   'uselibpqcompat',
 ];
 
-/** The URL without its TLS parameters. Throws on anything but a postgres URL. */
-export function databaseUrl(value: string): string {
+/**
+ * The URL without its TLS parameters. Throws on anything but a direct postgres URL. Neon's pooled
+ * host ends in `-pooler`. Its PgBouncer refuses the session settings `connect` asks for.
+ */
+export function databaseUrl(value: string, name = 'CRYPTOCHAT_DATABASE_URL'): string {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new Error('CRYPTOCHAT_DATABASE_URL is not a valid URL.');
+    throw new Error(`${name} is not a valid URL.`);
   }
   if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
-    throw new Error('CRYPTOCHAT_DATABASE_URL must start with postgres://.');
+    throw new Error(`${name} must start with postgres://.`);
   }
-  if (!url.hostname) throw new Error('CRYPTOCHAT_DATABASE_URL needs a host.');
-  for (const name of urlTlsParameters) url.searchParams.delete(name);
+  if (!url.hostname) throw new Error(`${name} needs a host.`);
+  if (/^[^.]+-pooler\./.test(url.hostname)) {
+    throw new Error(`${name} must be the direct connection string, not the pooled one.`);
+  }
+  for (const parameter of urlTlsParameters) url.searchParams.delete(parameter);
   return url.toString();
 }
 

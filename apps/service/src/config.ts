@@ -196,14 +196,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
   }
 
+  // `neon env pull` writes the direct connection string under this name. The local build ignores it.
+  const neon = 'DATABASE_URL_UNPOOLED';
+  const own = 'CRYPTOCHAT_DATABASE_URL';
+  const urlName = env[own] || env[own + '_FILE'] ? own : hosted && env[neon] ? neon : undefined;
+
   let database: DatabaseTarget;
-  if (env.CRYPTOCHAT_DATABASE_URL || env.CRYPTOCHAT_DATABASE_URL_FILE) {
+  if (urlName) {
     if (env.CRYPTOCHAT_DB_HOST) {
-      throw new ConfigError('Set CRYPTOCHAT_DATABASE_URL or CRYPTOCHAT_DB_HOST, not both.');
+      throw new ConfigError(`Set ${urlName} or CRYPTOCHAT_DB_HOST, not both.`);
     }
-    const url = secret(env, 'CRYPTOCHAT_DATABASE_URL')!;
+    const url = secret(env, urlName)!;
     try {
-      databaseUrl(url);
+      databaseUrl(url, urlName);
     } catch (error) {
       throw new ConfigError((error as Error).message);
     }
@@ -220,7 +225,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   } else {
     throw new ConfigError(
       hosted
-        ? 'Hosted mode needs CRYPTOCHAT_DATABASE_URL.'
+        ? 'Hosted mode needs CRYPTOCHAT_DATABASE_URL, or DATABASE_URL_UNPOOLED from Neon.'
         : 'Set CRYPTOCHAT_DB_HOST to the PostgreSQL socket directory, or run `npm run live`.',
     );
   }

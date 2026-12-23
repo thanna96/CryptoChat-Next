@@ -3,11 +3,14 @@
 // earlier moment. Also that a commit is never acknowledged before it is durable.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { connect as dial, createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { rewriteSeconds } from '../src/messages.ts';
+import pg from 'pg';
+import { connect, transaction } from '../src/db.ts';
+import { rewriteLockMs, rewritePurged, rewriteSeconds, sweep } from '../src/messages.ts';
 import { startService } from '../src/service.ts';
 import { fromEnrollment, uuid7 } from './harness.ts';
 import { stack, type Stack } from './stack.ts';
@@ -96,6 +99,117 @@ test('the sweep clears purged ciphertext and addresses from the table files', as
     await until(() => !onDisk(s, 'accounts', bea.email), 'a later sweep clears the address');
   } finally {
     await swept.close();
+  }
+});
+
+/** One purged message, and a session outside the service that is open meanwhile. */
+async function purgedBeside(t: Parameters<typeof stack>[0], open: string[]) {
+  const s = await stack(t);
+  const ada = await s.person('ada');
+  const conversation = await s.connect(ada, await s.person('bea'));
+  const marker = 'purged-' + crypto.randomUUID();
+  const sent = await s.call(
+    'PUT',
+    `/conversations/${conversation}/messages/${uuid7(s.clock.now())}`,
+    { session: ada.session, body: { ciphertext: { body: marker } } },
+  );
+  assert.equal(sent.status, 200);
+  const context = s.service.context;
+  // The rewrite after a start is over, so only this purge asks for one.
+  await rewritePurged(context);
+  const other = new pg.Client({
+    host: s.cluster.socket,
+    database: s.cluster.database,
+    user: s.cluster.user,
+    port: 5432,
+  });
+  await other.connect();
+  for (const statement of open) await other.query(statement);
+  s.clock.offset += 8 * day;
+  await sweep(context);
+  return { s, ada, marker, context, other };
+}
+
+test('a rewrite beside an older open session is repeated once that session is gone', async (t) => {
+  const { s, marker, context, other } = await purgedBeside(t, [
+    'begin isolation level repeatable read',
+    'select count(*) from conversations',
+  ]);
+  try {
+    await rewritePurged(context);
+    assert.ok(onDisk(s, 'messages', marker), 'PostgreSQL keeps what the session could still see');
+    assert.equal(context.purged.pending, true);
+  } finally {
+    await other.end();
+  }
+  s.clock.offset += rewriteSeconds;
+  await rewritePurged(context);
+  assert.ok(!onDisk(s, 'messages', marker));
+  assert.equal(context.purged.pending, false);
+});
+
+test('a rewrite that cannot get its lock gives up quickly and is tried again', async (t) => {
+  const { s, ada, marker, context, other } = await purgedBeside(t, [
+    'begin',
+    'select count(*) from messages',
+  ]);
+  try {
+    const started = Date.now();
+    const rewrite = assert.rejects(rewritePurged(context), { code: '55P03' });
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal((await s.call('GET', '/sync', { session: ada.session })).status, 200);
+    await rewrite;
+    assert.ok(Date.now() - started < rewriteLockMs + 5_000, 'requests wait no longer than that');
+    assert.equal(context.purged.pending, true);
+  } finally {
+    await other.end();
+  }
+  await rewritePurged(context);
+  assert.ok(!onDisk(s, 'messages', marker));
+  assert.equal(context.purged.pending, false);
+  const { rows } = await context.db.query('show lock_timeout');
+  assert.equal((rows[0] as any).lock_timeout, '0', 'no request inherits the short timeout');
+});
+
+test('a database connection cut while in use fails its work and not the process', async (t) => {
+  const s = await stack(t);
+  // A socket in between, whose connections can be cut without a word, as a dying host cuts them.
+  const directory = mkdtempSync('/tmp/cryptochat-test-');
+  const open = new Set<Socket>();
+  const name = '.s.PGSQL.5432';
+  const between = createServer((near) => {
+    const far = dial(join(s.cluster.socket, name));
+    open.add(near);
+    for (const socket of [near, far]) socket.on('error', () => undefined);
+    near.pipe(far).pipe(near);
+  });
+  await new Promise<void>((ready) => between.listen(join(directory, name), ready));
+  const { database, user } = s.cluster;
+  const db = connect({ socket: directory, database, user }, { log: () => undefined });
+  const other = new pg.Client({ host: s.cluster.socket, database, user, port: 5432 });
+  await other.connect();
+  try {
+    await other.query('begin');
+    await other.query('lock table messages in access exclusive mode');
+    const purged = { pending: true, rewrittenAt: 0 };
+    const works = [
+      () => rewritePurged({ ...s.service.context, db, purged }),
+      () => transaction(db, (tx) => tx.query('select count(*) from messages')),
+    ];
+    for (const work of works) {
+      const failed = assert.rejects(work(), /Connection terminated/);
+      await new Promise((done) => setTimeout(done, 200));
+      for (const socket of open) socket.destroy();
+      open.clear();
+      await failed;
+    }
+    assert.equal(purged.pending, true, 'the next sweep rewrites');
+    assert.equal((await db.query('select 1')).rowCount, 1, 'the pool opens a new connection');
+  } finally {
+    await other.end();
+    await db.end();
+    between.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

@@ -11,6 +11,7 @@ import {
 import type { Caller } from './accounts.ts';
 import { boundary, one } from './contacts.ts';
 import { sha256, write, writeAs, type Context, type Writer } from './context.ts';
+import type { Db } from './db.ts';
 import { fail, object, uuid } from './http.ts';
 
 export type MessageRow = {
@@ -68,6 +69,8 @@ export async function sweep(context: Context) {
 
 /** The shortest time between two rewrites, in seconds. */
 export const rewriteSeconds = 600;
+/** How long a rewrite may wait for its lock. Every request that comes after it waits as well. */
+export const rewriteLockMs = 1_000;
 
 /**
  * PostgreSQL leaves deleted rows in the table files. Autovacuum may never reach a small table, on
@@ -75,6 +78,10 @@ export const rewriteSeconds = 600;
  * space without overwriting it. So a sweep after a purge rewrites the tables that hold content,
  * message IDs or addresses. A rewrite locks its table. That takes milliseconds at the size of an
  * invited beta. Measure it again before registration opens.
+ *
+ * Another session, such as a dump or an open console, can get in the way. If it holds a table, the
+ * rewrite gives up quickly and the next sweep tries again. If it could still see the deleted rows,
+ * PostgreSQL keeps them and says so, and a later sweep rewrites once more.
  */
 export async function rewritePurged(context: Context) {
   const now = context.clock.now();
@@ -82,11 +89,37 @@ export async function rewritePurged(context: Context) {
   if (!purged.pending || Math.abs(now - purged.rewrittenAt) < rewriteSeconds) return;
   purged.pending = false;
   try {
-    await context.db.query('vacuum (full) messages, changes, accounts');
+    const kept = await rewrite(context.db);
     purged.rewrittenAt = now;
+    if (kept) purged.pending = true;
   } catch (error) {
     purged.pending = true;
     throw error;
+  }
+}
+
+/** Rewrites the tables and returns whether PostgreSQL may have kept deleted rows in them. */
+async function rewrite(db: Db): Promise<boolean> {
+  const client = await db.connect();
+  const details: string[] = [];
+  const heard = (notice: { detail?: string | undefined }) => {
+    if (notice.detail) details.push(notice.detail);
+  };
+  client.on('notice', heard);
+  let failure: Error | undefined;
+  try {
+    await client.query(`set lock_timeout = ${rewriteLockMs}`);
+    // One report a table. Its detail starts with the number of deleted rows it could not remove.
+    await client.query('vacuum (full, verbose) messages, changes, accounts');
+    await client.query('reset lock_timeout');
+    return details.length < 3 || details.some((detail) => !/^0\D/.test(detail));
+  } catch (error) {
+    failure = error as Error;
+    throw error;
+  } finally {
+    client.off('notice', heard);
+    // After a failure the session may keep the short timeout, so the pool drops it.
+    client.release(failure);
   }
 }
 

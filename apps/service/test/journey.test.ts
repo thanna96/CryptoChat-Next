@@ -60,7 +60,7 @@ test('two accounts meet, verify, exchange keys and chat with receipts', async (t
     ...bs,
     body: { body: { device_keys: { [ada.userId]: [] } } },
   });
-  assert.deepEqual(early.body.device_keys, {});
+  assert.deepEqual(early.body.device_keys, { [ada.userId]: {} });
 
   const accepted = await h.call('POST', `/contacts/${conversation}/accept`, bs);
   assert.equal(accepted.body.state, 'accepted');
@@ -277,7 +277,15 @@ test('authorization matrix', async (t) => {
     ...cs,
     body: { body: { device_keys: { [ada.userId]: [] } } },
   });
-  assert.deepEqual(query.body.device_keys, {});
+  // A stranger's keys look like those of an ID nobody has.
+  assert.deepEqual(query.body.device_keys, { [ada.userId]: {} });
+  assert.deepEqual(query.body.master_keys, {});
+  const nobody = '@u' + '0'.repeat(32) + ':cryptochat.invalid';
+  const unknown = await h.call('POST', '/crypto/keys/query', {
+    ...cs,
+    body: { body: { device_keys: { [nobody]: [], 'not a user': [] } } },
+  });
+  assert.deepEqual(unknown.body, { ...query.body, device_keys: { [nobody]: {} } });
   await h.call('PUT', '/crypto/sendToDevice/m.test/t1', {
     ...cs,
     body: { body: { messages: { [ada.userId]: { '*': { x: 1 } } } } },

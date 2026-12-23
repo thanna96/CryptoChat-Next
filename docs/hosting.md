@@ -26,7 +26,7 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 
 **Other people** can sign up with any address. To limit sign-up again, set `CRYPTOCHAT_REGISTRATION=allowlist` and list the addresses in `CRYPTOCHAT_SIGN_IN_ALLOWLIST` ([sign-up](#who-can-sign-up)).
 
-**Codes can land in spam.** A sender on a free mail domain such as gmail.com cannot pass that domain's own authentication through Brevo, and Brevo marks it as not recommended. A domain fixes that. It is the one thing here that costs money, usually about $10–15 a year, and needs the owner's approval. Verify it with [these records](#dns-for-mail) and change `CRYPTOCHAT_MAIL_FROM`.
+**Codes can land in spam.** Brevo marks a sender on a free mail domain such as gmail.com as not recommended and replaces it with an address at `brevosend.com` that keeps the part before the `@`. A domain gives the mail its own sender. It is the one thing here that costs money, usually about $10–15 a year, and needs the owner's approval. Verify it with [these records](#dns-for-mail) and change `CRYPTOCHAT_MAIL_FROM`.
 
 ## What free means here
 
@@ -123,7 +123,7 @@ Its security has not been independently reviewed.
 
 **Sign up** sends its own message, with the subject `Finish signing up for CryptoChat`. It carries the code and says what comes next: a username and a passphrase. The person's choice words the mail and nothing else. The service does not look the address up, so the mail says that an existing account is signed in instead, and either code works either way.
 
-Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Check the setting in Brevo: its default is not confirmed.
+Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Brevo recorded an opening of the first code sent through it, so open tracking was on there on 23 December 2026 and still has to be turned off.
 
 An address is one mailbox spelled one way, in plain ASCII. The local part is letters, digits and the usual punctuation in parts joined by single dots. The domain is labels of letters, digits and hyphens, and its last label starts with a letter. A quoted part, a comment, a list, an address literal, a number-like host and any character outside ASCII are refused, because the mail library would deliver each to a mailbox other than the one the service counted. A domain outside ASCII is entered in its `xn--` form. The limits on codes count each spelling. Spellings a mail provider treats as one mailbox, such as a `+tag`, are separate accounts with separate limits, and the limit on each client address still applies to them.
 
@@ -209,6 +209,8 @@ On 22 December 2026 UTC the owner approved the deployment and `82542d5` went liv
 - Real sign-in mail went out through Resend on port 2465 and its codes worked, for the owner and for one invented person at a Resend test address.
 - The two connected by username, compared emoji and exchanged messages in both directions, shown as read. The invented person's address was then taken off the allowlist.
 - A request with its own `cf-connecting-ip` was refused with 403 before it reached the service. One with its own `x-forwarded-for` counted against the same client in `rate_windows` as one without.
+
+On 23 December 2026 UTC `1258af1` went live with open sign-up and Brevo. One sign-in code requested for the owner's address left Render on port 2525, and Brevo's log showed it delivered. Sign-up by a new address was not tested.
 
 These are checks of one deployment, not a security review.
 

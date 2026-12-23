@@ -1,6 +1,6 @@
 # Privacy controls in the local build
 
-What sign-out, history erasure, account deletion, blocking and reporting remove in the [local build](architecture.md#local-build), what stays and why. It covers [#14](https://github.com/thanna96/CryptoChat-Next/issues/14), [#25](https://github.com/thanna96/CryptoChat-Next/issues/25) and [#26](https://github.com/thanna96/CryptoChat-Next/issues/26) for the web client on one machine. Physical iPhones are out of scope. The build's security stays unproven until the [M1 review](m1-review.md) says otherwise.
+What sign-out, history erasure, account deletion, blocking and reporting remove in the [local build](architecture.md#local-build), what stays and why. It covers [#14](https://github.com/thanna96/CryptoChat-Next/issues/14), [#25](https://github.com/thanna96/CryptoChat-Next/issues/25) and [#26](https://github.com/thanna96/CryptoChat-Next/issues/26) for the web client on one machine. Physical iPhones are out of scope. The build's security is unproven, and the [M1 review](m1-review.md) says what was tested.
 
 ## Data inventory
 
@@ -37,7 +37,7 @@ The records the web client keeps in a browser profile are encrypted under a pass
 - **What can stay for a while.** Records that were deleted or replaced since the last move stay in the files until the next one. For messages that is up to a minute while the app is open. For the crypto SDK's older key state it is the next page load, which a lock also causes. After the tab is closed, both wait until CryptoChat is opened in that browser again. If the browser has no room for the copy, the move is skipped. This relies on how the browsers behave today, and a [test](#checks) reads their files to check it. It says nothing about the disk below them or its backups. Use disk encryption, and a passphrase nobody else knows.
 - **Records from earlier builds** were readable. The next start removes them and signs that browser out, because the SDK cannot encrypt a store it created in clear.
 
-No independent review has checked this. The [M1 review](m1-review.md) still governs what may be claimed.
+No outside review has checked this. The [M1 review](m1-review.md) governs what may be claimed.
 
 What it does not cover:
 

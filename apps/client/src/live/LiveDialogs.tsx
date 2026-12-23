@@ -499,7 +499,12 @@ function Check({
               {v ? 'Start again' : 'Start verification'}
             </Button>
           ) : (
-            <Button onPress={close}>Done</Button>
+            <>
+              <Button onPress={close}>Done</Button>
+              <Button quiet onPress={start} label={`Start verification with ${who}`}>
+                Compare again
+              </Button>
+            </>
           )}
         </>
       )}
@@ -522,7 +527,14 @@ function Check({
           </Button>
         </>
       )}
-      {v?.state === 'ready' && <Text style={styles.copy}>Preparing the comparison…</Text>}
+      {v?.state === 'ready' && (
+        <>
+          <Text style={styles.copy}>Preparing the comparison…</Text>
+          <Button quiet onPress={() => act(() => v.cancel())}>
+            Cancel verification
+          </Button>
+        </>
+      )}
       {(v?.state === 'comparing' || v?.state === 'waiting') && (
         <>
           <View style={styles.codeBox} accessibilityLabel="Emoji to compare" accessible>
@@ -544,9 +556,14 @@ function Check({
               </Button>
             </>
           ) : (
-            <Text accessibilityLiveRegion="polite" style={styles.copy}>
-              Waiting for {who} to confirm…
-            </Text>
+            <>
+              <Text accessibilityLiveRegion="polite" style={styles.copy}>
+                Waiting for {who} to confirm…
+              </Text>
+              <Button quiet onPress={() => act(() => v.cancel())}>
+                Cancel verification
+              </Button>
+            </>
           )}
         </>
       )}

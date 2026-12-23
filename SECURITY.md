@@ -1,6 +1,6 @@
 # Security and privacy
 
-**Use invented messages, contacts and credentials only.** The M0 demo is for synthetic data. A hosted test service is open to anyone with an email address. No independent assessment has confirmed its encryption or any other security property. The planned [assessment](docs/assessment.md) is not under way.
+**Use invented messages, contacts and credentials only.** The M0 demo is for synthetic data. A hosted test service is open to anyone with an email address. No independent assessment has confirmed its encryption or any other security property. None [is planned](docs/decisions.md#go-decision-and-no-outside-assessment--23-december-2026-utc).
 
 ## Report a suspected vulnerability privately
 

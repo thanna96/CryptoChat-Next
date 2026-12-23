@@ -95,6 +95,9 @@ export function connect(where: DatabaseTarget | string, options: ConnectOptions 
   // The pool discards it and opens a new one for the next request.
   const log = options.log ?? ((line: string) => console.error(line));
   pool.on('error', (error) => log('Database connection lost: ' + error.message));
+  // The pool listens only to idle connections. One that drops while in use fails its query, which
+  // the caller handles, and also reports the loss here. Without a listener that ends the process.
+  pool.on('connect', (client) => client.on('error', () => undefined));
   return pool;
 }
 

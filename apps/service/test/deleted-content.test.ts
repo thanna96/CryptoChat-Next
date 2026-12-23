@@ -3,11 +3,13 @@
 // earlier moment. Also that a commit is never acknowledged before it is durable.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { connect as dial, createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import pg from 'pg';
+import { connect, transaction } from '../src/db.ts';
 import { rewriteLockMs, rewritePurged, rewriteSeconds, sweep } from '../src/messages.ts';
 import { startService } from '../src/service.ts';
 import { fromEnrollment, uuid7 } from './harness.ts';
@@ -167,6 +169,48 @@ test('a rewrite that cannot get its lock gives up quickly and is tried again', a
   assert.equal(context.purged.pending, false);
   const { rows } = await context.db.query('show lock_timeout');
   assert.equal((rows[0] as any).lock_timeout, '0', 'no request inherits the short timeout');
+});
+
+test('a database connection cut while in use fails its work and not the process', async (t) => {
+  const s = await stack(t);
+  // A socket in between, whose connections can be cut without a word, as a dying host cuts them.
+  const directory = mkdtempSync('/tmp/cryptochat-test-');
+  const open = new Set<Socket>();
+  const name = '.s.PGSQL.5432';
+  const between = createServer((near) => {
+    const far = dial(join(s.cluster.socket, name));
+    open.add(near);
+    for (const socket of [near, far]) socket.on('error', () => undefined);
+    near.pipe(far).pipe(near);
+  });
+  await new Promise<void>((ready) => between.listen(join(directory, name), ready));
+  const { database, user } = s.cluster;
+  const db = connect({ socket: directory, database, user }, { log: () => undefined });
+  const other = new pg.Client({ host: s.cluster.socket, database, user, port: 5432 });
+  await other.connect();
+  try {
+    await other.query('begin');
+    await other.query('lock table messages in access exclusive mode');
+    const purged = { pending: true, rewrittenAt: 0 };
+    const works = [
+      () => rewritePurged({ ...s.service.context, db, purged }),
+      () => transaction(db, (tx) => tx.query('select count(*) from messages')),
+    ];
+    for (const work of works) {
+      const failed = assert.rejects(work(), /Connection terminated/);
+      await new Promise((done) => setTimeout(done, 200));
+      for (const socket of open) socket.destroy();
+      open.clear();
+      await failed;
+    }
+    assert.equal(purged.pending, true, 'the next sweep rewrites');
+    assert.equal((await db.query('select 1')).rowCount, 1, 'the pool opens a new connection');
+  } finally {
+    await other.end();
+    await db.end();
+    between.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('the sync log forgets a message together with its record', async (t) => {

@@ -123,6 +123,8 @@ window.harness = {
         userId,
         deviceId,
         storeName,
+        // The app derives this from the person's passphrase. The check uses a fixed one.
+        storeKey: new Uint8Array(32).fill(7),
         send,
         checkState: async (generation) => {
           state.generation = generation;

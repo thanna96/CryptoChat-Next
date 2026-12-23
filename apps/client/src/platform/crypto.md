@@ -1,6 +1,6 @@
 # Web crypto adapter
 
-`crypto.web.ts` implements [`CryptoPort`](../live/crypto-port.ts) with `@matrix-org/matrix-sdk-crypto-wasm@18.9.2`. It uses only the SDK's public API, and the SDK makes every trust and decryption decision. Outside the live build (`EXPO_PUBLIC_CRYPTOCHAT_MODE=live`) it rejects with `CryptoUnavailable` and never fetches the SDK. Its security properties stay unproven until the [M1 review](../../../../docs/m1-review.md) says otherwise.
+`crypto.web.ts` implements [`CryptoPort`](../live/crypto-port.ts) with `@matrix-org/matrix-sdk-crypto-wasm@19.3.1`. It uses only the SDK's public API, and the SDK makes every trust and decryption decision. Outside the live build (`EXPO_PUBLIC_CRYPTOCHAT_MODE=live`) it rejects with `CryptoUnavailable` and never fetches the SDK. Its security properties stay unproven until the [M1 review](../../../../docs/m1-review.md) says otherwise.
 
 ## Loading
 

@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const name = '@matrix-org/matrix-sdk-crypto-wasm';
-const version = '18.9.2';
+const version = '19.3.1';
 const client = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Under a `dist` folder so the repository's existing lint and format ignores skip the copy.
 export const vendorDir = join(client, 'public', 'vendor', 'dist', 'matrix-sdk-crypto-wasm');
@@ -32,9 +32,9 @@ export const pinned = {
   'index.mjs': '3fd47497d3cd98e9084474cc200917b0b3192376b80fef1f9338e4b194c17599',
   LICENSE: '0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594',
   'pkg/matrix_sdk_crypto_wasm_bg.js':
-    '551dc602f91b6a82a8fb5a4c89443b3842ea5bf5db21a06a8fe29e4f7765e446',
+    'e69914a982f0b777ec0c086384b70b46ae8a04591208058b728d99b05099204e',
   'pkg/matrix_sdk_crypto_wasm_bg.wasm':
-    'c6b8137965f1159333cafb2aff0f09983cf69098bdb0b61d4aaa54cea0915c0a',
+    'b88c2f3fdc9476afa004735c06119075cced1a45f8d8ca7f64af3ee00b2db2c5',
   'loader.mjs': createHash('sha256').update(loader).digest('hex'),
 };
 

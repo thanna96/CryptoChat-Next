@@ -5,7 +5,7 @@ import {
   declineHoldSeconds,
   newId,
   roomId,
-  write,
+  writeAs,
   type Context,
   type Writer,
 } from './context.ts';
@@ -163,7 +163,7 @@ export async function request(context: Context, caller: Caller, body: unknown) {
   await context.limiter.take('request', caller.accountId);
   // The answer tells whether the username exists, so it counts as a lookup too.
   await context.limiter.take('lookup', caller.accountId);
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx, now } = writer;
     const peer = await tx.query<{ id: string }>('select id from accounts where username = $1', [
       name,
@@ -225,7 +225,7 @@ export async function act(
   action: Action,
 ) {
   const id = uuid(conversationId, 'conversation');
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx } = writer;
     const { row, contact } = await one(tx, caller.accountId, id, true);
     const side = row.low === caller.accountId ? 'low' : 'high';
@@ -301,6 +301,7 @@ async function stopQueued(writer: Writer, conversationId: string, blocker: strin
      returning id, sender_account`,
     [conversationId],
   );
+  if (rows.length) writer.purged();
   for (const message of rows) {
     if (message.sender_account === blocker) await writer.change(blocker, 'message', message.id);
   }
@@ -317,7 +318,7 @@ export async function verified(
   if (typeof peerGeneration !== 'number' || !Number.isSafeInteger(peerGeneration)) {
     throw fail('invalid_request', 'Expected peerGeneration.');
   }
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx } = writer;
     const { row, contact } = await one(tx, caller.accountId, id, true);
     if (row.status !== 'accepted') throw fail('conflict', 'Accept the contact first.');
@@ -358,7 +359,7 @@ export async function report(
   if (typeof reason !== 'string' || !reasons.has(reason as ReportReason)) {
     throw fail('invalid_request', 'Expected a report reason.');
   }
-  await write(context, async ({ tx, now }) => {
+  await writeAs(context, caller, async ({ tx, now }) => {
     const { row } = await one(tx, caller.accountId, id, true);
     const side = row.low === caller.accountId ? 'low' : 'high';
     const last = side === 'low' ? row.low_reported_at : row.high_reported_at;

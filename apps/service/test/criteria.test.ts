@@ -433,11 +433,11 @@ test('an interrupted sign-in resumes safely and never displaces an installation 
   assert.equal(repeat.status, 201);
   assert.equal(repeat.body.installation.installationId, first.body.installation.installationId);
   assert.equal(repeat.body.replaced, false);
-  // A retry under a new request ID does not quietly replace the installation it just made.
+  // The grant is spent: under a new request ID it neither replaces that installation nor asks to.
   const other = await h.call('POST', '/installations', {
     body: { grant: fresh.grant, requestId: crypto.randomUUID(), kind: 'browser' },
   });
-  assert.equal(other.body.error.code, 'installation_active');
+  assert.equal(other.body.error.code, 'grant_expired');
   for (const session of [first.body.session, repeat.body.session]) {
     assert.equal((await h.call('GET', '/me', { session })).status, 200);
   }

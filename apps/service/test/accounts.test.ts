@@ -134,7 +134,7 @@ test('replacement lifecycle: explicit, stale, idempotent and one winner in a rac
   const winners = race.filter((r) => r.status === 201);
   assert.equal(winners.length, 1, JSON.stringify(race.map((r) => r.body)));
   const loser = race.find((r) => r.status !== 201)!;
-  assert.equal(loser.body.error.code, 'replacement_stale');
+  assert.equal(loser.body.error.code, 'grant_expired', 'the winner spent the grant');
   const web = fromEnrollment('ada', ada.email, winners[0]!.body);
   assert.equal(web.generation, 2);
   assert.equal(winners[0]!.body.replaced, true);

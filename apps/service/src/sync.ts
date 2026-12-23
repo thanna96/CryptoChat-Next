@@ -1,7 +1,7 @@
 import { limits, type Envelope, type SyncResponse } from '@cryptochat/contracts/live';
 import { me, type Caller } from './accounts.ts';
 import { list, publicContact } from './contacts.ts';
-import { write, type Context } from './context.ts';
+import { requireActive, write, type Context } from './context.ts';
 import { lockReader, transaction } from './db.ts';
 import { fail } from './http.ts';
 import { clearDue, updateFor, type MessageRow } from './messages.ts';
@@ -11,16 +11,6 @@ function parseCursor(value: string | null) {
   if (value === null || value === '') return null;
   if (!/^\d{1,15}$/.test(value)) throw fail('invalid_request', 'Expected a cursor from sync.');
   return Number(value);
-}
-
-async function assertActive(context: Context, caller: Caller) {
-  const { rows } = await context.db.query<{ status: string }>(
-    'select status from installations where id = $1',
-    [caller.installationId],
-  );
-  if (rows[0]?.status !== 'active') {
-    throw fail('installation_retired', 'This installation was replaced or signed out.');
-  }
 }
 
 async function pending(context: Context, caller: Caller, since: number) {
@@ -58,7 +48,7 @@ export async function sync(
         wakeNow = wake;
         context.waiters.on(caller.accountId, wake);
         try {
-          await assertActive(context, caller);
+          await requireActive(context.db, caller);
           if (await pending(context, caller, since)) break;
           const left = until - Date.now();
           if (left <= 0 || signal.aborted || cut) break;
@@ -82,9 +72,11 @@ export async function sync(
     }
     await write(context, clearDue);
   }
-  await assertActive(context, caller);
+  await requireActive(context.db, caller);
   return build(context, caller, since);
 }
+
+const enrolledAt = '(select enrolled_at from installations where id = $2)';
 
 async function build(context: Context, caller: Caller, since: number | null) {
   return transaction(context.db, async (tx) => {
@@ -94,13 +86,7 @@ async function build(context: Context, caller: Caller, since: number | null) {
       'select last_value, is_called from change_seq',
     );
     const next = last.rows[0]!.is_called ? last.rows[0]!.last_value : 0;
-    const status = await tx.query<{ status: string }>(
-      'select status from installations where id = $1',
-      [caller.installationId],
-    );
-    if (status.rows[0]?.status !== 'active') {
-      throw fail('installation_retired', 'This installation was replaced or signed out.');
-    }
+    await requireActive(tx, caller);
 
     const changes =
       since === null
@@ -168,13 +154,15 @@ async function build(context: Context, caller: Caller, since: number | null) {
     const updated =
       since === null
         ? await tx.query<MessageRow>(
-            `select * from messages where sender_account = $1
+            // What the account sent before this installation was set up belongs to the earlier one.
+            `select * from messages where (sender_account = $1 and accepted_at >= ${enrolledAt})
                or (recipient_installation = $2 and fetched_at is not null)`,
             [caller.accountId, caller.installationId],
           )
         : await tx.query<MessageRow>(
             `select * from messages where id = any($3::uuid[])
-               and (sender_account = $1 or recipient_installation = $2)`,
+               and ((sender_account = $1 and accepted_at >= ${enrolledAt})
+                 or recipient_installation = $2)`,
             [
               caller.accountId,
               caller.installationId,
@@ -196,7 +184,7 @@ async function build(context: Context, caller: Caller, since: number | null) {
       updates: updated.rows.map((row) => updateFor(row, caller.accountId)),
     };
     if (since === null || changes.some((c) => c.kind === 'me')) {
-      response.me = await me(context, caller);
+      response.me = await me(context, caller, tx);
     }
     return response;
   });

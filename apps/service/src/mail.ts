@@ -50,7 +50,7 @@ export const mailSubjects = {
  * image and nothing about the reader's contacts or activity. A sign-up message also says what
  * comes next. It cannot say whether the address already has an account, so it covers both.
  */
-export function mailText(code: string, purpose: CodePurpose) {
+export function mailText(code: string, purpose: CodePurpose, backup?: string) {
   // Short ASCII lines, so the message goes out as plain 7-bit text without any encoding.
   const lifetime = `It works once, for ${limits.codeSeconds / 60} minutes.`;
   const opening =
@@ -71,6 +71,18 @@ export function mailText(code: string, purpose: CodePurpose) {
       : [`Your CryptoChat sign-in code is ${code}`, '', lifetime];
   return [
     ...opening,
+    ...(backup
+      ? [
+          ...(purpose === 'sign-up' ? [] : ['']),
+          'Many codes were requested or guessed for this address.',
+          'If codes stop arriving or working, enter this backup code:',
+          '',
+          backup,
+          '',
+          `It works once, for ${limits.backupCodeSeconds / 3600} hours, unless you sign in first.`,
+          '',
+        ]
+      : []),
     'If you did not ask for it, ignore this message.',
     '',
     'CryptoChat is a test build.',
@@ -124,7 +136,7 @@ export function smtpMailer(options: SmtpOptions, log: (line: string) => void): M
           // As one mailbox, never as a list for the library to split.
           to: { name: '', address: message.to },
           subject: mailSubjects[message.purpose],
-          text: mailText(message.code, message.purpose),
+          text: mailText(message.code, message.purpose, message.backup),
           headers: { 'Auto-Submitted': 'auto-generated' },
           disableFileAccess: true,
           disableUrlAccess: true,
@@ -171,7 +183,7 @@ export function mailPage(messages: MailMessage[]) {
     .map(
       (m) =>
         `<tr><td>${escape(new Date(m.at * 1000).toISOString().replace('T', ' ').slice(0, 19))}</td>` +
-        `<td>${escape(m.to)}</td><td>${m.purpose === 'sign-up' ? 'Sign up' : 'Sign in'}</td><td class="code">${escape(m.code)}</td></tr>`,
+        `<td>${escape(m.to)}</td><td>${m.purpose === 'sign-up' ? 'Sign up' : 'Sign in'}</td><td><span class="code">${escape(m.code)}</span>${m.backup ? `<br>Backup code ${escape(m.backup)}` : ''}</td></tr>`,
     )
     .join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">

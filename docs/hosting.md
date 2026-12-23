@@ -34,8 +34,8 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 - **Lock it or close the tab when you are done.** Neon allows 100 compute hours a month for each project, which is about 400 hours awake at its smallest size ([plans](https://neon.com/docs/introduction/plans)). Being awake all month needs about 720, and the database would then stop until the next month.
 - **Expired messages can stay stored while the app sleeps.** The sweep that clears them runs only while the app is awake. An expired message is never served, because every read checks its deadline first. Its ciphertext stays in the database until the next visit, so the seven-day limit holds for reading but not for storage.
 - **Six hours of recovery.** Neon keeps up to six hours of history, and there is no other backup. After a longer unnoticed failure, treat the data as lost. That also means deleted data leaves the history sooner than on a paid plan.
-- **Brevo keeps its own record of each message**, with the address and possibly the code. How long is not yet confirmed. A code is useless after ten minutes or one use.
-- **Anyone can use up the day's mail.** Brevo's free plan sends 300 messages a day. The [limits](../apps/service/README.md#public-entry-points) count each address and each client, not the whole service, so many clients together could reach it. Codes then stop for everyone until the next day.
+- **Brevo keeps its own record of each message**, with the address and possibly the code. How long is not yet confirmed. A code is useless after ten minutes or one use, and a backup code after a day or the next sign-in.
+- **Anyone can use up the day's mail.** Brevo's free plan sends 300 messages a day. The [limits](../apps/service/README.md#public-entry-points) count each address and each client, not the whole service. One client can ask for at most 60 codes a day, so it takes several networks together to reach the 300. Codes then stop for everyone until the next day.
 
 ## Shape
 
@@ -96,7 +96,7 @@ Rate limits per client use the address the proxy reports, never one the client w
 | Fly.io                    | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=fly-client-ip`    | [Fly.io request headers](https://docs.fly.io/networking/request-headers/)                                                                                                                                                                                                                   |
 | Render                    | `CRYPTOCHAT_PROXY_HOPS=1`, `CRYPTOCHAT_CLIENT_IP_HEADER=cf-connecting-ip` | Render does not document it. Community reports say `X-Forwarded-For` keeps entries the client wrote. Cloudflare [sets this header itself](https://developers.cloudflare.com/fundamentals/reference/http-headers/). On the [first deployment](#first-deployment) a forged value was refused. |
 
-Check this on the first deployment, because a wrong setting either merges every client into one address or lets a client choose its own. The per-address code limits (5 per 10 minutes, 20 per day) do not depend on it.
+Check this on the first deployment, because a wrong setting either merges every client into one address or lets a client choose its own. The per-address code limits (5 per 10 minutes, 20 per day) do not depend on it. They cannot lock the owner of an address out, because the mail that reaches them has a [backup code](../apps/service/README.md#public-entry-points).
 
 ## Database
 
@@ -121,7 +121,7 @@ CryptoChat is a test build.
 Its security has not been independently reviewed.
 ```
 
-**Sign up** sends its own message, with the subject `Finish signing up for CryptoChat`. It carries the code and says what comes next: a username and a passphrase. The person's choice words the mail and nothing else. The service does not look the address up, so the mail says that an existing account is signed in instead, and either code works either way.
+**Sign up** sends its own message, with the subject `Finish signing up for CryptoChat`. It carries the code and says what comes next: a username and a passphrase. When an address has used up its codes, or one was guessed out, either message also has a backup code that works once within 24 hours. The person's choice words the mail and nothing else. The service does not look the address up, so the mail says that an existing account is signed in instead, and either code works either way.
 
 Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Brevo recorded an opening of the first code sent through it, so open tracking was on there on 23 December 2026 and still has to be turned off.
 

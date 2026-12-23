@@ -85,6 +85,13 @@ const sameText = (a: string, b: string) => {
 
 const codeLock = 7_262_002;
 
+/** Twenty random digits. Too many to guess, so attempts are limited by client only. */
+const newBackupCode = () =>
+  Array.from({ length: 5 }, () => String(randomInt(0, 10_000)).padStart(4, '0')).join(' ');
+
+const backupHash = (secret: Buffer, emailHash: string, code: string) =>
+  keyed(secret, 'backup:' + emailHash + ':' + code.replaceAll(' ', ''));
+
 export async function requestCode(context: Context, body: unknown, client: string) {
   const { email: address, purpose = 'sign-in' } = object(body);
   const email = normalizeEmail(address);
@@ -97,6 +104,7 @@ export async function requestCode(context: Context, body: unknown, client: strin
   // The client limit comes first so that a flood of invented addresses from one client stops
   // before it creates a window for each address.
   await context.limiter.take('codeClient', client);
+  await context.limiter.take('codeClientDay', client);
   // An address that may not sign in goes through every step below, limits included, with a code
   // nobody holds, and nothing is sent. The answer and the work are the same as for any address.
   const allowed = mayReceiveCode(context.signIn, email);
@@ -104,10 +112,11 @@ export async function requestCode(context: Context, body: unknown, client: strin
   const keepSeconds = Math.max(86_400, perAddress.seconds, codeDay.seconds);
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const now = context.clock.now();
-  await write(context, async ({ tx }) => {
+  const backup = await write(context, async ({ tx }) => {
     // Serializes requests for one address so two at once cannot both pass the count.
     await tx.query('select pg_advisory_xact_lock($1, hashtext($2))', [codeLock, emailHash]);
     // Issued codes are the record, so these limits hold across restarts and expire with the rows.
+    let last = false;
     for (const rule of [perAddress, codeDay]) {
       const recent = await tx.query<{ created_at: number }>(
         `select created_at from sign_in_codes where email_hash = $1 and created_at > $2
@@ -117,6 +126,24 @@ export async function requestCode(context: Context, body: unknown, client: strin
       if (recent.rows.length >= rule.count) {
         throw rateLimited(recent.rows[rule.count - 1]!.created_at + rule.seconds - now);
       }
+      last ||= recent.rows.length + 1 === rule.count;
+    }
+    // Anyone can ask for an address's codes and guess them until none is left. The mail that goes
+    // out then also has a code that others can neither use up nor replace.
+    const guessed = await tx.query(
+      'select 1 from sign_in_codes where email_hash = $1 and created_at > $2 and attempts >= $3 limit 1',
+      [emailHash, now - codeDay.seconds, maxCodeAttempts],
+    );
+    const spare = last || guessed.rowCount ? newBackupCode() : null;
+    if (spare) {
+      await tx.query(
+        'insert into backup_codes (code_hash, email_hash, expires_at) values ($1, $2, $3)',
+        [
+          backupHash(context.secret, emailHash, allowed ? spare : token()),
+          emailHash,
+          now + limits.backupCodeSeconds,
+        ],
+      );
     }
     // A new code replaces every earlier one for the address.
     await tx.query('update sign_in_codes set used = true where email_hash = $1 and not used', [
@@ -132,10 +159,14 @@ export async function requestCode(context: Context, body: unknown, client: strin
       ],
     );
     await tx.query('delete from sign_in_codes where created_at < $1', [now - keepSeconds]);
+    await tx.query('delete from backup_codes where expires_at <= $1', [now]);
+    return spare;
   });
   // The same answer whether or not an account exists. Codes never reach the log. Delivery happens
   // after the answer, so a slow or failing mail server changes neither the answer nor its timing.
-  if (allowed) context.mailer?.post({ to: email, code, at: now, purpose });
+  if (allowed) {
+    context.mailer?.post({ to: email, code, at: now, purpose, ...(backup && { backup }) });
+  }
   return {};
 }
 
@@ -161,11 +192,18 @@ export async function verifyCode(
 ): Promise<SignInGrant> {
   const input = object(body);
   const email = normalizeEmail(input.email);
-  const code = typeof input.code === 'string' ? input.code.trim() : '';
+  const code = typeof input.code === 'string' ? input.code.replace(/\s/g, '') : '';
   const emailHash = keyed(context.secret, 'email:' + email);
   await context.limiter.take('verifyClient', client);
-  await context.limiter.take('verify', emailHash);
-  const outcome = await write(context, async ({ tx, now }) => {
+  /** The code itself, so a wrong or repeated one changes nothing. */
+  const usesBackup = async (tx: Tx, now: number) => {
+    const used = await tx.query(
+      'delete from backup_codes where code_hash = $1 and expires_at > $2 returning 1',
+      [backupHash(context.secret, emailHash, code), now],
+    );
+    return used.rowCount === 1 && mayReceiveCode(context.signIn, email);
+  };
+  const usesCode = async (tx: Tx, now: number) => {
     const { rows } = await tx.query<{
       id: number;
       code_hash: string;
@@ -177,7 +215,7 @@ export async function verifyCode(
       [emailHash, now],
     );
     const row = rows[0];
-    if (!row) return null;
+    if (!row) return false;
     // A code issued while the address was allowed stops working once it is not.
     const matches =
       mayReceiveCode(context.signIn, email) &&
@@ -188,9 +226,14 @@ export async function verifyCode(
         'update sign_in_codes set attempts = attempts + 1, used = attempts + 1 >= $2 where id = $1',
         [row.id, maxCodeAttempts],
       );
-      return null;
     }
-    await tx.query('update sign_in_codes set used = true where id = $1', [row.id]);
+    return matches;
+  };
+  const outcome = await write(context, async ({ tx, now }) => {
+    if (!(await (/^\d{20}$/.test(code) ? usesBackup : usesCode)(tx, now))) return null;
+    // Whoever reads the mailbox is here, so every other code ends and the count starts again.
+    await tx.query('delete from sign_in_codes where email_hash = $1', [emailHash]);
+    await tx.query('delete from backup_codes where email_hash = $1', [emailHash]);
     // The account row holds the address. It has no username until the person picks one.
     await tx.query(
       `insert into accounts (id, email, email_hash, created_at) values ($1, $2, $3, $4)
@@ -676,9 +719,8 @@ export async function deleteAccount(context: Context, caller: Caller) {
       [caller.accountId],
     );
     await tx.query('delete from to_device where event ->> $1 = $2', ['sender', caller.userId]);
-    await tx.query('delete from sign_in_codes where email_hash = $1', [
-      account.rows[0]?.email_hash,
-    ]);
+    for (const table of ['sign_in_codes', 'backup_codes'])
+      await tx.query(`delete from ${table} where email_hash = $1`, [account.rows[0]?.email_hash]);
     await tx.query('delete from reports where reported_account = $1', [caller.accountId]);
     // No sync log keeps a reference to the deleted conversations or messages.
     await tx.query(

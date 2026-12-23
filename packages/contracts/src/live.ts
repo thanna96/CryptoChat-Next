@@ -16,6 +16,8 @@ export const limits = {
   ciphertextBytes: 65_536,
   /** A sign-in code and the grant it yields stay valid for this long. */
   codeSeconds: 600,
+  /** A backup code outlasts the day in which an address's codes can be used up. */
+  backupCodeSeconds: 86_400,
   /** Unread lifetime from service acceptance. */
   unreadSeconds: 7 * 24 * 3600,
   /** Lifetime after the earliest valid read. No copy outlives 14 days after acceptance. */
@@ -99,7 +101,10 @@ export type CodePurpose = 'sign-in' | 'sign-up';
  */
 export type CodeRequest = { email: string; purpose?: CodePurpose };
 
-/** `POST /auth/verify` → 200 `SignInGrant`. The code is single use. */
+/**
+ * `POST /auth/verify` → 200 `SignInGrant`. The code is single use. It is the six-digit one, or the
+ * 20-digit backup code that is mailed once an address has used up its codes. Spaces are ignored.
+ */
 export type VerifyRequest = { email: string; code: string };
 
 /**

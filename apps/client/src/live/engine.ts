@@ -630,6 +630,8 @@ export class LiveEngine {
         // Without an answer the SDK never got these events, and the service drops them once the
         // cursor passes. Keep the cursor and take the same response again.
         if (error instanceof ApiFailure && error.transient) throw error;
+        // A store that proved older than its records must not look ready until the next message.
+        if (await this.failed(error)) return;
         // The SDK reports its own failures. Envelopes it cannot decrypt show a placeholder.
       }
     }
@@ -803,8 +805,23 @@ export class LiveEngine {
     await this.decryptInto(base, envelope.ciphertext);
   }
 
-  /** Decrypts into the local copy. A missing room key keeps the ciphertext for a later sync. */
+  /**
+   * Decrypts into the local copy. The ciphertext is kept for later while the sender's keys are
+   * missing or the contact has to be verified again.
+   */
   private async decryptInto(message: LocalMessage, ciphertext: unknown) {
+    const key = 'decrypt:' + message.id;
+    // A message key works once, so a second attempt at the same time would only lose the text.
+    if (this.inflight.has(key)) return;
+    this.inflight.add(key);
+    try {
+      await this.decryptOnce(message, ciphertext);
+    } finally {
+      this.inflight.delete(key);
+    }
+  }
+
+  private async decryptOnce(message: LocalMessage, ciphertext: unknown) {
     const session = this.session;
     const contact = this.contactFor(message.conversationId);
     if (!session || !contact || message.acceptedAt === undefined) return;
@@ -828,7 +845,7 @@ export class LiveEngine {
       const code = (error as { code?: string } | null)?.code;
       // A second ciphertext for the same key material is never shown or stored.
       if (code === 'replayed') return;
-      if (code === 'missing_key') awaitingKey = ciphertext;
+      if (code === 'missing_key' || code === 'not_verified') awaitingKey = ciphertext;
     }
     await this.putMessage({ ...message, text, awaitingKey });
     if (text !== null) {
@@ -838,8 +855,9 @@ export class LiveEngine {
   }
 
   private async retryAwaitingKeys() {
-    for (const message of Object.values(this.state.messages)) {
-      if (message.from === 'contact' && message.awaitingKey !== undefined)
+    for (const id of Object.keys(this.state.messages)) {
+      const message = this.state.messages[id];
+      if (message?.from === 'contact' && message.awaitingKey !== undefined)
         await this.decryptInto(message, message.awaitingKey);
     }
   }
@@ -1439,6 +1457,9 @@ export class LiveEngine {
       if (!this.state.pinConflicts[contact.conversationId]) delete held[contact.conversationId];
       this.set({ held });
       await this.setContacts(mergeContacts(this.state.contacts, [updated], false));
+      // What arrived while this contact was not trusted can be read now.
+      await this.retryAwaitingKeys();
+      this.set({});
     } catch (error) {
       if (await this.failed(error)) return;
       if (error instanceof ApiFailure && !error.transient) {

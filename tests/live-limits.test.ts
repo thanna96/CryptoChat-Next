@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { limits, type Envelope } from '../packages/contracts/src/live.ts';
 import { createApi } from '../apps/client/src/live/api.ts';
+import { CryptoRefused } from '../apps/client/src/live/crypto-port.ts';
 import { closeWaitMs, LiveEngine, type Account } from '../apps/client/src/live/engine.ts';
 import {
   clockBehindText,
@@ -306,6 +307,44 @@ test('crypto events lost to a dropped connection are asked for again', async () 
   const syncs = http.calls.filter((c) => c.path.startsWith('/sync')).map((c) => c.path);
   assert.deepEqual(syncs.slice(0, 2), ['/sync', '/sync'], 'the cursor waited');
   live.stop();
+});
+
+test('a message from a contact to verify again waits, then is read once', async () => {
+  const { live, port, http } = await engine(() => undefined);
+  port.decryptErrors.push(new CryptoRefused('not_verified', 'Verify this contact.'));
+  await live.applySync(syncResponse({ serverTime: t0, messages: [envelope()] }), false);
+  assert.deepEqual(texts(live), [], 'not shown as unreadable');
+  assert.ok(live.getState().messages[id]?.awaitingKey, 'the ciphertext is kept');
+  assert.ok(!http.calls.some((call) => call.path.endsWith('/delivered')));
+
+  // Two syncs at once must not decrypt twice: a message key works once.
+  let decrypts = 0;
+  const decrypt = port.session!.decrypt;
+  port.session!.decrypt = async (item) => {
+    decrypts += 1;
+    if (decrypts > 1) throw new CryptoRefused('undecryptable', 'The key is gone.');
+    await turn();
+    return decrypt(item);
+  };
+  const sync = () => live.applySync(syncResponse({ serverTime: t0 }), false);
+  await Promise.all([sync(), sync()]);
+  await turn();
+  assert.equal(decrypts, 1);
+  assert.deepEqual(texts(live), ['hello']);
+  assert.ok(http.calls.some((call) => call.path.endsWith('/delivered')));
+  live.stop();
+});
+
+test('a store found older while events are read signs this browser out at once', async () => {
+  const { live, port, http, kv } = await engine(() => undefined);
+  port.session!.receiveSync = async () => {
+    throw new CryptoRefused('rolled_back', 'The store is older than its records.');
+  };
+  await live.applySync(syncResponse({ serverTime: t0, messages: [envelope()] }), false);
+  await turn();
+  assert.ok(http.calls.some((call) => call.path === '/logout'));
+  assert.equal(await kv.get('account'), undefined);
+  assert.deepEqual(live.getState().messages, {});
 });
 
 test('a call without an answer ends by itself', async () => {

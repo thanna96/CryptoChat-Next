@@ -166,6 +166,23 @@ window.harness = {
           r.onblocked = () => reject(new Error('blocked'));
         }),
     ),
+  clearStore: (name, store) =>
+    guard(
+      () =>
+        new Promise((resolve, reject) => {
+          const open = indexedDB.open(name);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction(store, 'readwrite');
+            tx.objectStore(store).clear();
+            tx.onabort = () => reject(tx.error);
+            tx.oncomplete = () => {
+              open.result.close();
+              resolve(true);
+            };
+          };
+        }),
+    ),
   sync: () =>
     guard(async () => {
       const crypto = await post('/__relay/sync', me);

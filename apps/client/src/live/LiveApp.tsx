@@ -205,6 +205,15 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
     (compact ? undefined : view.conversations[0]);
   const contact = state.contacts.find((c) => c.conversationId === current?.id) ?? null;
   const threadShown = !!current && (!compact || !!selected);
+  // A chat that is not verified yet asks for this in its own place. An open one has to say so here.
+  const asking = state.contacts.find((c) => {
+    const verification = state.verifications[c.cryptoUserId];
+    return (
+      verification?.incoming &&
+      verification.state === 'requested' &&
+      view.conversations.some((thread) => thread.id === c.conversationId && thread.checked)
+    );
+  });
   const viewing = threadShown && !sheet ? current!.id : null;
 
   useEffect(() => {
@@ -270,6 +279,25 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
               <Text role="alert" style={styles.statusText}>
                 {state.alert}
               </Text>
+            </View>
+          )}
+          {asking && (
+            <View style={[shared.row, styles.offline]}>
+              <Text accessibilityLiveRegion="polite" style={styles.statusText}>
+                @{asking.username} asks to verify each other again. Your messages may wait until you
+                do.
+              </Text>
+              <Button
+                small
+                label={`Accept verification from @${asking.username}`}
+                onPress={() => {
+                  open(asking.conversationId);
+                  show('check');
+                  void state.verifications[asking.cryptoUserId]?.accept();
+                }}
+              >
+                Verify again
+              </Button>
             </View>
           )}
           {state.crypto === 'unavailable' && (

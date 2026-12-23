@@ -24,7 +24,7 @@ A sign-in elsewhere must never silently displace the current installation. For t
 
 A queued send retries automatically for up to 24 hours, then requires confirmation. Service acceptance starts a seven-day unread window. The earliest valid read in the recipient’s active conversation gives everyone seven days from that read. No message outlives 14 days after acceptance. Delayed offline reads reconcile on reconnect. If a late read happens just before the unread cutoff, the reading device keeps the remainder of its seven days even if another copy expired. No deleted copy comes back.
 
-Read indicators start on. An account-wide switch hides them without changing the lifetime. Someone observing expiry may still infer approximate reading time.
+Read indicators start on. An account-wide switch hides them without changing the lifetime. The other person's app still receives the new deadline, which gives away the exact time of the first read.
 
 The service accepts a queued message until 24 hours 5 minutes after its original attempt. A retry inside the 24 hours is then never refused for arriving late, at up to five minutes of clock skew either way. The owner chose this on 16 December 2026 UTC over stopping client retries ten minutes early. The [comparison](../proofs/postgres/expiry.md) has the measurements.
 
@@ -83,6 +83,8 @@ The answers to the two [#6](https://github.com/thanna96/CryptoChat-Next/issues/6
 3. A browser profile restored from an older copy is retired as if it was replaced. The person signs in again with a fresh identity and no history, and their contacts verify them again.
 4. A restored copy is caught only once it reports to the service. Changes made offline and never reported cannot be checked.
 5. Messages that an earlier build encrypted with Megolm and that were not yet delivered show as unreadable after the upgrade.
+
+**Correction, 23 December 2026 UTC.** Point 1 is true inside the SDK. A later test found that Chromium keeps deleted records and older key state in its database files until it compacts them ([stored data](privacy.md#stored-data)). The owner accepted point 1 without knowing this, so it needs their confirmation.
 
 These are accepted limits, not security proofs. The [M1 review](m1-review.md) and its remaining exposures still apply.
 

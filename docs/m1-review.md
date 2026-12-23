@@ -40,7 +40,7 @@ The [recovery test](../proofs/postgres/recovery.md) restored a committed deadlin
 
 A synchronous WAL witness supplied the last required commit after an immediate stop, and a timeline-keyed fence kept an incomplete restore closed ([outage](../proofs/postgres/outage.md)). Acknowledgements without witness confirmation and plain reopening of an incomplete restore remain stops. Purged bytes stayed in live WAL for several switches, in archives written after the purge, and in logs of failed literal statements ([retention](../proofs/postgres/retention.md)).
 
-Clock steps on the service can no longer reopen access or accept a purged ID again, but a step still shifts real deadlines ([service rules](../proofs/postgres/expiry.md)). A device clock behind its trusted high-water mark holds content until it receives a service time ([browser and service](../proofs/client-expiry/postgres.md)). The owner still has to choose between stopping client retries at 23 h 50 min and accepting until 24 h 5 min. Both close the 5 to 10 minute retry gap with no added retention.
+In the proof, clock steps on the service can no longer reopen access or accept a purged ID again, but a step still shifts real deadlines ([service rules](../proofs/postgres/expiry.md)). The integrated service relies on the host's clock instead. A device clock behind its trusted high-water mark holds content until it receives a service time ([browser and service](../proofs/client-expiry/postgres.md)). The owner still has to choose between stopping client retries at 23 h 50 min and accepting until 24 h 5 min. Both close the 5 to 10 minute retry gap with no added retention.
 
 ## Trust and operating decisions
 

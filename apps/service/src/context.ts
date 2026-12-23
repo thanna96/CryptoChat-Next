@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { CodePurpose } from '@cryptochat/contracts/live';
+import type { Caller } from './accounts.ts';
 import type { Clock } from './clock.ts';
 import { lockWriter, nextSeq, transaction, type Db, type Tx } from './db.ts';
-import { ApiFailure } from './http.ts';
+import { ApiFailure, fail } from './http.ts';
 import type { Mailer } from './mail.ts';
 
 export type RateRule = { count: number; seconds: number };
@@ -250,6 +251,8 @@ export type Context = {
   signIn: SignInPolicy;
   limiter: Limiter;
   waiters: Waiters;
+  /** Whether deleted content may still be in the table files. See `rewritePurged`. */
+  purged: { pending: boolean; rewrittenAt: number };
   /** Logs a failure without personal data. Hosted mode drops error messages. */
   logFailure(what: string, error: unknown): void;
 };
@@ -271,12 +274,15 @@ export type Writer = {
   /** Draws a sequence number for a row that sync reports by itself. */
   seq(): Promise<number>;
   wake(account: string): void;
+  /** Notes that this write removed content, so the next sweep clears it from the table files. */
+  purged(): void;
 };
 
 export type ChangeKind = 'contacts' | 'keys' | 'message' | 'me' | 'to_device' | 'envelope' | 'otk';
 
 export async function write<T>(context: Context, work: (writer: Writer) => Promise<T>) {
   const woken = new Set<string>();
+  let purged = false;
   const result = await transaction(context.db, async (tx) => {
     // The writer lock comes before any row lock. Taken later, a writer holding a row lock could
     // wait for it while the holder waits for that row: a send racing a replacement deadlocked.
@@ -287,6 +293,9 @@ export async function write<T>(context: Context, work: (writer: Writer) => Promi
       now: context.clock.now(),
       seq,
       wake: (account) => woken.add(account),
+      purged: () => {
+        purged = true;
+      },
       async change(account, kind, ref = null) {
         const number = await seq();
         await tx.query('insert into changes (seq, account_id, kind, ref) values ($1, $2, $3, $4)', [
@@ -301,8 +310,42 @@ export async function write<T>(context: Context, work: (writer: Writer) => Promi
     };
     return work(writer);
   });
+  if (purged) context.purged.pending = true;
   context.waiters.wake(woken);
   return result;
+}
+
+/**
+ * A write by a signed-in installation. The caller was authenticated before the request body
+ * arrived, and a slow body can take a minute. A replacement, sign-out or deletion that committed
+ * in between must win, so the installation is checked again under the writer lock, which every
+ * retirement also holds.
+ */
+export async function writeAs<T>(
+  context: Context,
+  caller: Pick<Caller, 'installationId'>,
+  work: (writer: Writer) => Promise<T>,
+) {
+  return write(context, async (writer) => {
+    await requireActive(writer.tx, caller);
+    return work(writer);
+  });
+}
+
+/** Refuses a caller whose installation is no longer the active one. */
+export async function requireActive(
+  db: Pick<Db | Tx, 'query'>,
+  caller: Pick<Caller, 'installationId'>,
+) {
+  const { rows } = await db.query<{ status: string }>(
+    'select status from installations where id = $1',
+    [caller.installationId],
+  );
+  // Deleting the account removes the row and its sessions, so the caller is simply unknown.
+  if (!rows[0]) throw fail('unauthenticated', 'Sign in first.');
+  if (rows[0].status !== 'active') {
+    throw fail('installation_retired', 'This installation was replaced or signed out.');
+  }
 }
 
 // --- Identifiers and secrets -------------------------------------------------------------------

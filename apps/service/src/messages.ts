@@ -10,7 +10,7 @@ import {
 } from '@cryptochat/contracts/live';
 import type { Caller } from './accounts.ts';
 import { boundary, one } from './contacts.ts';
-import { sha256, write, type Context, type Writer } from './context.ts';
+import { sha256, write, writeAs, type Context, type Writer } from './context.ts';
 import { fail, object, uuid } from './http.ts';
 
 export type MessageRow = {
@@ -48,11 +48,46 @@ export async function clearDue(writer: Writer) {
     await writer.change(row.sender_account, 'message', row.id);
     await writer.change(row.recipient_account, 'message', row.id);
   }
-  await tx.query('delete from messages where accepted_at + $2 <= $1', [now, horizon]);
+  const gone = await tx.query<{ id: string }>(
+    'delete from messages where accepted_at + $2 <= $1 returning id',
+    [now, horizon],
+  );
+  // The sync log names messages by ID, and an ID holds its send time. It goes with the record.
+  if (gone.rowCount) {
+    await tx.query(
+      "delete from changes where kind in ('message', 'envelope') and ref = any($1::text[])",
+      [gone.rows.map((row) => row.id)],
+    );
+  }
+  if (due.rowCount || gone.rowCount) writer.purged();
 }
 
 export async function sweep(context: Context) {
   await write(context, clearDue);
+}
+
+/** The shortest time between two rewrites, in seconds. */
+export const rewriteSeconds = 600;
+
+/**
+ * PostgreSQL leaves deleted rows in the table files. Autovacuum may never reach a small table, on
+ * a database that suspends when idle it loses the counts it goes by, and a plain vacuum frees the
+ * space without overwriting it. So a sweep after a purge rewrites the tables that hold content,
+ * message IDs or addresses. A rewrite locks its table. That takes milliseconds at the size of an
+ * invited beta. Measure it again before registration opens.
+ */
+export async function rewritePurged(context: Context) {
+  const now = context.clock.now();
+  const { purged } = context;
+  if (!purged.pending || Math.abs(now - purged.rewrittenAt) < rewriteSeconds) return;
+  purged.pending = false;
+  try {
+    await context.db.query('vacuum (full) messages, changes, accounts');
+    purged.rewrittenAt = now;
+  } catch (error) {
+    purged.pending = true;
+    throw error;
+  }
 }
 
 /** Whole seconds encoded in a version 7 UUID. */
@@ -100,7 +135,7 @@ export async function send(
     throw fail('too_large', 'The message is too large.');
   }
   const hash = sha256(serialized);
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx, now } = writer;
     await clearDue(writer);
     const existing = async () => {
@@ -183,7 +218,7 @@ async function recipientRow(writer: Writer, caller: Caller, messageParam: string
 }
 
 export async function delivered(context: Context, caller: Caller, messageParam: string) {
-  await write(context, async (writer) => {
+  await writeAs(context, caller, async (writer) => {
     const row = await recipientRow(writer, caller, messageParam);
     if (row.cleared || row.delivered_at !== null) return;
     await writer.tx.query(
@@ -204,7 +239,7 @@ export async function read(
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw fail('invalid_request', 'Expected readAt in seconds.');
   }
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx, now } = writer;
     const row = await recipientRow(writer, caller, messageParam);
     if (value > now + limits.skewSeconds) {

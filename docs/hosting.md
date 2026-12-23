@@ -171,7 +171,7 @@ Therefore:
 
 1. **Restore only to the latest point.** Use point-in-time recovery to the moment just before the failure, never an older daily backup, and only when the provider shows the restore reached that point.
 2. **Never restore to undo a deploy or a mistake.** Fix forward.
-3. **If only an older copy exists, do not reopen.** Treat it as data loss. Before any traffic, clear every payload with `update messages set ciphertext = null, cleared = true where not cleared` so nothing deleted can be fetched again. Then tell the owner which accounts, deletions and blocks may have reverted. People must sign in again and verify their contacts again.
+3. **If only an older copy exists, do not reopen it as it is.** Treat it as data loss. A browser that was replaced, or reported stolen, may be the active one in that copy. Before any traffic, run `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/service/sql/reopen-older-copy.sql` over the direct connection. It clears every payload, retires every installation and removes unused sign-ins, keys and verifications. Then tell the owner which accounts, deletions and blocks may have reverted. People sign in again, set up a new installation and verify their contacts again.
 4. **Backups keep deleted data for their retention period.** Managed backups and their write-ahead log keep ciphertext, metadata, addresses of deleted accounts and username hashes for as long as the provider retains them (up to 6 hours on Neon's free plan). The service cannot shorten that, and the [privacy controls](privacy.md) say so.
 
 ## Logs

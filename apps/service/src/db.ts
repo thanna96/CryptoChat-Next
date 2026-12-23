@@ -68,8 +68,10 @@ export function connect(where: DatabaseTarget | string, options: ConnectOptions 
     // The local cluster sets these itself. A managed database may not, so every session asks.
     statement_timeout: 30_000,
     idle_in_transaction_session_timeout: 60_000,
-    // A failed statement is logged with placeholders only, never its parameters.
-    options: '-c log_parameter_max_length_on_error=0',
+    // A failed statement is logged with placeholders only, never its parameters. A commit is
+    // answered only once it is durable, and where the database replicates its log, on the replicas
+    // too. Set here, no default of the role or database can turn it off.
+    options: '-c log_parameter_max_length_on_error=0 -c synchronous_commit=on',
   };
   const pool =
     'url' in target

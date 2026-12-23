@@ -19,11 +19,12 @@ import {
   sha256,
   token,
   write,
+  writeAs,
   usernameHoldSeconds,
   type Context,
   type Writer,
 } from './context.ts';
-import type { Tx } from './db.ts';
+import type { Db, Tx } from './db.ts';
 import { ApiFailure, fail, object, text, uuid } from './http.ts';
 
 export type Caller = {
@@ -221,14 +222,29 @@ export async function verifyCode(
   return outcome;
 }
 
-async function grantAccount(tx: Tx, grant: unknown, now: number, lock = false) {
+/**
+ * The account a grant signs in to. A grant enrolls once: `requestId` names the enrollment, and a
+ * grant already used for another one is refused. Its own retry still works after a lost reply.
+ */
+async function grantAccount(
+  tx: Tx,
+  grant: unknown,
+  now: number,
+  lock = false,
+  requestId: string | null = null,
+) {
   const value = text(grant, 'a grant');
-  const { rows } = await tx.query<{ account_id: string; expires_at: number }>(
-    'select account_id, expires_at from grants where token_hash = $1',
-    [sha256(value)],
-  );
+  const { rows } = await tx.query<{
+    account_id: string;
+    expires_at: number;
+    request_id: string | null;
+  }>('select account_id, expires_at, request_id from grants where token_hash = $1', [
+    sha256(value),
+  ]);
   const row = rows[0];
-  if (!row || row.expires_at <= now) throw fail('grant_expired', 'Sign in again.');
+  if (!row || row.expires_at <= now || (row.request_id !== null && row.request_id !== requestId)) {
+    throw fail('grant_expired', 'Sign in again.');
+  }
   const account = await tx.query<{ id: string; username: string | null; generation: number }>(
     `select id, username, generation from accounts where id = $1 ${lock ? 'for update' : ''}`,
     [row.account_id],
@@ -294,7 +310,7 @@ export async function enroll(context: Context, body: unknown): Promise<Enrollmen
   return write(context, async (writer) => {
     const { tx, now } = writer;
     // The account row lock orders every enrollment and replacement for the account.
-    const account = await grantAccount(tx, input.grant, now, true);
+    const account = await grantAccount(tx, input.grant, now, true, requestId);
     if (!account.username) throw fail('invalid_request', 'Pick a username first.');
     const session = token();
     const repeat = await tx.query<InstallationRow>(
@@ -344,9 +360,21 @@ export async function enroll(context: Context, body: unknown): Promise<Enrollmen
       'insert into sessions (token_hash, installation_id, created_at) values ($1, $2, $3)',
       [sha256(session), id, now],
     );
+    // This grant now belongs to this enrollment, and every other one ends. A code someone else read
+    // minutes ago cannot displace the installation that was just set up.
+    await tx.query('update grants set request_id = $2 where token_hash = $1', [
+      sha256(String(input.grant)),
+      requestId,
+    ]);
+    await dropUnusedGrants(tx, account.id);
     await announceInstallation(writer, account.id);
     return enrollment(account, rows[0]!, session, Boolean(current));
   });
+}
+
+/** Ends every sign-in that has not enrolled yet. */
+async function dropUnusedGrants(tx: Tx, accountId: string) {
+  await tx.query('delete from grants where account_id = $1 and request_id is null', [accountId]);
 }
 
 function enrollment(
@@ -418,6 +446,7 @@ export async function retire(writer: Writer, installationId: string, deleting = 
   for (const message of undelivered.rows) {
     await writer.change(message.sender_account, 'message', message.id);
   }
+  writer.purged();
   // Delivered envelopes are never sent again, so the service drops their payload too.
   await tx.query(
     'update messages set ciphertext = null where recipient_installation = $1 and ciphertext is not null',
@@ -518,6 +547,7 @@ export async function checkState(
     if (!row || row.status !== 'active') return 'retired' as const;
     if (!row.known && row.lower) {
       await retire(writer, caller.installationId);
+      await dropUnusedGrants(tx, caller.accountId);
       return 'rolled_back' as const;
     }
     await tx.query(
@@ -553,10 +583,13 @@ export async function checkState(
   }
 }
 
-export async function me(context: Context, caller: Caller): Promise<Me> {
-  const { rows } = await context.db.query<
-    InstallationRow & { username: string; read_indicators: boolean }
-  >(
+/** Inside a transaction pass its `tx`: a second pool connection there can stall every request. */
+export async function me(
+  context: Context,
+  caller: Caller,
+  db: Pick<Db | Tx, 'query'> = context.db,
+): Promise<Me> {
+  const { rows } = await db.query<InstallationRow & { username: string; read_indicators: boolean }>(
     `select i.*, a.username, a.read_indicators from installations i
      join accounts a on a.id = i.account_id where i.id = $1`,
     [caller.installationId],
@@ -579,7 +612,7 @@ export async function me(context: Context, caller: Caller): Promise<Me> {
 export async function setPreferences(context: Context, caller: Caller, body: unknown) {
   const value = object(body).readIndicators;
   if (typeof value !== 'boolean') throw fail('invalid_request', 'Expected readIndicators.');
-  await write(context, async (writer) => {
+  await writeAs(context, caller, async (writer) => {
     const { rowCount } = await writer.tx.query(
       `update accounts set read_indicators = $2, read_indicators_changed_at = $3
        where id = $1 and read_indicators <> $2`,
@@ -591,9 +624,10 @@ export async function setPreferences(context: Context, caller: Caller, body: unk
 }
 
 export async function logout(context: Context, caller: Caller) {
-  await write(context, async (writer) => {
+  await writeAs(context, caller, async (writer) => {
     await writer.tx.query('select 1 from accounts where id = $1 for update', [caller.accountId]);
     await retire(writer, caller.installationId);
+    await dropUnusedGrants(writer.tx, caller.accountId);
   });
 }
 
@@ -604,7 +638,7 @@ export async function logout(context: Context, caller: Caller) {
  * name no reporter and stay until the retention period ends.
  */
 export async function deleteAccount(context: Context, caller: Caller) {
-  const email = await write(context, async (writer) => {
+  const email = await writeAs(context, caller, async (writer) => {
     const { tx } = writer;
     const account = await tx.query<{ email: string; email_hash: string; username: string | null }>(
       'select email, email_hash, username from accounts where id = $1 for update',

@@ -7,8 +7,9 @@ import {
   rateLimited,
   toDeviceQueuePerSender,
   toDeviceQueueTotal,
+  requireActive,
   toDeviceTxnSeconds,
-  write,
+  writeAs,
   type Context,
   type Writer,
 } from './context.ts';
@@ -65,7 +66,7 @@ export async function unusedFallbackKeyTypes(tx: Tx | Context['db'], installatio
 
 export async function keysUpload(context: Context, caller: Caller, input: unknown) {
   const body = cryptoBody(input);
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx } = writer;
     if (body.device_keys !== undefined) {
       const keys = body.device_keys;
@@ -104,7 +105,7 @@ export async function keysUpload(context: Context, caller: Caller, input: unknow
 
 export async function signingKeysUpload(context: Context, caller: Caller, input: unknown) {
   const body = cryptoBody(input);
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     for (const kind of ['master_key', 'self_signing_key', 'user_signing_key'] as const) {
       const key = body[kind];
       if (key === undefined) continue;
@@ -124,7 +125,7 @@ export async function signingKeysUpload(context: Context, caller: Caller, input:
 
 export async function signaturesUpload(context: Context, caller: Caller, input: unknown) {
   const body = cryptoBody(input);
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx } = writer;
     const allowed = await reachable(tx, caller.accountId);
     const failures: Json = {};
@@ -181,6 +182,7 @@ export async function keysQuery(context: Context, caller: Caller, input: unknown
   const body = cryptoBody(input);
   const tx = await context.db.connect();
   try {
+    await requireActive(tx, caller);
     const allowed = await reachable(tx, caller.accountId);
     const response = {
       device_keys: {} as Json,
@@ -234,7 +236,7 @@ export async function keysQuery(context: Context, caller: Caller, input: unknown
 
 export async function keysClaim(context: Context, caller: Caller, input: unknown) {
   const body = cryptoBody(input);
-  return write(context, async (writer) => {
+  return writeAs(context, caller, async (writer) => {
     const { tx } = writer;
     const allowed = await reachable(tx, caller.accountId);
     const claimed: Record<string, Json> = {};
@@ -291,7 +293,7 @@ export async function sendToDevice(
     throw fail('invalid_request', 'Expected an event type and transaction ID.');
   }
   await context.limiter.take('toDevice', caller.accountId);
-  await write(context, async (writer) => {
+  await writeAs(context, caller, async (writer) => {
     const { tx, now } = writer;
     await tx.query('delete from to_device_txns where installation_id = $1 and created_at < $2', [
       caller.installationId,

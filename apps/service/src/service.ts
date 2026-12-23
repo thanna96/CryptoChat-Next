@@ -232,6 +232,8 @@ export async function startService(options: ServiceOptions): Promise<Service> {
       limiterDb ? { db: limiterDb, secret } : null,
     ),
     waiters: new Waiters(),
+    // A stop between a purge and its rewrite leaves the old rows, so the first sweep always runs one.
+    purged: { pending: true, rewrittenAt: 0 },
     logFailure,
   };
   const publicHost = hosted ? new URL(options.publicOrigin!).host.toLowerCase() : '';
@@ -522,13 +524,14 @@ function hostForUrl(host: string) {
 
 async function sweepSafely(context: Context) {
   try {
-    const { sweep } = await import('./messages.ts');
+    const { sweep, rewritePurged } = await import('./messages.ts');
     await sweep(context);
     const { purgeReports } = await import('./contacts.ts');
     await purgeReports(context);
     const { purgeUsernameHolds } = await import('./accounts.ts');
     await purgeUsernameHolds(context);
     await context.limiter.purge();
+    await rewritePurged(context);
   } catch (error) {
     context.logFailure('Sweep failed', error);
   }

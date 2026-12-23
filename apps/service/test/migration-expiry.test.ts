@@ -56,7 +56,13 @@ async function upgradeFrom(t: TestContext, previous: string[]) {
     await db.query(
       `insert into installations (id, account_id, kind, generation, status, request_id, device_id, enrolled_at)
        values ($1, $2, 'browser', 1, 'active', $3, $4, $5)`,
-      [installation[id], id, crypto.randomUUID(), cryptoDeviceId(installation[id]!), now - 100],
+      [
+        installation[id],
+        id,
+        crypto.randomUUID(),
+        cryptoDeviceId(installation[id]!),
+        now - 30 * 86_400,
+      ],
     );
     await db.query(
       'insert into sessions (token_hash, installation_id, created_at) values ($1, $2, $3)',

@@ -5,8 +5,10 @@ export type Kv = {
   delete(key: string): Promise<void>;
   /** Every entry whose key starts with `prefix`, with the prefix removed. */
   entries<T>(prefix: string): Promise<[string, T][]>;
-  /** Removes every record and the key that encrypts them. */
+  /** Removes every record and the key that encrypts them, from the browser's files as well. */
   clear(): Promise<void>;
+  /** Leaves no bytes of deleted or replaced records in the browser's files. */
+  scrub(): Promise<void>;
 };
 
 /**

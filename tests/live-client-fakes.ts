@@ -23,6 +23,7 @@ export function memoryKv(): Kv & { data: Map<string, unknown> } {
         .filter(([key]) => key.startsWith(prefix))
         .map(([key, value]): [string, T] => [key.slice(prefix.length), copy(value) as T]),
     clear: async () => data.clear(),
+    scrub: async () => {},
   };
 }
 

@@ -193,7 +193,11 @@ export async function keysQuery(context: Context, caller: Caller, input: unknown
     };
     for (const [user] of entries(body.device_keys)) {
       const account = accountOfUser(user);
-      if (!account || !allowed.has(account)) continue;
+      if (!account) continue;
+      // The SDK asks again and again for a person the answer leaves out. A deleted account, a
+      // stranger and an ID nobody has all look like a person without devices.
+      response.device_keys[user] = {};
+      if (!allowed.has(account)) continue;
       // Only the current installation is ever listed.
       const devices = await tx.query<{ body: Json }>(
         `select d.body from device_keys d join installations i on i.id = d.installation_id

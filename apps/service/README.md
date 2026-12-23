@@ -86,18 +86,18 @@ A crash can leave `postmaster.pid` and a socket directory behind. The next start
 
 Sign-in, username checks and contact requests are open to anyone who can reach the port. These limits apply. Tests override them with `startService({ rateLimits })` or `CRYPTOCHAT_RATE_LIMITS`.
 
-| Rule           | Default        | Key and store               | Purpose                                            |
-| -------------- | -------------- | --------------------------- | -------------------------------------------------- |
-| `code`         | 5 per 10 min   | Address, in the database    | Mail to one address                                |
-| `codeDay`      | 20 per day     | Address, in the database    | Mail and code guessing: at most 100 guesses a day  |
-| `codeClient`   | 30 per 10 min  | Client address, in memory   | Codes for many addresses from one client           |
-| `verify`       | 20 per 10 min  | Address, in memory          | Guessing bursts                                    |
-| `verifyClient` | 100 per 10 min | Client address, in memory   | Guessing across addresses                          |
-| `lookup`       | 30 per 10 min  | Account, in memory          | Username scraping by lookup, request or taken name |
-| `request`      | 30 per hour    | Account, in memory          | Request spam                                       |
-| `requestPair`  | 3 per day      | Pair of accounts, in memory | Request and withdraw cycles to one person          |
-| `claimPair`    | 10 per day     | Pair of accounts, in memory | Draining a contact's one-time keys                 |
-| `toDevice`     | 300 per hour   | Account, in memory          | Flooding contacts with to-device events            |
+| Rule            | Default        | Key and store               | Purpose                                                                |
+| --------------- | -------------- | --------------------------- | ---------------------------------------------------------------------- |
+| `code`          | 5 per 10 min   | Address, in the database    | Mail to one address                                                    |
+| `codeDay`       | 20 per day     | Address, in the database    | Mail and code guessing: at most 100 guesses a day between two sign-ins |
+| `codeClient`    | 30 per 10 min  | Client address, in memory   | Codes for many addresses from one client                               |
+| `codeClientDay` | 60 per day     | Client address, in memory   | One client using up the mail everyone shares                           |
+| `verifyClient`  | 100 per 10 min | Client address, in memory   | Guessing across addresses                                              |
+| `lookup`        | 30 per 10 min  | Account, in memory          | Username scraping by lookup, request or taken name                     |
+| `request`       | 30 per hour    | Account, in memory          | Request spam                                                           |
+| `requestPair`   | 3 per day      | Pair of accounts, in memory | Request and withdraw cycles to one person                              |
+| `claimPair`     | 10 per day     | Pair of accounts, in memory | Draining a contact's one-time keys                                     |
+| `toDevice`      | 300 per hour   | Account, in memory          | Flooding contacts with to-device events                                |
 
 A to-device send that would pass the queue limits is refused whole with 429 and nothing of it is kept, so the sender's crypto client sends it again under the same transaction ID once the recipient has synced. The recipient loses nothing that was queued, and events from other senders still arrive until the installation's total is reached. Events to a person who blocked the sender are dropped before the count, so the limits never show a block.
 
@@ -105,7 +105,11 @@ A session with a contact needs one key claim per new installation of that contac
 
 In hosted mode every rule marked "in memory" is kept in PostgreSQL instead (`rate_windows`, migration 012), under a keyed hash of the rule and what it counts, so no client address or account ID is stored. A hosted service restarts on every deploy and on a crash, and an attacker who could force a restart must not gain a fresh allowance, so the hosted counters survive both. They use their own three connections, because some limits are checked inside a write that already holds a request connection. The periodic sweep deletes ended windows. The local build keeps them in memory: only the person running it can restart it, and the existing tests inspect those counters.
 
-Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart in both modes. The local memory counters reset when the service restarts. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine. In hosted mode the client is the address the proxy reports ([client addresses](../../docs/hosting.md#client-addresses)).
+Each code allows five guesses and a new code ends the previous one. Code counts and attempts are kept with the codes, which are deleted a day after issue, so those limits survive a restart in both modes.
+
+Anyone who knows an address can ask for its codes and guess them. That must not keep its owner out, so there is a backup code. The mail that uses up either address limit has one, and so does every mail in the day after a code was guessed out. It has 20 random digits, works once within 24 hours and is stored only as a keyed hash. No request or wrong guess ends it, so there is always a valid one while an address has no codes left. Signing in deletes every code of the address and starts its counts again. Guesses are therefore limited for each client and each six-digit code, not for each address. An address that may not sign in gets a stored code nobody holds.
+
+The local memory counters reset when the service restarts. On the local build every client is 127.0.0.1, so the client rules are shared by everyone on the machine. In hosted mode the client is the address the proxy reports ([client addresses](../../docs/hosting.md#client-addresses)).
 
 A declined request stops the same person asking again for 30 days. Withdrawing a request that the other person blocked leaves the request and the block in place. Declining a request one has blocked turns the block into a hold without end. Both are rows in `request_holds`, refused with the same `forbidden` answer, and deleted with either account. The person who declined or blocked can still send a request, which lifts the hold. A crossing request does not accept one the other person blocked.
 
@@ -120,7 +124,7 @@ It can see:
 - Each account's normalized email address. It is stored on the account row only and is never returned by any API or written to the log. Codes and grants are keyed by an HMAC of the address.
 - Usernames, contact relationships, block flags, verification flags and generations, and reports (the reported account and the reason only).
 - When each side last blocked the other, and when each side last reported the other. A report row never names the reporter.
-- Installation kind, generation and enrollment time. Hashes of sessions, grants and sign-in codes.
+- Installation kind, generation and enrollment time. Hashes of sessions, grants, sign-in codes and backup codes.
 - The highest storage counters each installation reported and the run IDs of its last 32 page loads. A counter is a number of changes, not content.
 - Message metadata: sender, recipient, conversation, acceptance, fetch, delivery and read times, deadline, whether the read indicator showed, and whether the message was dropped by a replacement or sign-out.
 - Public device, one-time, fallback and cross-signing keys and signatures, as the crypto SDK uploads them. It also queues to-device events, whose content is opaque.
@@ -138,7 +142,7 @@ Copies already delivered to a device are outside its control. Retirement deletes
 - Every write checks under the writer lock that its installation is still the active one (`writeAs`). A call that was already on its way when the installation was replaced, signed out or deleted is refused and changes nothing.
 - A replacement or sign-out drops every message still undelivered to the retired installation and reports it to its sender as `dropped`, with the deadline it already had, in the same sync that resets verification (`020_dropped_messages`). A message a block already stopped is reported the same way, so the report never shows the block. Delivered messages keep their status, so a read hidden by the reader stays hidden. Account deletion reports nothing: the conversation goes.
 - `GET /sync` always returns the full contact list. To-device events and envelopes repeat until a later cursor passes them. Without `since` it returns every undelivered envelope and an update for every message the caller fetched, or sent since this installation was set up.
-- Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. It uses the host's clock and does not carry over the proof's guard against a clock that steps back. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`, together with the sync log rows that name them. PostgreSQL leaves deleted rows in its table files, so a sweep after a purge rewrites `messages`, `changes` and `accounts`, at most once every ten minutes. It waits one second for its locks and then leaves it to the next sweep. While an older database session can still see the deleted rows, PostgreSQL keeps them, so it repeats the rewrite. The write-ahead log and any backup keep the old bytes for their own period.
+- Expiry follows `proofs/postgres/expiry.md` with the seven-day read rule. It uses the host's clock and does not carry over the proof's guard against a clock that steps back. The first read sets the deadline to `readAt + limits.readSeconds`. An earlier read moves it earlier. Every access path clears what is due, and a sweep runs every 30 seconds. Records are deleted at `acceptedAt + unreadSeconds + readSeconds`, together with the sync log rows that name them. The record keeps its message ID from being used again, so PostgreSQL's clock has to agree before a record goes, and before an ID counts as new. In hosted mode it runs on another machine, so a wrong clock on one of the two frees no ID. On the local build both read the same clock. PostgreSQL leaves deleted rows in its table files, so a sweep after a purge rewrites `messages`, `changes` and `accounts`, at most once every ten minutes. It waits one second for its locks and then leaves it to the next sweep. While an older database session can still see the deleted rows, PostgreSQL keeps them, so it repeats the rewrite. The write-ahead log and any backup keep the old bytes for their own period.
 - A new message ID is accepted from five minutes before its attempt time until 24 hours 5 minutes after it, option (b) in `proofs/postgres/expiry.md`. A repeat of an ID the service holds, with the same bytes, returns the original acceptance at any time before the record is cleared. Every acceptance is also reported to the sender's own sync, so a lost reply is reconciled without a resubmission.
 - Rate limits are described under [Public entry points](#public-entry-points).
 - A block clears every undelivered envelope in the conversation and records the block time. Messages attempted before either side's latest block are refused with `expired`, so an unblock never brings them back. Reports are deleted 30 days after they were made. One report per person and contact counts within that period.

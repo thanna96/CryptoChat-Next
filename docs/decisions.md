@@ -88,7 +88,7 @@ The answers to the two [#6](https://github.com/thanna96/CryptoChat-Next/issues/6
 4. A restored copy is caught only once it reports to the service. Changes made offline and never reported cannot be checked.
 5. Messages that an earlier build encrypted with Megolm and that were not yet delivered show as unreadable after the upgrade.
 
-**Correction, 23 December 2026 UTC.** Point 1 is true inside the SDK. A later test found that Chromium keeps deleted records and older key state in its database files until it compacts them ([stored data](privacy.md#stored-data)). The owner accepted point 1 without knowing this, so it needs their confirmation.
+**Correction, 23 December 2026 UTC.** Point 1 is true inside the SDK. A later test found that Chromium keeps deleted records and older key state in its database files until it compacts them ([stored data](privacy.md#stored-data)). The owner accepted point 1 without knowing this. Asked again the same day, they did not accept it. The client now [moves its databases](privacy.md#stored-data) so that old records and key state leave the files on each page load, and deleted messages within about a minute.
 
 These are accepted limits, not security proofs. The [M1 review](m1-review.md) and its remaining exposures still apply.
 

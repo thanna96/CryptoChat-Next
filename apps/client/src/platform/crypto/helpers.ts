@@ -312,6 +312,9 @@ export function storeDatabases(storeName: string): string[] {
   ];
 }
 
+/** Holds a database's records while `platform/databases.ts` moves them. */
+export const copyOf = (database: string) => database + '-copy';
+
 /** Adds or removes a name from the list of stores waiting for deletion. */
 export function pendingList(raw: string | null, add?: string, remove?: string): string[] {
   let list: string[] = [];

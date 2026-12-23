@@ -63,6 +63,9 @@ async function everything(page: Page) {
   });
 }
 
+/** Empty databases that `platform/databases.ts` keeps for its next run. */
+const isScratch = (name: string) => name.startsWith('cryptochat-scratch-');
+
 async function signUpByHand(p: Person, live: Parameters<typeof signUp>[1]) {
   const { page } = p;
   await page.goto(live.url + '/');
@@ -135,7 +138,7 @@ test('a browser is set up only with a passphrase, opens only with it and can sta
   await fresh;
   await expect(page.getByText('were removed. Sign in again', { exact: false })).toBeVisible();
   await expect
-    .poll(async () => Object.keys(await everything(page)))
+    .poll(async () => Object.keys(await everything(page)).filter((name) => !isScratch(name)))
     .toEqual(['local', 'cryptochat-live/records']);
   expect((await everything(page))['cryptochat-live/records']).toBe('[[],[]]');
 });

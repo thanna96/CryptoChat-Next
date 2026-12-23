@@ -164,6 +164,7 @@ function Session({ engine }: { engine: LiveEngine }) {
         forget={() => engine.forgetPassphrase()}
       />
     );
+  if (state.waiting) return <Loading />;
   return <Messenger engine={engine} state={state} />;
 }
 

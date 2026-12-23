@@ -1,4 +1,4 @@
-import { pendingList, storeDatabases, type OlmPosition, type SentRecord } from './helpers';
+import { copyOf, pendingList, storeDatabases, type OlmPosition, type SentRecord } from './helpers';
 
 // Browser storage owned by the adapter: the guard database and the list of stores waiting to be
 // deleted. Neither holds readable text or key material.
@@ -125,7 +125,7 @@ export const pendingDeletes = {
  * deletion: the request stays queued in the browser and finishes once that connection closes.
  */
 export async function deleteStore(storeName: string): Promise<boolean> {
-  for (const name of storeDatabases(storeName)) {
+  for (const name of storeDatabases(storeName).flatMap((name) => [copyOf(name), name])) {
     const done = await new Promise<boolean>((resolve, reject) => {
       const request = indexedDB.deleteDatabase(name);
       request.onsuccess = () => resolve(true);

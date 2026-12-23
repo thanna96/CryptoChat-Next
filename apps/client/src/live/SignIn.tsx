@@ -25,7 +25,8 @@ import { passphraseProblem } from './vault';
 
 type Step =
   | { kind: 'email' }
-  | { kind: 'code' }
+  /** `limited`: no new code was sent, but the last email can have a backup code. */
+  | { kind: 'code'; limited: boolean }
   | { kind: 'username'; grant: SignInGrant }
   | { kind: 'replace'; grant: SignInGrant; installation: InstallationSummary }
   /** Choose the passphrase, then set up this browser, replacing `replaces` if there is one. */
@@ -65,7 +66,7 @@ function explain(error: unknown) {
         ? 'The service did not answer. Try again in a moment.'
         : 'The local service did not answer. Check that it is running, then try again.';
     case 'code_invalid':
-      return 'That code is not right or has expired. Request a new one.';
+      return 'That code is not right or has expired. Request a new one. If the latest email has a backup code, you can enter that.';
     case 'grant_expired':
       return 'This sign-in has ended. Start again with a new code.';
     case 'username_invalid':
@@ -147,10 +148,17 @@ export function SignIn({ api, mailPage, notice, purpose, onPurpose, onBack, onEn
         setError('Enter an email address.');
         return;
       }
-      await api.requestCode(address, purpose);
+      let limited = false;
+      try {
+        await api.requestCode(address, purpose);
+      } catch (failure) {
+        // Someone else may have used up the codes of this address.
+        limited = failure instanceof ApiFailure && failure.code === 'rate_limited';
+        if (!limited) throw failure;
+      }
       setNote(null);
       setCode('');
-      setStep({ kind: 'code' });
+      setStep({ kind: 'code', limited });
     });
 
   const verify = () =>
@@ -270,12 +278,20 @@ export function SignIn({ api, mailPage, notice, purpose, onPurpose, onBack, onEn
           <Text role="heading" aria-level={2} style={shared.title}>
             Enter your code
           </Text>
-          {hosted ? (
-            <Text style={shared.sub}>
-              {signingUp
-                ? 'If this address may sign up, an email is on its way to its inbox. Check spam too. The code in it works for 10 minutes.'
-                : 'If this address may sign in, a code is on its way to its inbox. Check spam too. It works for 10 minutes.'}
+          {step.limited && (
+            <Text accessibilityLiveRegion="polite" style={shared.sub}>
+              No new code was sent, because too many were requested. If the latest CryptoChat email
+              has a long backup code, enter that. Otherwise try again later.
             </Text>
+          )}
+          {hosted ? (
+            !step.limited && (
+              <Text style={shared.sub}>
+                {signingUp
+                  ? 'If this address may sign up, an email is on its way to its inbox. Check spam too. The code in it works for 10 minutes.'
+                  : 'If this address may sign in, a code is on its way to its inbox. Check spam too. It works for 10 minutes.'}
+              </Text>
+            )
           ) : (
             <>
               <Text style={shared.sub}>

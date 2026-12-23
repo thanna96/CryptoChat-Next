@@ -47,7 +47,7 @@ What it does not cover:
 
 ## Hosted mode
 
-The [hosting guide](hosting.md) describes a free hosted service, deployed since 22 December 2026 UTC for the owner's address only. Hosted mode keeps the same copies as above, minus the development mail page, plus copies the service cannot remove:
+The [hosting guide](hosting.md) describes a free hosted service, deployed since 22 December 2026 UTC and open to any email address since 23 December. Hosted mode keeps the same copies as above, minus the development mail page, plus copies the service cannot remove:
 
 - **Sign-in mail.** The mail provider and the recipient's mailbox hold each message: the address, the code and the time. The code is useless after ten minutes or one use. The provider keeps its own logs for its own retention period, which the [cost table](hosting.md#costs) lists.
 - **Database backups.** The managed database keeps backups and write-ahead log for its retention period, up to 6 hours on the free plan. They contain deleted ciphertext, metadata, addresses of deleted accounts and username hashes until they age out. A restore must never bring deleted or expired messages back, so the guide allows restoring only to the latest point and says what to clear first otherwise ([backups](hosting.md#backups-and-the-deletion-rules)).

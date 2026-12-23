@@ -252,21 +252,21 @@ function Preview() {
         <View style={styles.message} {...motion({ arrive: '1' })}>
           <View style={styles.gone}>
             <View style={[styles.bubble, styles.theirs, styles.fading]} {...motion({ fade: '' })}>
-              <Text style={styles.copy}>Bring the paper lantern</Text>
+              <Text style={styles.copy}>What time is dinner tonight?</Text>
             </View>
           </View>
           <Text style={shared.sub}>Read 7 days ago. Gone.</Text>
         </View>
         <View style={styles.message} {...motion({ arrive: '2' })}>
           <View style={[styles.bubble, styles.theirs]}>
-            <Text style={styles.copy}>Did the moon picnic really happen?</Text>
+            <Text style={styles.copy}>That soup was so good. Can I get the recipe?</Text>
           </View>
           <Text style={shared.sub}>2 days left</Text>
         </View>
         <View style={[styles.message, styles.reply]} {...motion({ arrive: '3' })}>
           <View style={[styles.bubble, styles.mine]}>
             <Text style={[styles.copy, styles.mineText]}>
-              It did. Ask me before next week, it won’t be here after that.
+              Finally found it! Roast the squash first, then add the sage.
             </Text>
           </View>
           <Text style={shared.sub}>Read, 7 days left</Text>

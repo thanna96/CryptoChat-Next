@@ -170,6 +170,12 @@ test('a grant enrolls once, and an enrollment or sign-out ends every other grant
   }
   assert.equal((await h.call('GET', '/me', { session: retry.body.session })).status, 200);
 
+  // A second sign-in that only repeats the enrollment is used up by that as well.
+  const repeat = await h.signIn(ada.email);
+  assert.equal((await enroll(h, repeat.grant, undefined, requestId)).status, 201);
+  const reused = await enroll(h, repeat.grant, first.body.installation);
+  assert.equal(reused.body.error.code, 'grant_expired', 'repeated');
+
   // A refused attempt does not use the grant up.
   const third = await h.signIn(ada.email);
   assert.equal((await enroll(h, third.grant)).body.error.code, 'installation_active');

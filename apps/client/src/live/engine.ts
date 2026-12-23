@@ -235,9 +235,13 @@ export class LiveEngine {
     return clockNow(this.nowMs() + Math.max(0, this.offsetMs ?? 0), this.state.clock);
   }
 
-  /** Learns how far the device clock is off. A service time behind an earlier one says nothing. */
+  /**
+   * Learns how far the device clock is off. A service time well behind an earlier one says
+   * nothing. A second or two behind is only answers that overtook each other.
+   */
   private heard(serverTime: number) {
-    const offset = serverTime < this.state.clock ? 0 : serverTime * 1000 - this.nowMs();
+    const behind = serverTime < this.state.clock - limits.skewSeconds;
+    const offset = behind ? 0 : serverTime * 1000 - this.nowMs();
     this.offsetMs = Math.abs(offset) <= skewMs ? 0 : offset;
     this.deviceMs = this.nowMs();
   }
@@ -983,7 +987,10 @@ export class LiveEngine {
       this.set({});
     } catch (error) {
       if (await this.failed(error)) return;
-      if (error instanceof ApiFailure && !error.transient && this.offsetMs !== null) {
+      // Refused as invalid, the time was ahead of the service: the device clock changed since the
+      // last answer. The next answer corrects that, so the read is reported again until it expires.
+      const early = error instanceof ApiFailure && error.code === 'invalid_request';
+      if (error instanceof ApiFailure && !error.transient && !early && this.offsetMs !== null) {
         // The service answered. Keep the earlier deadline and stop reporting.
         const current = this.state.messages[id];
         if (current) await this.putMessage({ ...current, readPending: false });

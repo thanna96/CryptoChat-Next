@@ -329,6 +329,7 @@ export async function enroll(context: Context, body: unknown): Promise<Enrollmen
         'insert into sessions (token_hash, installation_id, created_at) values ($1, $2, $3)',
         [sha256(session), original.id, now],
       );
+      await bindGrant(tx, input.grant, requestId);
       return enrollment(account, original, session, original.generation > 1);
     }
     const current = await activeInstallation(tx, account.id);
@@ -362,14 +363,19 @@ export async function enroll(context: Context, body: unknown): Promise<Enrollmen
     );
     // This grant now belongs to this enrollment, and every other one ends. A code someone else read
     // minutes ago cannot displace the installation that was just set up.
-    await tx.query('update grants set request_id = $2 where token_hash = $1', [
-      sha256(String(input.grant)),
-      requestId,
-    ]);
+    await bindGrant(tx, input.grant, requestId);
     await dropUnusedGrants(tx, account.id);
     await announceInstallation(writer, account.id);
     return enrollment(account, rows[0]!, session, Boolean(current));
   });
+}
+
+/** Ties a sign-in to the one enrollment it was used for. It can only repeat that one. */
+async function bindGrant(tx: Tx, grant: unknown, requestId: string) {
+  await tx.query('update grants set request_id = $2 where token_hash = $1', [
+    sha256(String(grant)),
+    requestId,
+  ]);
 }
 
 /** Ends every sign-in that has not enrolled yet. */

@@ -190,6 +190,50 @@ test('a read refused before the service said what time it is stays pending', asy
   live.stop();
 });
 
+test('a read refused as too early is reported again once a later answer corrects the time', async () => {
+  const reads: number[] = [];
+  const service = { s: t0 + 600 };
+  const { live, clock } = await engine(({ path, body }) => {
+    if (!path.endsWith('/read')) return undefined;
+    const { readAt } = body as { readAt: number };
+    reads.push(readAt);
+    if (readAt > service.s + limits.skewSeconds)
+      return { status: 400, body: { error: { code: 'invalid_request', message: 'x' } } };
+    return { status: 200, body: { result: 'recorded', deadline: readAt + limits.readSeconds } };
+  });
+  // The device clock is ten minutes slow, and is set right after the last answer.
+  clock.s = t0;
+  await live.applySync(syncResponse({ serverTime: service.s, messages: [envelope()] }), false);
+  clock.s = service.s;
+  await read(live);
+  assert.deepEqual(reads, [service.s + 600], 'ten minutes ahead of the service');
+  assert.equal(live.getState().messages[id]?.readPending, true, 'not given up');
+  service.s = clock.s += 60;
+  await live.applySync(syncResponse({ serverTime: service.s }), false);
+  await live.tick();
+  await turn();
+  assert.equal(reads.at(-1), service.s);
+  const message = live.getState().messages[id]!;
+  assert.equal(message.readPending, false);
+  assert.equal(message.deadline, service.s + limits.readSeconds);
+  live.stop();
+});
+
+test('an answer a second behind an earlier one still corrects a fast device clock', async () => {
+  const reads: number[] = [];
+  const { live, clock } = await engine(({ path, body }) => {
+    if (!path.endsWith('/read')) return undefined;
+    reads.push((body as { readAt: number }).readAt);
+    return { status: 200, body: { result: 'recorded', deadline: t0 + limits.readSeconds } };
+  });
+  clock.s = t0 + 600;
+  await live.applySync(syncResponse({ serverTime: t0, messages: [envelope()] }), false);
+  await live.applySync(syncResponse({ serverTime: t0 - 1 }), false);
+  await read(live);
+  assert.deepEqual(reads, [t0 - 1]);
+  live.stop();
+});
+
 test('a clock set back hides text until the service answers, then deadlines apply', async () => {
   const kv = memoryKv();
   await kv.set('account', account);

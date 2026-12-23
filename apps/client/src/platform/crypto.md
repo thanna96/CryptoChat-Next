@@ -81,10 +81,10 @@ What it does not cover:
 - A copy run outside this client still holds the keys of every message it had not yet decrypted. The [check](#checks) reads a later message that way.
 - Detection is only as fresh as the last report. A change made offline, then restored before the next report, is not detected by the service. The guard still covers it if only the SDK databases were restored.
 - A profile restored with the guard and app store together but no counter advance since the last report is not detected.
-- A restored copy shows its stored conversation until the service answers. It shows nothing new.
+- A restored or replaced copy shows nothing until the service answers. Offline, or without an answer for six seconds, it shows its stored conversation. It shows nothing new.
 - A healthy page load can still be retired like a restored copy if the profile could not record its run ID, for example because storage was full, and its first request then arrives after a later page load advanced a counter. The service fails closed.
 - Undelivered ciphertext that the service deletes on expiry stays decryptable to a copy of the recipient's store, because Olm keeps the keys it has not used yet.
-- Old state stays in Chromium's database files after it changes or is deleted, until the browser compacts them. That includes Olm sessions, message records and the wrapped key of a wiped profile. Someone with a copy of the files and the passphrase can read it. Nothing was found in Playwright WebKit's files. A page cannot force a browser to overwrite them.
+- Old state of the SDK stays in the browser's database files after it changes, until the next page load. The SDK keeps its database open, so only then can [`databases.ts`](databases.ts) move it to a new copy and delete the old one, which makes the browser drop the old bytes. Until then someone with a copy of the files and the passphrase can read older Olm sessions. A wipe leaves nothing. The [stored data](../../../../docs/privacy.md#stored-data) notes give the timing for messages.
 
 ## Checks
 

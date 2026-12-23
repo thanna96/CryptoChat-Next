@@ -3,9 +3,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { limits, type Envelope } from '../packages/contracts/src/live.ts';
-import { createApi } from '../apps/client/src/live/api.ts';
+import { ApiFailure, createApi } from '../apps/client/src/live/api.ts';
 import { CryptoRefused } from '../apps/client/src/live/crypto-port.ts';
-import { closeWaitMs, LiveEngine, type Account } from '../apps/client/src/live/engine.ts';
+import {
+  answerWaitMs,
+  closeWaitMs,
+  LiveEngine,
+  type Account,
+} from '../apps/client/src/live/engine.ts';
 import {
   clockBehindText,
   day,
@@ -453,4 +458,51 @@ test('a comparison counts only for the identity key the contact vouched for in i
     false,
     'an installation ID that equals the replaced key',
   );
+});
+
+test('stored messages stay hidden until the service answers, for a few seconds at most', async () => {
+  const kv = memoryKv();
+  await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
+  const start = async (open: (port: FakeCrypto) => void) => {
+    const port = fakeCrypto();
+    open(port);
+    const timers: [() => void, number][] = [];
+    const live = new LiveEngine({
+      api: (session, state) =>
+        createApi({ base: '/api', session, state, fetch: fakeFetch(() => undefined).fetch }),
+      kv,
+      vault: memoryVault(),
+      port,
+      wipe: memoryWipe(),
+      reload: () => {},
+      nowMs: () => t0 * 1000,
+      setTimer: (callback, ms) => timers.push([callback, ms]),
+      clearTimer: () => {},
+    });
+    await live.start();
+    await turn();
+    return { live, expire: () => timers.find(([, ms]) => ms === answerWaitMs)![0]() };
+  };
+  // The adapter opens only once the service accepted this copy.
+  const accepted = await start(() => {});
+  assert.equal(accepted.live.getState().waiting, false);
+  accepted.live.stop();
+
+  const offline = await start((port) => {
+    port.open = async () => {
+      throw new ApiFailure(0, 'network', 'No answer.');
+    };
+  });
+  assert.equal(offline.live.getState().waiting, false, 'offline shows what is stored');
+  offline.live.stop();
+
+  const silent = await start((port) => {
+    port.open = () => new Promise(() => {});
+  });
+  assert.equal(silent.live.getState().phase, 'ready');
+  assert.equal(silent.live.getState().waiting, true);
+  silent.expire();
+  assert.equal(silent.live.getState().waiting, false);
+  silent.live.stop();
 });

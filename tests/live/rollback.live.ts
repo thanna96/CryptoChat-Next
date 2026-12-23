@@ -19,7 +19,8 @@ async function copyStorage(page: Page) {
       { store: string; inline: boolean; keys: unknown[]; values: unknown[] }[]
     > = {};
     for (const { name } of await indexedDB.databases()) {
-      if (!name || name === snapshot) continue;
+      // The app keeps empty scratch databases and replaces them on every load.
+      if (!name || name === snapshot || name.startsWith('cryptochat-scratch-')) continue;
       const db = await request(indexedDB.open(name));
       copy[name] = [];
       for (const store of Array.from(db.objectStoreNames)) {
@@ -106,6 +107,16 @@ test('a restored older copy of a browser profile is signed out before it decrypt
   // Put the older copy back and open the app.
   await alice.page.goto(live.url + '/dev/mail');
   await putStorageBack(alice.page);
+  let shownOld = false;
+  await alice.page.exposeFunction('sawOld', () => {
+    shownOld = true;
+  });
+  await alice.page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.body?.innerText.includes('Synthetic note before the copy.'))
+        void (window as unknown as { sawOld(): void }).sawOld();
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
   const decrypts: string[] = [];
   alice.page.on('request', (r) => {
     if (r.url().includes('/api/') && !r.url().endsWith('/api/me')) decrypts.push(r.url());
@@ -113,6 +124,7 @@ test('a restored older copy of a browser profile is signed out before it decrypt
   await alice.page.goto(live.url + '/');
   await expect(alice.page.getByText('older than what CryptoChat last saw')).toBeVisible();
   await expect(alice.page.getByLabel('Email address')).toBeVisible();
+  expect(shownOld).toBe(false);
   // The older copy made one call, the check, and nothing else before it was refused. The wipe
   // that follows only signs out.
   expect(decrypts.filter((url) => !url.endsWith('/api/logout'))).toEqual([]);

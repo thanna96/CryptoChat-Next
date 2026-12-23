@@ -215,8 +215,10 @@ test('a block looks like silence to the blocked sender, and deletion removes the
     await bob.page.getByRole('button', { name: 'Delete account' }).click();
     await bob.page.getByRole('button', { name: 'Delete account permanently' }).click();
     await expect(bob.page.getByText('Your account was deleted.', { exact: false })).toBeVisible();
+    // Soon, although her crypto client asks for the keys of an account that is gone.
     await expect(alice.page.getByRole('button', { name: new RegExp('^' + bob.name) })).toHaveCount(
       0,
+      { timeout: 5_000 },
     );
     await expect(alice.page.getByText('Synthetic note before a deletion.')).toHaveCount(0);
     await expect(alice.page.getByText('not delivered', { exact: false })).toHaveCount(0);

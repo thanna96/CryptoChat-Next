@@ -6,6 +6,8 @@ import {
   type VaultHeader,
   type VaultKeys,
 } from '../live/vault';
+import { storeDatabases } from './crypto/helpers';
+import { moveDatabases, removeDatabases, scrubbed } from './databases';
 
 const databaseName = 'cryptochat-live';
 const storeName = 'records';
@@ -29,9 +31,22 @@ function request<T>(operation: IDBRequest<T>): Promise<T> {
 export async function openKv(): Promise<{ kv: Kv; vault: Vault }> {
   if (typeof indexedDB === 'undefined') throw new Error('Local storage is not available.');
   if (!globalThis.crypto?.subtle) throw new Error('This page cannot encrypt local storage.');
-  const opening = indexedDB.open(databaseName, 1);
-  opening.onupgradeneeded = () => opening.result.createObjectStore(storeName);
-  const db = await request(opening);
+  const open = () => {
+    const opening = indexedDB.open(databaseName, 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore(storeName);
+    return request(opening);
+  };
+  // Nothing else has opened a database yet, so this is the moment to move all of them: the SDK
+  // keeps its own open until the page closes.
+  let db = await scrubbed(async () => {
+    await moveDatabases([databaseName]);
+    const opened = await open();
+    const header = (await request(
+      opened.transaction(storeName, 'readonly').objectStore(storeName).get(headerKey),
+    )) as VaultHeader | undefined;
+    if (header && !pendingWipe.get()) await moveDatabases(storeDatabases(header.storeName));
+    return opened;
+  });
   const store = () => db.transaction(storeName, 'readonly').objectStore(storeName);
   /**
    * A write counts only once its transaction has committed. A request can succeed in a
@@ -72,6 +87,14 @@ export async function openKv(): Promise<{ kv: Kv; vault: Vault }> {
     return run;
   };
 
+  /** Runs work on the closed database, then opens it again. */
+  const reopened = (work: () => Promise<void>) =>
+    scrubbed(async () => {
+      db.close();
+      await work();
+      db = await open();
+    });
+
   const kv: Kv = {
     get: <T>(key: string) =>
       inOrder(async () => {
@@ -106,15 +129,16 @@ export async function openKv(): Promise<{ kv: Kv; vault: Vault }> {
           .filter((entry) => entry !== null && entry.name.startsWith(prefix))
           .map((entry): [string, T] => [entry!.name.slice(prefix.length), entry!.value as T]);
       }),
-    // The header goes with the records. Chromium can keep the bytes of both until it compacts its
-    // files, so this does not stop someone who has those files and the passphrase.
+    // The header goes with the records. Clearing comes first and counts even if the rest fails.
     clear: () =>
       inOrder(async () => {
         await write((target) => target.clear());
         header = undefined;
         keys = null;
         unprotected = null;
+        await reopened(() => removeDatabases([databaseName]));
       }),
+    scrub: () => inOrder(() => reopened(() => moveDatabases([databaseName]))),
   };
   const vault: Vault = {
     state: () => (keys ? 'open' : header ? 'locked' : unprotected ? 'unprotected' : 'empty'),

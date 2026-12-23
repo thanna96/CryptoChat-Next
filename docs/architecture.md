@@ -38,7 +38,7 @@ If Bob first reads offline at day six, hour 23, his phone gets a full seven days
 
 ## M1 decision
 
-**The proofs are incomplete and a local build is under way.** The owner asked for a [functioning local build](decisions.md#a-functioning-local-build--16-december-2026-utc) on 16 December 2026. The [interim review](m1-review.md) records the failed interruption, rollback and restore checks, missing physical results and remaining decisions. Keep accounts and live delivery out of the default demo build. Hosting, real mail, signing and distribution stay blocked.
+**The owner decided on 23 December 2026 UTC to go ahead, on the web and with invented content only** ([decision](m1-review.md#decision)). The [M1 review](m1-review.md) records the evidence, what failed on the way and what still rests on trust. Keep accounts and live delivery out of the default demo build. Signing and distribution stay blocked.
 
 The [candidate evaluation](messaging-stacks.md) records the releases, local storage tests, potential hosts and remaining risks for [#5](https://github.com/thanna96/CryptoChat-Next/issues/5). Synapse's built-in retention failed the quiet-room test. Wire CoreCrypto remains an isolated experiment. The local build uses the Matrix crypto SDK behind an adapter with its own delivery service. No stack is approved for release.
 
@@ -62,4 +62,4 @@ Record versions, test conditions, failures and sanitized evidence per environmen
 
 Sign-in codes go to a loopback mail page. A sign-in alone never changes the active installation. Replacement needs an explicit confirmation naming the current installation, retires it first and starts a fresh identity. The service refuses a message until the contact is accepted and both people recorded a verification of the current identities.
 
-The build inherits the open [M1 findings](m1-review.md). A restored browser profile is retired when it next reaches the service, but a copy run outside the client still reads what it had not decrypted. The SDK deletes a received message key once used, although Chromium's files can keep old state longer. Undelivered ciphertext stays readable to the recipient's store. Text and keys in the browser are [encrypted under a passphrase](privacy.md#stored-data), which has had no independent review. Only Chromium and Playwright WebKit on one Mac have run it.
+The [M1 review](m1-review.md) lists what the build does not protect against. A restored browser profile is retired when it next reaches the service, but a copy run outside the client still reads what it had not decrypted. The SDK deletes a received message key once used, although the browser's files can keep old state until the next page load. Undelivered ciphertext stays readable to the recipient's store. Text and keys in the browser are [encrypted under a passphrase](privacy.md#stored-data), which has had no outside review. Only Chromium and Playwright WebKit on one Mac have run it.

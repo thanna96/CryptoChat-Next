@@ -1,6 +1,6 @@
 # Hosting the live build
 
-How to run the live build as one hosted service with real sign-in mail, for free, for one or two people. On 21 December 2026 the owner asked for a free setup and to go ahead with it ([decisions](decisions.md#free-hosting--21-december-2026-utc)). The [first deployment](#first-deployment) went live on 22 December 2026 UTC, for the owner's address only. On 23 December the owner [opened sign-up to any address](decisions.md#open-sign-up-and-brevo-mail--23-december-2026-utc). The owner creates the accounts and supplies the credentials. The hosted build is a test build. Its security has not been independently reviewed, and the [M1 review](m1-review.md) still lists open findings, so everyone who uses it should stick to invented names and text.
+How to run the live build as one hosted service with real sign-in mail, for free, for one or two people. On 21 December 2026 the owner asked for a free setup and to go ahead with it ([decisions](decisions.md#free-hosting--21-december-2026-utc)). The [first deployment](#first-deployment) went live on 22 December 2026 UTC, for the owner's address only. On 23 December the owner [opened sign-up to any address](decisions.md#open-sign-up-and-brevo-mail--23-december-2026-utc). The owner creates the accounts and supplies the credentials. The hosted build is a test build. Its security has not been independently reviewed, and the [M1 review](m1-review.md) lists what it does not protect against, so everyone who uses it should stick to invented names and text.
 
 The local build is unchanged: `npm run live` still runs on one machine with the development mail page. Everything below applies only when `CRYPTOCHAT_DEPLOYMENT=hosted`.
 
@@ -142,7 +142,7 @@ Start DMARC at `p=quarantine` once SPF and DKIM pass, then move to `p=reject`. S
 
 ## Who can sign up
 
-The deployment is open: any address receives a code. `CRYPTOCHAT_REGISTRATION=open` sets this and needs an empty allowlist. The owner chose it on 23 December 2026 while M1 findings were still open.
+The deployment is open: any address receives a code. `CRYPTOCHAT_REGISTRATION=open` sets this and needs an empty allowlist. The owner chose it on 23 December 2026 and kept it in the [go decision](m1-review.md#decision), against the reviewers' advice.
 
 Without that setting hosted mode starts closed. Only addresses in `CRYPTOCHAT_SIGN_IN_ALLOWLIST` receive a code. Any other address gets the same 202 answer with the same headers, goes through the same rate limits and database writes with a code nobody holds, and is sent nothing. The answer is the same in content, and mail is sent after the answer, so a mail server's delay cannot show who is listed. The screen says a code is on its way if the address may sign in. A code stops working if its address is removed from the list before it is used. Removing an address does not end an existing session: delete that account to do so.
 
@@ -213,7 +213,9 @@ On 22 December 2026 UTC the owner approved the deployment and `82542d5` went liv
 
 On 23 December 2026 UTC `1258af1` went live with open sign-up and Brevo. One sign-in code requested for the owner's address left Render on port 2525, and Brevo's log showed it delivered. Sign-up by a new address was not tested.
 
-These are checks of one deployment, not a security review.
+Later on 23 December `5a0d5e6` went live with the corrections up to #123. `/api/health` answered and the page served the new build. People who had verified each other before it have to compare emoji again.
+
+These are checks of the deployments, not a security review.
 
 ## Not yet verified
 

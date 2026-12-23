@@ -44,7 +44,7 @@ Signing in from a third profile offers to replace the installation. Replacing re
 
 The goal is private chat with automatic encryption. Two people will find each other by exact username, accept a contact request and verify each other before messaging. Each account uses either one iPhone or one browser profile at a time. Switching requires explicit replacement and fresh verification. History stays behind.
 
-**The local build runs ahead of the proofs.** The owner asked for a working app on 16 December 2026. The [M1 review](docs/m1-review.md) still records the failed and incomplete checks, what needs retesting and the scope choices, so nothing here is ready for real conversations. The [candidate comparison](docs/messaging-stacks.md) covers the assessed SDKs and services.
+**The local build is a test build.** The owner asked for a working app on 16 December 2026. On 23 December the owner decided to go ahead on the web, with invented content only. The [M1 review](docs/m1-review.md#decision) has the terms and the limits. No outside review has assessed the security, so nothing here is ready for real conversations. The [candidate comparison](docs/messaging-stacks.md) covers the assessed SDKs and services.
 
 The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [installation replacement and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full seven days for both people, so a read message lasts seven days after it was first seen. The demo illustrates the rule without deleting messages on a timer.
 

@@ -78,6 +78,14 @@ The owner chose the persimmon palette and approved the layout from three mockups
 
 The owner also asked for all demo warnings to go. The notice bars, the dialog footers and the demo disclaimers are removed from both builds. The landing page keeps its **Before you start** list, which was part of the approved layout and states that the security has not been independently reviewed. The demo still names its profile, settings and verification as samples. Nothing about the security of either build changed.
 
+## Go decision and no outside assessment · 23 December 2026 UTC
+
+The owner decided [#7](https://github.com/thanna96/CryptoChat-Next/issues/7): go, on the web only and with invented content only, with sign-up open to everyone. The reviewers support the build for the owner and one or two people they know and advise against strangers. The [decision](m1-review.md#decision) lists the two limits the owner accepts and the ones they wanted fixed.
+
+The owner also decided that the outside assessment in [#65](https://github.com/thanna96/CryptoChat-Next/issues/65) will never be done. No assessor was contacted. No text may claim or suggest that the security was independently assessed.
+
+The hosted build got the corrections up to [#123](https://github.com/thanna96/CryptoChat-Next/pull/123) the same day, with the owner's approval. A later deployment needs a new one.
+
 ## Trade-offs in the answers to #6 · 17 December 2026 UTC
 
 The answers to the two [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) findings, a restored browser profile and received message keys that could not be deleted, came with five trade-offs. The owner accepted all five:

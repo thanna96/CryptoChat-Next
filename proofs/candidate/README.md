@@ -92,7 +92,7 @@ An app can delete its own text, rotate the sender's session per message or per d
 
 ## Follow-up in the live build · 16 December 2026 UTC
 
-The live build's [crypto adapter](../../apps/client/src/platform/crypto.md) still uses Matrix Rust crypto WASM 18.9.2 and only its public API. It no longer uses Megolm. Each message is encrypted for the contact's one verified device with the SDK's `Device.encryptToDeviceEvent` (Olm) and decrypted with `receiveSyncChangesMsc4186` under `TrustRequirement.CrossSigned`. The encrypted payload binds the conversation and message ID. No protocol was added and nothing falls back to readable text.
+The live build's [crypto adapter](../../apps/client/src/platform/crypto.md) now uses Matrix Rust crypto WASM 19.3.1, where this proof ran 18.9.2, and only its public API. It no longer uses Megolm. Each message is encrypted for the contact's one verified device with the SDK's `Device.encryptToDeviceEvent` (Olm) and decrypted with `receiveSyncChangesMsc4186` under `TrustRequirement.CrossSigned`. The encrypted payload binds the conversation and message ID. No protocol was added and nothing falls back to readable text.
 
 ### Received message keys · fixed for handled messages
 

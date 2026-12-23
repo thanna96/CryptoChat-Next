@@ -36,20 +36,17 @@ const same = (pin: Pin, contact: Contact) =>
 /**
  * Checks a full contact list from the service against the pins.
  *
- * - A conversation seen for the first time is pinned unverified. When there were no pins at all
- *   (a new installation, or the first run of this version), each listed contact is pinned as
- *   verified if the service says this side verified it. The crypto session still refuses anyone it
- *   has not verified itself.
+ * - A conversation seen for the first time is pinned unverified, whatever the service says. Only a
+ *   verification completed in this installation changes that.
  * - A different identifier for a pinned conversation, or one crypto user ID or room ID in two
  *   conversations, holds every conversation involved. The hold lasts until the conversation
  *   leaves the list; nothing the service sends later lifts it.
  * - A conversation that leaves the list loses its pin.
  */
 export function pinContacts(previous: Pins | undefined, contacts: Contact[]): Pinned {
-  const adopt = previous === undefined;
   const before = previous ?? {};
   const pins: Pins = {};
-  let changed = adopt;
+  let changed = previous === undefined;
   for (const contact of contacts) {
     const pin = before[contact.conversationId];
     if (!pin) {
@@ -58,7 +55,7 @@ export function pinContacts(previous: Pins | undefined, contacts: Contact[]): Pi
         cryptoUserId: contact.cryptoUserId,
         roomId: contact.roomId,
         username: contact.username,
-        verified: adopt && contact.iVerified,
+        verified: false,
         conflict: false,
       };
     } else if (!pin.conflict && !same(pin, contact)) {
@@ -98,6 +95,7 @@ export function pinContacts(previous: Pins | undefined, contacts: Contact[]): Pi
       cryptoUserId: pin.cryptoUserId,
       roomId: pin.roomId,
       username: pin.username,
+      iVerified: contact.iVerified && pin.verified,
       canMessage: contact.canMessage && usable,
     };
   });

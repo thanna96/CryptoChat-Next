@@ -8,6 +8,7 @@ import type {
   Verification,
 } from '../apps/client/src/live/crypto-port.ts';
 import type { Kv, PendingWipe, Vault, VaultState } from '../apps/client/src/live/kv.ts';
+import type { Pins } from '../apps/client/src/live/pins.ts';
 
 export function memoryKv(): Kv & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>();
@@ -196,6 +197,17 @@ export function syncResponse(overrides: Partial<SyncResponse> = {}): SyncRespons
     updates: [],
     ...overrides,
   };
+}
+
+/** The pins after this browser verified these contacts itself. */
+export function verifiedPins(...contacts: Contact[]): Pins {
+  const listed = contacts.length ? contacts : [contact()];
+  return Object.fromEntries(
+    listed.map(({ conversationId, cryptoUserId, roomId, username }) => [
+      conversationId,
+      { cryptoUserId, roomId, username, verified: true, conflict: false },
+    ]),
+  );
 }
 
 export type { Verification };

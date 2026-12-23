@@ -159,7 +159,7 @@ test('recovery after losing the only browser profile starts fresh and needs veri
   await expect(said(recovered.page, 'Synthetic note before the loss.')).toHaveCount(0);
 });
 
-test('the lifetime explanation says expiry can still reveal roughly when a message was read', async ({
+test('the lifetime explanation says expiry can still reveal when a message was read', async ({
   browser,
   live,
   profiles,
@@ -172,7 +172,7 @@ test('the lifetime explanation says expiry can still reveal roughly when a messa
     alice.page.getByText('Turning off read indicators hides the read label.', { exact: false }),
   ).toBeVisible();
   await expect(
-    alice.page.getByText('can still work out roughly when it was first read', { exact: false }),
+    alice.page.getByText('can still work out when it was first read', { exact: false }),
   ).toBeVisible();
   await alice.page.getByRole('button', { name: 'Got it' }).click();
 });

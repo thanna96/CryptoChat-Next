@@ -14,6 +14,7 @@ import {
   memoryVault,
   memoryWipe,
   syncResponse,
+  verifiedPins,
 } from './live-client-fakes.ts';
 
 const t0 = 1_800_000_000;
@@ -55,6 +56,7 @@ const settle = async () => {
 async function engine(first: Contact[]) {
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins(...first));
   const port = fakeCrypto();
   const encryptedFor: string[] = [];
   const decryptedAs: string[] = [];
@@ -166,8 +168,8 @@ test('a known person in a new conversation waits for a verification in this brow
   live.stop();
 });
 
-test('pins: adoption, honest changes, conflicts and removal', () => {
-  // No pins yet: the list is adopted, verified where this side verified.
+test('pins: a first list, honest changes, conflicts and removal', () => {
+  // No pins yet: the list is pinned, and nobody counts as verified on the word of the service.
   const pending = contact({
     conversationId: 'c3',
     roomId: '!c3:local',
@@ -176,7 +178,11 @@ test('pins: adoption, honest changes, conflicts and removal', () => {
     iVerified: false,
     canMessage: false,
   });
-  const first = pinContacts(undefined, [robin, pending]);
+  const listed = pinContacts(undefined, [robin, pending]);
+  assert.equal(listed.pins.c1?.verified, false);
+  assert.equal(listed.contacts[0]?.iVerified, false);
+  assert.equal(listed.contacts[0]?.canMessage, false);
+  const first = { ...listed, pins: pinVerified(listed.pins, 'c1', '@robin:local') };
   assert.equal(first.pins.c1?.verified, true);
   assert.equal(first.pins.c3?.verified, false);
   assert.equal(first.conflicts.size, 0);

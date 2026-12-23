@@ -67,7 +67,7 @@ function explain(error: unknown) {
     case 'code_invalid':
       return 'That code is not right or has expired. Request a new one.';
     case 'grant_expired':
-      return 'Sign-in took too long. Start again with a new code.';
+      return 'This sign-in has ended. Start again with a new code.';
     case 'username_invalid':
       return 'Use 3 to 20 lowercase letters, digits or underscores, starting with a letter.';
     case 'username_taken':

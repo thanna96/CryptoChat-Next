@@ -17,22 +17,23 @@ services:
         value: '1'
       - key: CRYPTOCHAT_CLIENT_IP_HEADER
         value: cf-connecting-ip
-      # Render's free plan blocks ports 25, 465 and 587. Resend also offers TLS on 2465.
+      # Anyone with an email address can sign up. See docs/hosting.md before changing this.
+      - key: CRYPTOCHAT_REGISTRATION
+        value: open
+      # Render's free plan blocks ports 25, 465 and 587. Brevo also offers STARTTLS on 2525.
       - key: CRYPTOCHAT_SMTP_HOST
-        value: smtp.resend.com
+        value: smtp-relay.brevo.com
       - key: CRYPTOCHAT_SMTP_PORT
-        value: '2465'
+        value: '2525'
       - key: CRYPTOCHAT_SMTP_TLS
-        value: implicit
+        value: starttls
       - key: CRYPTOCHAT_SMTP_USER
-        value: resend
+        sync: false
       - key: CRYPTOCHAT_MAIL_FROM
-        value: CryptoChat <onboarding@resend.dev>
+        sync: false
       - key: CRYPTOCHAT_PUBLIC_ORIGIN
         sync: false
       - key: CRYPTOCHAT_DATABASE_URL
         sync: false
       - key: CRYPTOCHAT_SMTP_PASSWORD
-        sync: false
-      - key: CRYPTOCHAT_SIGN_IN_ALLOWLIST
         sync: false

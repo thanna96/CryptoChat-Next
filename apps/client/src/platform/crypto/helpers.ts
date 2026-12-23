@@ -57,6 +57,37 @@ export function onlySigningKey(json: string): string | undefined {
   }
 }
 
+/**
+ * The key names one side of an emoji comparison vouched for in its closing `mac` event, or
+ * undefined for any other event. The SDK checks the list but ignores a name it does not know.
+ */
+export function vouchedKeys(event: unknown): { flowId: string; names: string[] } | undefined {
+  const { type, content } = (event ?? {}) as {
+    type?: unknown;
+    content?: { transaction_id?: unknown; mac?: unknown } | null;
+  };
+  if (type !== 'm.key.verification.mac' || typeof content?.transaction_id !== 'string') {
+    return undefined;
+  }
+  const mac = typeof content.mac === 'object' && content.mac !== null ? content.mac : {};
+  return { flowId: content.transaction_id, names: Object.keys(mac) };
+}
+
+/**
+ * Whether every closing event seen for a comparison vouched for both the installation and this
+ * identity key. The service picks installation IDs, so one that equals the key proves nothing.
+ */
+export function vouchesFor(
+  seen: readonly (readonly string[])[],
+  deviceId: string | undefined,
+  key: string,
+): boolean {
+  if (!deviceId || deviceId === key || seen.length === 0) return false;
+  return seen.every(
+    (names) => names.includes('ed25519:' + deviceId) && names.includes('ed25519:' + key),
+  );
+}
+
 /** The SDK's Olm algorithm name for to-device encryption. */
 export const olmAlgorithm = 'm.olm.v1.curve25519-aes-sha2';
 /** The event type of a chat message inside an Olm-encrypted payload. */

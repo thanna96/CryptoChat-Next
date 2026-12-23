@@ -13,7 +13,11 @@ import {
   type LocalMessage,
 } from '../apps/client/src/live/model.ts';
 import { uuidv7 } from '../apps/client/src/live/uuid.ts';
-import { onlySigningKey } from '../apps/client/src/platform/crypto/helpers.ts';
+import {
+  onlySigningKey,
+  vouchedKeys,
+  vouchesFor,
+} from '../apps/client/src/platform/crypto/helpers.ts';
 import {
   contact,
   fakeCrypto,
@@ -334,4 +338,36 @@ test('an identity key counts only when it is the one key under its own name', ()
     'not json',
   ])
     assert.equal(onlySigningKey(bad), undefined, bad);
+});
+
+test('a comparison counts only for the identity key the contact vouched for in it', () => {
+  const mac = (keys: string[], flow: unknown = 'flow') => ({
+    type: 'm.key.verification.mac',
+    content: { transaction_id: flow, mac: Object.fromEntries(keys.map((name) => [name, 'x'])) },
+  });
+  const genuine = ['ed25519:DEVICE', 'ed25519:NEW'];
+  assert.deepEqual(vouchedKeys(mac(genuine)), { flowId: 'flow', names: genuine });
+  assert.deepEqual(
+    vouchedKeys({ type: 'm.key.verification.mac', content: { transaction_id: 'flow' } }),
+    { flowId: 'flow', names: [] },
+    'a closing event without a list still counts as one that vouched for nothing',
+  );
+  for (const other of [null, 'text', {}, mac(genuine, 1), { ...mac(genuine), type: 'm.dummy' }])
+    assert.equal(vouchedKeys(other), undefined);
+
+  assert.equal(vouchesFor([genuine], 'DEVICE', 'NEW'), true);
+  assert.equal(vouchesFor([genuine], 'DEVICE', 'OLD'), false, 'a replaced key');
+  assert.equal(vouchesFor([], 'DEVICE', 'NEW'), false, 'no closing event');
+  assert.equal(vouchesFor([genuine], undefined, 'NEW'), false, 'no installation');
+  const forged = ['ed25519:DEVICE', 'ed25519:OLD'];
+  for (const seen of [
+    [forged, genuine],
+    [genuine, forged],
+  ])
+    assert.equal(vouchesFor(seen, 'DEVICE', 'OLD'), false, 'a forged event beside the genuine one');
+  assert.equal(
+    vouchesFor([['ed25519:OLD', 'ed25519:NEW']], 'OLD', 'OLD'),
+    false,
+    'an installation ID that equals the replaced key',
+  );
 });

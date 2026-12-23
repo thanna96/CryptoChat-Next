@@ -22,6 +22,8 @@ import {
   requestKind,
   sentDecision,
   verificationState,
+  vouchedKeys,
+  vouchesFor,
   type MessagePayload,
   type OlmPosition,
 } from './helpers';
@@ -316,6 +318,7 @@ class MatrixSession {
       } finally {
         event.free();
       }
+      this.sawVouched(parsed);
       if (
         parsed.type === 'm.key.verification.request' &&
         typeof parsed.sender === 'string' &&
@@ -401,9 +404,16 @@ class MatrixSession {
     await this.recordVerified();
   }
 
+  /** Every event the SDK read goes through here, including one it ignored. */
+  private sawVouched(event: unknown): void {
+    const vouched = vouchedKeys(event);
+    if (vouched) this.verifications.get(vouched.flowId)?.vouched.push(vouched.names);
+  }
+
   /**
    * Records the key of every comparison both people confirmed. The SDK shows its own signature on
    * the contact's identity only once a key query returned it, so this also runs after each query.
+   * That signature can be from an earlier comparison, so this one must have covered the key itself.
    */
   private async recordVerified(): Promise<void> {
     for (const flow of this.verifications.values()) {
@@ -411,6 +421,7 @@ class MatrixSession {
       const userId = flow.peerUserId;
       const now = await this.published(userId);
       if (!now?.signed || now.key === undefined || now.key !== flow.key) continue;
+      if (!flow.covered(now.key)) continue;
       flow.recorded = true;
       await this.guard.advance({
         verified: { contact: await sha256(userId), digest: await keyDigest(userId, now.key) },
@@ -509,7 +520,7 @@ class MatrixSession {
     let recipientKey: string | undefined;
     try {
       // The text may only reach the contact's one installation, verified through their identity.
-      if (live.some((device) => !device.isVerified())) {
+      if (live.some((device) => !device.isCrossSigningTrusted())) {
         throw new CryptoRefused('unsigned_device', 'The contact has an unverified installation.');
       }
       if (live.length !== 1) {
@@ -564,7 +575,10 @@ class MatrixSession {
       for (const device of devices.devices()) {
         if (!device.isDeleted()) known = true;
         if (!found && !device.isDeleted() && device.curve25519Key?.toBase64() === senderKey) {
-          found = { deviceId: device.deviceId.toString(), verified: device.isVerified() };
+          found = {
+            deviceId: device.deviceId.toString(),
+            verified: device.isCrossSigningTrusted(),
+          };
         }
         device.free();
       }
@@ -643,6 +657,7 @@ class MatrixSession {
         } catch {
           continue;
         }
+        this.sawVouched(raw);
         text = payloadText(raw, { sender, roomId: envelope.roomId, messageId: envelope.messageId });
       } finally {
         item.free();
@@ -678,6 +693,8 @@ class VerificationFlow {
   key: string | null | undefined;
   /** The guard holds the key this comparison verified. */
   recorded = false;
+  /** The key names in each closing event for this comparison, genuine or not. */
+  readonly vouched: string[][] = [];
 
   constructor(
     session: MatrixSession,
@@ -766,6 +783,11 @@ class VerificationFlow {
   sawKey(key: string | undefined): void {
     if (this.key === undefined) this.key = key;
     else if (this.key !== key) this.key = null;
+  }
+
+  /** Whether the contact's own client vouched for this identity key in this comparison. */
+  covered(key: string): boolean {
+    return vouchesFor(this.vouched, this.sas?.otherDeviceId.toString(), key);
   }
 
   get presentable(): boolean {

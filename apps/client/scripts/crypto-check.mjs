@@ -113,7 +113,8 @@ function relayRequest({ user, device, kind, body, route }) {
 
 function listKeys(response, sender) {
   if (!relisted || sender.user !== ALICE) return response;
-  for (const part of ['device_keys', 'master_keys', 'self_signing_keys']) {
+  const identity = ['master_keys', 'self_signing_keys'];
+  for (const part of relisted.identityOnly ? identity : ['device_keys', ...identity]) {
     if (relisted.user in response[part])
       response[part][relisted.user] = structuredClone(relisted.keys[part][relisted.user]);
   }
@@ -1058,7 +1059,9 @@ async function main() {
       await bob.load();
       const oldStore = stores.bob;
       stores.bob = 'bob-' + randomUUID();
-      ids.bob = 'BOBNEW';
+      // The service picks installation IDs. This one equals the replaced identity's key, the worst
+      // case for the comparison in which that identity is listed again.
+      ids.bob = Object.values(firstKeys.master_keys[BOB].keys)[0];
       relay.register(BOB, ids.bob);
       const opened = await bob.call('open', {
         userId: BOB,
@@ -1145,6 +1148,29 @@ async function main() {
         currentView.ok && !currentView.ok.verified && currentView.ok.changed,
         json(currentView),
       );
+      // A real comparison with Bob's new installation while the service lists the replaced
+      // identity beside it. Both people see the same emoji, but Bob never vouched for that key.
+      relisted = { user: BOB, keys: firstKeys, identityOnly: true };
+      const mixed = await compare(alice, bob, BOB);
+      await alice.call('act', mixed.a, 'confirmMatch');
+      await settle();
+      await bob.call('act', mixed.b, 'confirmMatch');
+      await settle();
+      const mixedState = [(await view(alice, mixed.a)).state, (await view(bob, mixed.b)).state];
+      const mixedView = await alice.call('peer', BOB);
+      check(
+        'a comparison verifies no identity the contact did not vouch for',
+        mixedView.ok?.known && !mixedView.ok.verified && mixedView.ok.changed,
+        json([mixedState, mixedView]),
+      );
+      relisted = { user: BOB, keys: firstKeys };
+      const toMixed = await alice.call('encrypt', ROOM, BOB, 'synthetic text', randomUUID());
+      check(
+        'encrypt to the replaced installation is refused after that comparison',
+        toMixed.error === 'changed',
+        json(toMixed),
+      );
+      relisted = null;
       await verify(alice, ALICE, bob, BOB, 'verification after a relisted identity', true);
       const resumed = await exchange('after a relisted identity', alice, ALICE, bob, BOB);
       check('messages flow again', resumed.got === resumed.text, json(resumed.error));

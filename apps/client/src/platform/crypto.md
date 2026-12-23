@@ -54,7 +54,7 @@ The SDK does not release its IndexedDB connection on `close()`, so a store opene
 
 The SDK keeps trusting every identity this account ever signed. If the service lists a contact's replaced identity again, the SDK calls it verified, with no warning. The adapter therefore keeps its own record:
 
-1. When a comparison is done and the SDK shows its signature on the contact's identity, the guard stores a digest of that one identity key. A comparison during which the key changed records nothing.
+1. When a comparison is done and the SDK shows its signature on the contact's identity, the guard stores a digest of that one identity key. A comparison during which the key changed records nothing. The contact's client must also have vouched for that key in the comparison's closing `mac` event. The SDK ignores a listed identity that the event does not name, and its signature may be from an earlier comparison. An installation ID that equals the key does not count, because the service picks those IDs.
 2. `peer()`, `encrypt()` and `decrypt()` trust a contact only while the SDK does and the current key matches the record. A signed identity without a matching record counts as `changed`.
 3. Every key query compares the contact's key with the record. A different key deletes it for good, so an older identity that comes back needs a fresh comparison, and so does the current one afterwards.
 4. A master or self-signing key object must hold exactly one key under its own name.

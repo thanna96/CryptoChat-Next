@@ -66,6 +66,7 @@ export function Messages({ person, receipts, query, retry, compact, onPresented 
       )}
       {messages.map((message, i) => {
         const mine = message.from === 'me';
+        const unsent = message.delivery === 'failed';
         const speaker = mine ? 'You' : person.name;
         const previous = messages[i - 1],
           next = messages[i + 1];
@@ -93,7 +94,11 @@ export function Messages({ person, receipts, query, retry, compact, onPresented 
               )}
               <View style={[styles.content, compact && styles.smallContent, mine && styles.right]}>
                 <View
-                  style={[styles.bubble, mine ? styles.sent : styles.received]}
+                  style={[
+                    styles.bubble,
+                    mine ? styles.sent : styles.received,
+                    unsent && styles.unsent,
+                  ]}
                   // Web only: lets the thread tell which messages are actually on screen.
                   {...({ dataSet: { messageId: message.id } } as object)}
                 >
@@ -103,7 +108,7 @@ export function Messages({ person, receipts, query, retry, compact, onPresented 
                       Platform.OS === 'web' ? undefined : speaker + ', ' + message.text
                     }
                     selectable
-                    style={[styles.text, mine && styles.sentText]}
+                    style={[styles.text, mine && !unsent && styles.sentText]}
                   >
                     {message.text}
                   </Text>
@@ -149,7 +154,7 @@ function MessageStatus({
           style={[shared.row, styles.retry]}
           hitSlop={8}
         >
-          <Icon name="alert-circle-outline" size={15} color={colors.warning} />
+          <Icon name="alert-circle-outline" size={15} color={colors.fail} />
           <Text style={styles.error}>Failed · Retry</Text>
         </Pressable>
       ) : delivery === 'queued' ? (
@@ -205,28 +210,28 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   received: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderBottomLeftRadius: 6,
     borderWidth: 1,
-    borderColor: '#E0E9E6',
-    boxShadow: '0 1px 2px rgba(25,50,45,0.04)',
+    borderColor: colors.line,
   },
-  sent: { backgroundColor: colors.accent, borderBottomRightRadius: 6 },
+  sent: { backgroundColor: colors.main, borderBottomRightRadius: 6 },
+  unsent: { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.fail },
   text: { color: colors.ink, fontSize: 16, lineHeight: 23, flexShrink: 1 },
-  sentText: { color: colors.white },
+  sentText: { color: colors.onMain },
   status: { gap: 6, marginTop: 4, paddingHorizontal: 4, flexWrap: 'wrap' },
   stamp: { fontSize: 12, lineHeight: 17, color: colors.muted },
   read: { color: colors.accent },
   retry: { gap: 3, minHeight: 28 },
-  error: { fontSize: 13, fontWeight: '600', color: colors.warning },
+  error: { fontSize: 13, fontWeight: '600', color: colors.fail },
   note: { flexBasis: '100%', textAlign: 'right' },
   day: {
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 18,
     alignSelf: 'center',
-    backgroundColor: '#E6EEEC',
+    backgroundColor: colors.tint,
     marginVertical: 4,
   },
-  dayText: { color: '#4C6460', fontSize: 12, fontWeight: '600' },
+  dayText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
 });

@@ -19,7 +19,8 @@ test('a visitor reads the page, picks a way in and can come back', async ({
   await page.goto(live.url + '/');
   await expect(page.getByRole('heading', { level: 1, name: headline })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(page.getByText('Local development build', { exact: true })).toBeVisible();
+  // No bar about the build. The limits stay in the page itself.
+  await expect(page.getByText('Local development build', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Its security is unproven.', { exact: false })).toBeVisible();
   const levels = await page
     .getByRole('heading')
@@ -119,8 +120,20 @@ for (const [width, height] of [
     expect(wide).toEqual([]);
     await page.getByRole('link', { name: 'Privacy notes' }).scrollIntoViewIfNeeded();
     await expect(page.getByRole('link', { name: 'Privacy notes' })).toBeInViewport();
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await page.getByRole('heading', { level: 1 }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: info.outputPath(`landing-${width}.png`) });
+    // Judge the picture once its messages have arrived, not halfway through the fade.
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+    for (const theme of ['light', 'dark']) {
+      if (theme === 'dark') await page.getByRole('button', { name: 'Use dark mode' }).click();
+      expect((await new AxeBuilder({ page }).analyze()).violations, theme).toEqual([]);
+      await page.getByRole('heading', { level: 1 }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`landing-${width}-${theme}.png`) });
+    }
+    await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+    await expect(page.getByLabel('Email address')).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations, 'dark sign-in').toEqual([]);
+    await page.screenshot({ path: info.outputPath(`sign-in-${width}-dark.png`) });
+    await page.getByRole('button', { name: 'Use light mode' }).click();
+    expect((await new AxeBuilder({ page }).analyze()).violations, 'light sign-in').toEqual([]);
+    await page.screenshot({ path: info.outputPath(`sign-in-${width}-light.png`) });
   });
 }

@@ -23,7 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Inbox } from '../components/Inbox';
 import { Rail } from '../components/Rail';
 import { Thread, type ThreadTool } from '../components/Thread';
-import { Avatar, Button, colors, Icon, shared } from '../components/ui';
+import { Avatar, Button, colors, shared } from '../components/ui';
 import type { Action } from '../features/demo';
 import type { Filter } from '../features/demo';
 import { createCryptoPort } from '../platform/crypto';
@@ -46,7 +46,6 @@ export function LiveApp() {
   const role = useActiveTab();
   return (
     <SafeAreaView style={styles.root}>
-      <Notice />
       {role === 'active' ? (
         <Engine />
       ) : role === 'checking' ? (
@@ -63,17 +62,6 @@ export function LiveApp() {
         </Message>
       )}
     </SafeAreaView>
-  );
-}
-
-function Notice() {
-  return (
-    <View role="region" aria-label="About this build" style={[shared.row, styles.notice]}>
-      <Icon name="construct-outline" size={14} color={colors.accent} />
-      <Text style={styles.noticeText}>
-        <Text style={styles.brand}>{wording.build}</Text> · {wording.notice}
-      </Text>
-    </View>
   );
 }
 
@@ -272,21 +260,21 @@ function Messenger({ engine, state }: { engine: LiveEngine; state: EngineState }
         <View style={shared.flex}>
           {state.offline && (
             <View style={[shared.row, styles.offline]}>
-              <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
+              <Text accessibilityLiveRegion="polite" style={styles.statusText}>
                 Offline · Messages wait in the queue and send when {wording.service} answers.
               </Text>
             </View>
           )}
           {state.alert && (
             <View style={[shared.row, styles.offline]}>
-              <Text role="alert" style={styles.noticeText}>
+              <Text role="alert" style={styles.statusText}>
                 {state.alert}
               </Text>
             </View>
           )}
           {state.crypto === 'unavailable' && (
             <View style={[shared.row, styles.offline]}>
-              <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
+              <Text accessibilityLiveRegion="polite" style={styles.statusText}>
                 Encrypted chat is unavailable in this browser. Contacts work, but messages cannot be
                 sent or read.
               </Text>
@@ -461,33 +449,25 @@ function Pending({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.white },
+  root: { flex: 1, backgroundColor: colors.surface },
   shell: { flexDirection: 'row', flex: 1 },
   workspace: { flex: 1, flexDirection: 'row', minHeight: 0 },
-  list: { borderRightWidth: 1, borderColor: colors.border },
+  list: { borderRightWidth: 1, borderColor: colors.line },
   centered: { alignItems: 'center', justifyContent: 'center', padding: 22, gap: 12 },
   empty: { backgroundColor: colors.canvas },
   messageCard: { maxWidth: 420, gap: 10 },
-  notice: {
-    minHeight: 33,
-    paddingVertical: 6,
-    paddingHorizontal: 9,
-    justifyContent: 'center',
-    backgroundColor: '#FFF3D6',
-    gap: 6,
-  },
-  noticeText: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: '#5B4A1F',
+  statusText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+    color: colors.warnInk,
     flexShrink: 1,
     textAlign: 'center',
   },
-  brand: { fontWeight: '700' },
   offline: {
     minHeight: 36,
     padding: 7,
-    backgroundColor: '#FFF3D6',
+    backgroundColor: colors.warnBack,
     justifyContent: 'center',
     gap: 12,
   },

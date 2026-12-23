@@ -1,25 +1,36 @@
 * {
   -webkit-tap-highlight-color: transparent;
 }
-:focus-visible {
-  outline: 3px solid #217dc3;
-  outline-offset: -3px;
+/* Two rings, one of which stands out on any color of either theme. */
+:root {
+  --focus-outer: #10233a;
+  --focus-inner: #ffffff;
 }
-input:focus-visible,
-textarea:focus-visible {
+:root[data-theme='dark'] {
+  --focus-outer: #ffffff;
+  --focus-inner: #0b1522;
+}
+:root :focus-visible {
+  outline: 2px solid var(--focus-outer);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--focus-inner);
+}
+:root input:focus-visible,
+:root textarea:focus-visible {
   outline: none;
+  box-shadow: none;
 }
-div:has(> input:focus-visible),
-div:has(> textarea:focus-visible) {
-  box-shadow: 0 0 0 2px #127a69;
+:root div:has(> input:focus-visible),
+:root div:has(> textarea:focus-visible) {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 ::selection {
-  color: #0f302e;
-  background: #a9e7cf;
+  color: var(--ink);
+  background: var(--soft);
 }
 body {
   overscroll-behavior: none;
-  background: #f5f8f7;
+  background: var(--canvas);
 }
 #root {
   height: 100dvh;
@@ -29,12 +40,12 @@ textarea {
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: #b5c7c3 transparent;
+  scrollbar-color: var(--field) transparent;
 }
 /*
  * Short windows, such as 200% zoom on a laptop. Fixed headers and footers would leave no room
  * for chats or messages, so each panel scrolls as a whole and the conversation keeps a readable
- * height. The log leaves room for the header or search bar above it. The demo notice stays
+ * height. The log leaves room for the header or search bar above it. Status bars stay
  * outside these panels. Keep the query in step with viewport.ts.
  */
 @media (max-height: 439px) {
@@ -50,5 +61,38 @@ textarea {
   #chat-thread [role='log'] {
     flex: none;
     height: max(120px, calc(100dvh - 136px));
+  }
+}
+
+/*
+ * The picture on the landing page: messages arrive, then the oldest one fades. The still picture
+ * is the end state, shown at once when the visitor prefers reduced motion.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  [data-arrive] {
+    animation: arrive 0.5s both;
+  }
+  [data-arrive='2'] {
+    animation-delay: 0.25s;
+  }
+  [data-arrive='3'] {
+    animation-delay: 0.6s;
+  }
+  [data-fade] {
+    animation: fade 1.6s 2s both;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }

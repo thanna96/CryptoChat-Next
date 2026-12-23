@@ -2,7 +2,7 @@
 
 Read [README.md](README.md), [the decisions](docs/decisions.md) and [tracker #27](https://github.com/thanna96/CryptoChat-Next/issues/27) before changing behavior. The original planning files are historical. The owner’s latest instructions and confirmed issue criteria take precedence.
 
-- Keep the default M0 build local and synthetic. Preserve the visible demo notice and keep that build free of real accounts, secrets, messaging services and encryption claims.
+- Keep the default M0 build local and synthetic. The owner removed the demo and build notices on 23 December 2026: do not add them back, and keep the limits on the landing page. Keep the demo build free of real accounts, secrets, messaging services and encryption claims.
 - The owner asked for a functioning local build on 16 December 2026. The live build is separate from the demo and runs only against the local service on one machine, with a development mail sink and invented test people. It uses the SDK behind the client crypto adapter. Never invent a protocol or fall back to readable text. Its security properties stay unproven until the [M1 review](docs/m1-review.md) says otherwise.
 - The owner dropped physical iPhone tests on 16 December 2026. Never wait for or claim a hardware result. Web is the working target.
 - The owner asked for hosting and real mail soon on 17 December 2026. Prepare the hosted configuration in the open. Choose no provider, spend nothing, hold no credential and deploy nothing until the owner approves that step.

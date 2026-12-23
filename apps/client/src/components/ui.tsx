@@ -11,6 +11,7 @@ import {
   Image,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   View,
   type ViewInstance,
@@ -18,21 +19,9 @@ import {
 } from 'react-native';
 import { useFocusOnRemoval } from '../platform/keyboard';
 import { TextField } from '../platform/TextField';
+import { colors, useDarkMode } from '../platform/theme';
 
-export const colors = {
-  ink: '#152C2B',
-  muted: '#536B69',
-  subtle: '#607675',
-  border: '#E0E8E6',
-  accent: '#087661',
-  pressed: '#065E50',
-  mint: '#DCF4EC',
-  pale: '#F0F5F4',
-  white: '#FFFFFF',
-  canvas: '#F5F8F7',
-  rail: '#112F2D',
-  warning: '#A43B25',
-};
+export { colors };
 export type Glyph = ComponentProps<typeof Ionicons>['name'];
 
 export function Icon({
@@ -47,7 +36,16 @@ export function Icon({
   return <Ionicons name={name} size={size} color={color} accessible={false} aria-hidden />;
 }
 
-export function Avatar({ index, size = 46 }: { index: number; size?: number }) {
+export function Avatar({
+  index,
+  size = 46,
+  fill = colors.soft,
+}: {
+  index: number;
+  size?: number;
+  /** Behind the plain symbol, for a row that already has the soft color. */
+  fill?: string;
+}) {
   // The live build shows no portraits for real accounts: a negative index is a plain symbol.
   if (index < 0)
     return (
@@ -59,7 +57,7 @@ export function Avatar({ index, size = 46 }: { index: number; size?: number }) {
           borderRadius: size / 2,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: colors.mint,
+          backgroundColor: fill,
         }}
       >
         <Icon name="person" size={Math.round(size * 0.5)} color={colors.accent} />
@@ -74,7 +72,7 @@ export function Avatar({ index, size = 46 }: { index: number; size?: number }) {
         height: size,
         borderRadius: size / 2,
         overflow: 'hidden',
-        backgroundColor: colors.pale,
+        backgroundColor: colors.tint,
       }}
     >
       <Image
@@ -125,7 +123,7 @@ export function Tool({
       style={({ pressed, hovered }) => [
         styles.tool,
         {
-          backgroundColor: pressed || hovered ? (hover ?? colors.pale) : fill,
+          backgroundColor: pressed || hovered ? (hover ?? colors.tint) : fill,
           opacity: pressed ? 0.75 : 1,
         },
       ]}
@@ -139,11 +137,17 @@ export function Button({
   children,
   onPress,
   quiet = false,
+  hero = false,
+  small = false,
   disabled,
   label,
 }: {
   onPress: () => void;
   quiet?: boolean;
+  /** On the hero color, where the main color would not stand out. */
+  hero?: boolean;
+  /** Less space at the sides, for a narrow row. */
+  small?: boolean;
   disabled?: boolean;
   /** An accessible name when the visible text alone is not enough. */
   label?: string;
@@ -157,18 +161,89 @@ export function Button({
       onPress={onPress}
       style={({ pressed, hovered }) => [
         styles.button,
+        small && { paddingHorizontal: 11 },
+        quiet
+          ? { borderColor: hero ? colors.heroInk : colors.field }
+          : hero
+            ? styles.heroMain
+            : styles.main,
+        (pressed || hovered) &&
+          (quiet
+            ? { backgroundColor: hero ? colors.scrim : colors.tint }
+            : { backgroundColor: hero ? colors.heroPressed : colors.pressed }),
         disabled && { opacity: 0.55 },
-        {
-          backgroundColor: quiet
-            ? colors.pale
-            : pressed || hovered
-              ? colors.pressed
-              : colors.accent,
-        },
       ]}
     >
-      <Text style={[styles.buttonText, quiet && { color: colors.accent }]}>{children}</Text>
+      <Text
+        style={[
+          styles.buttonText,
+          {
+            color: quiet
+              ? hero
+                ? colors.heroInk
+                : colors.accent
+              : hero
+                ? colors.onHeroMain
+                : colors.onMain,
+          },
+        ]}
+      >
+        {children}
+      </Text>
     </Pressable>
+  );
+}
+
+/** An on and off control in the app's colors. */
+export function Flip({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <Switch
+      accessibilityLabel={label}
+      value={value}
+      onValueChange={onChange}
+      thumbColor={colors.knob}
+      trackColor={{ true: colors.main, false: colors.field }}
+      // Web only: the thumb would otherwise turn a stock teal when on.
+      {...({ activeThumbColor: colors.knob } as object)}
+    />
+  );
+}
+
+/** Turns dark mode on and off, as one icon. */
+export function ThemeTool({ color, hover }: { color?: string; hover?: string }) {
+  const { available, dark, toggle } = useDarkMode();
+  if (!available) return null;
+  return (
+    <Tool
+      label={dark ? 'Use light mode' : 'Use dark mode'}
+      icon={dark ? 'sunny-outline' : 'moon-outline'}
+      onPress={toggle}
+      color={color}
+      hover={hover}
+    />
+  );
+}
+
+/** The same choice as a labelled setting. */
+export function ThemeSetting() {
+  const { available, dark, toggle } = useDarkMode();
+  if (!available) return null;
+  return (
+    <View style={[shared.row, styles.setting]}>
+      <View style={shared.flex}>
+        <Text style={styles.settingName}>Dark mode</Text>
+        <Text style={shared.sub}>Remembered in this browser.</Text>
+      </View>
+      <Flip label="Dark mode" value={dark} onChange={toggle} />
+    </View>
   );
 }
 
@@ -201,7 +276,7 @@ export function Search({
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="search"
-        placeholderTextColor={colors.subtle}
+        placeholderTextColor={colors.muted}
         onChangeText={onChange}
         style={styles.searchText}
       />
@@ -236,21 +311,27 @@ export const shared = StyleSheet.create({
   empty: { textAlign: 'center', padding: 26, fontSize: 15, color: colors.muted, lineHeight: 22 },
 });
 const styles = StyleSheet.create({
-  tool: { height: 42, width: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21 },
+  tool: { height: 42, width: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
   button: {
     paddingHorizontal: 18,
     paddingVertical: 13,
-    borderRadius: 13,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 48,
   },
-  buttonText: { fontSize: 16, fontWeight: '600', color: colors.white },
+  main: { backgroundColor: colors.main },
+  heroMain: { backgroundColor: colors.heroMain },
+  buttonText: { fontSize: 16, fontWeight: '700' },
+  setting: { gap: 14, paddingVertical: 7 },
+  settingName: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 3 },
   search: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 13,
-    backgroundColor: colors.pale,
+    backgroundColor: colors.tint,
     paddingLeft: 14,
     gap: 9,
     minHeight: 44,

@@ -82,7 +82,7 @@ async function spokenPhrases(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByText(/Nothing is sent or encrypted/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
 });
 
 test('a keyboard journey opens a chat, searches and restores focus', async ({ page }) => {
@@ -337,7 +337,7 @@ test('a pending contact requires an explicit sample check and supports cancellat
     .click();
   await expect(composer(page)).toHaveCount(0);
   await button(page, 'Verify contact').click();
-  await expect(dialog(page).getByText('Example code only')).toBeVisible();
+  await expect(dialog(page).getByText('Example code')).toBeVisible();
   await button(page, 'Cancel').click();
   await expect(composer(page)).toHaveCount(0);
   await button(page, 'Verify contact').click();

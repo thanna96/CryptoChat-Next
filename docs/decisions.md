@@ -68,6 +68,12 @@ The owner also settled the two questions left open on 17 December. A native iPho
 
 The owner asked for a landing page with **Sign in** and **Sign up** ([#107](https://github.com/thanna96/CryptoChat-Next/issues/107)), a catchier description and a separate email for signing up. The page describes what the build does and lists its limits. It makes no claim about how safe the build is. Both buttons lead into one emailed-code flow, so neither shows whether an address has an account.
 
+## Persimmon look, dark mode and no build notices · 23 December 2026 UTC
+
+The owner chose the persimmon palette and approved the layout from three mockups ([#110](https://github.com/thanna96/CryptoChat-Next/issues/110)). It applies to every screen of the live build and to the demo. Everyone starts in light mode, whatever the system setting, and dark mode is a switch remembered in that browser. The [palette](../apps/client/src/platform/palette.ts) is the only place a color is written.
+
+The owner also asked for all demo warnings to go. The notice bars, the dialog footers and the demo disclaimers are removed from both builds. The landing page keeps its **Before you start** list, which was part of the approved layout and states that the security has not been independently reviewed. The demo still names its profile, settings and verification as samples. Nothing about the security of either build changed.
+
 ## Trade-offs in the answers to #6 · 17 December 2026 UTC
 
 The answers to the two [#6](https://github.com/thanna96/CryptoChat-Next/issues/6) findings, a restored browser profile and received message keys that could not be deleted, came with five trade-offs. The owner accepted all five:

@@ -1,0 +1,59 @@
+/* The values of palette.ts. Everyone starts in the light theme, whatever the system setting. */
+:root {
+  color-scheme: light;
+  --canvas: #f3f6f9;
+  --surface: #ffffff;
+  --ink: #10233a;
+  --muted: #50627a;
+  --line: #d8e0e8;
+  --field: #70839b;
+  --main: #c5380d;
+  --pressed: #a32c08;
+  --on-main: #ffffff;
+  --accent: #b0310a;
+  --soft: #ffe0d4;
+  --tint: #e8eef4;
+  --rail: #10233a;
+  --rail-hover: #223a57;
+  --rail-ink: #c9d8e8;
+  --hero: #c5380d;
+  --hero-ink: #ffffff;
+  --hero-main: #10233a;
+  --hero-pressed: #223a57;
+  --on-hero-main: #ffffff;
+  --warn-back: #ffefb8;
+  --warn-ink: #524000;
+  --fail: #8f0e3c;
+  --knob: #ffffff;
+  --shadow: #10233a24;
+  --scrim: #10233a73;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0b1522;
+  --surface: #142335;
+  --ink: #eaf1f8;
+  --muted: #a2b4c8;
+  --line: #2b3f57;
+  --field: #6f87a2;
+  --main: #ff8f63;
+  --pressed: #ffa884;
+  --on-main: #2a0e03;
+  --accent: #ffa884;
+  --soft: #4b2315;
+  --tint: #20344b;
+  --rail: #060d16;
+  --rail-hover: #1b2d42;
+  --rail-ink: #b9cbdd;
+  --hero: #7a2408;
+  --hero-ink: #ffede5;
+  --hero-main: #ffb595;
+  --hero-pressed: #ffcbb4;
+  --on-hero-main: #2a0e03;
+  --warn-back: #3a2f08;
+  --warn-ink: #ffe28f;
+  --fail: #ff9dbb;
+  --knob: #eaf1f8;
+  --shadow: #00000066;
+  --scrim: #000000a6;
+}

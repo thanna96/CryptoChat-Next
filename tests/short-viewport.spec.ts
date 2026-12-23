@@ -42,7 +42,7 @@ const button = (p: Page, name: string | RegExp) =>
   p.getByRole('button', { name, exact: typeof name === 'string' });
 const composer = (p: Page) => p.getByRole('textbox', { name: 'Message', exact: true });
 const messages = (p: Page) => p.getByRole('log', { name: 'Conversation messages' });
-const notice = (p: Page) => p.getByText(/Nothing is sent or encrypted/);
+const status = (p: Page) => p.getByText('Simulating offline');
 const mayaRow = (p: Page) =>
   p.locator('#chat-list-rows').getByRole('button', { name: /^Maya Chen/ });
 
@@ -107,7 +107,7 @@ async function doubleText(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(notice(page)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
 });
 
 for (const size of [
@@ -129,7 +129,7 @@ for (const size of [
     for (let i = 0; i < rows + 8 && reached < rows; i += 1) {
       await page.keyboard.press('Tab');
       if (await expectFocusVisible(page)) reached += 1;
-      await expectFullyVisible(notice(page), 'Demo notice');
+      await expectFullyVisible(status(page), 'Offline status');
     }
     expect(reached, 'Keyboard reached every inbox row').toBe(rows);
     expect(rows).toBeGreaterThan(4);
@@ -148,7 +148,7 @@ for (const size of [
     await expectFullyVisible(messages(page), 'Conversation log');
     await expectFullyVisible(match, 'Matching message');
     await expectFullyVisible(search, 'Conversation search');
-    await expectFullyVisible(notice(page), 'Demo notice');
+    await expectFullyVisible(status(page), 'Offline status');
     await expectFullyVisible(button(page, 'Reconnect demo'), 'Reconnect');
 
     // Tab onward to the composer; each stop stays in view.
@@ -164,8 +164,8 @@ for (const size of [
     await expect(sent).toHaveCount(1);
     await expectFullyVisible(sent, 'Sent message');
     await expectFullyVisible(composer(page), 'Composer');
-    await expectFullyVisible(notice(page), 'Demo notice');
-    // The page itself never scrolls; only the panels below the notice do.
+    await expectFullyVisible(status(page), 'Offline status');
+    // The page itself never scrolls; only the panels below the status do.
     expect(
       await page.evaluate(() => [
         document.documentElement.scrollWidth,
@@ -191,7 +191,7 @@ test('doubled text at 640 × 256 keeps a matching message and the composer reach
   const match = messages(page).getByText('Deal! Coffee before we head out?');
   await expect(match).toHaveCSS('font-size', '32px');
   await expectFullyVisible(match, 'Matching message');
-  await expectFullyVisible(notice(page), 'Demo notice');
+  await expectFullyVisible(status(page), 'Offline status');
   for (let i = 0; i < 8; i += 1) {
     await page.keyboard.press('Tab');
     await expectFocusVisible(page);
@@ -248,7 +248,7 @@ test('zooming keeps the focused inbox row and draft visible', async ({ page }) =
   await expect(button(page, 'Back to chats')).toBeVisible();
   await expect(draft).toBeFocused();
   await expectFullyVisible(draft, 'Draft after zoom');
-  await expectFullyVisible(notice(page), 'Demo notice');
+  await expectFullyVisible(status(page), 'Offline status');
 });
 
 test('zooming during a search keeps the match and search field together', async ({ page }) => {

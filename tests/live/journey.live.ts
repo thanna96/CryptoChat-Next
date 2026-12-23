@@ -27,7 +27,7 @@ test('two people sign in, connect, verify, chat, reload and survive a replacemen
   await test.step('both sign in with codes from the mail page and pick usernames', async () => {
     await signUp(alice, live);
     await signUp(bob, live);
-    await expect(alice.page.getByText('Local development build')).toBeVisible();
+    await expect(alice.page.getByRole('region', { name: 'About this build' })).toHaveCount(0);
   });
 
   await test.step('Alice adds Bob by exact username and Bob accepts', async () => {

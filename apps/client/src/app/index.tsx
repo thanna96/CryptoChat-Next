@@ -17,7 +17,7 @@ import { Dialogs, type Sheet } from '../components/Dialogs';
 import { Inbox } from '../components/Inbox';
 import { Rail } from '../components/Rail';
 import { Thread, type ThreadTool } from '../components/Thread';
-import { colors, Icon, shared } from '../components/ui';
+import { colors, shared } from '../components/ui';
 import { createDemo, reduceDemo, type Filter } from '../features/demo';
 import { focusThread, restoreFocus, useFocusOnRemoval, useShortcuts } from '../platform/keyboard';
 
@@ -125,16 +125,9 @@ function DemoHome() {
           <Rail settings={() => show('settings')} contacts={() => show('contacts')} inbox={inbox} />
         )}
         <View style={shared.flex}>
-          <View style={[shared.row, styles.notice]}>
-            <Icon name="flask-outline" size={14} color={colors.accent} />
-            <Text style={styles.noticeText}>
-              <Text style={styles.brand}>{compact ? 'Local demo' : 'CryptoChat demo'}</Text> ·
-              Nothing is sent or encrypted.
-            </Text>
-          </View>
           {demo.offline && (
             <View style={[shared.row, styles.offline]}>
-              <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
+              <Text accessibilityLiveRegion="polite" style={styles.statusText}>
                 Simulating offline
               </Text>
               <Pressable
@@ -234,32 +227,29 @@ const Home: () => React.JSX.Element =
 export default Home;
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.white },
+  root: { flex: 1, backgroundColor: colors.surface },
   shell: { flexDirection: 'row', flex: 1 },
   workspace: { flex: 1, flexDirection: 'row', minHeight: 0 },
-  list: { borderRightWidth: 1, borderColor: colors.border },
-  notice: {
-    minHeight: 33,
-    paddingVertical: 6,
-    paddingHorizontal: 9,
-    justifyContent: 'center',
-    backgroundColor: '#E9F6F1',
-    gap: 6,
-  },
-  noticeText: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: '#345B53',
+  list: { borderRightWidth: 1, borderColor: colors.line },
+  statusText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+    color: colors.warnInk,
     flexShrink: 1,
     textAlign: 'center',
   },
-  brand: { fontWeight: '700' },
   offline: {
     minHeight: 36,
     padding: 7,
-    backgroundColor: '#FFF3D6',
+    backgroundColor: colors.warnBack,
     justifyContent: 'center',
     gap: 12,
   },
-  reconnect: { fontSize: 14, fontWeight: '700', color: colors.pressed },
+  reconnect: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.warnInk,
+    textDecorationLine: 'underline',
+  },
 });

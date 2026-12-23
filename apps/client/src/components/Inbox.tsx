@@ -62,8 +62,8 @@ export function Inbox({
             onPress={onNewChat}
             size={23}
             color={colors.accent}
-            fill={colors.mint}
-            hover="#C7EBDF"
+            fill={colors.soft}
+            hover={colors.tint}
           />
         </View>
         <Search inputRef={searchRef} value={query} onChange={onSearch} placeholder="Search chats" />
@@ -120,7 +120,11 @@ export function Inbox({
                 active && styles.activeItem,
               ]}
             >
-              <Avatar index={thread.portrait} size={48} />
+              <Avatar
+                index={thread.portrait}
+                size={48}
+                fill={active ? colors.surface : undefined}
+              />
               <View style={[shared.flex, styles.details]}>
                 <View style={[shared.row, styles.between]}>
                   <Text numberOfLines={2} style={[styles.name, unread && styles.bold]}>
@@ -129,7 +133,7 @@ export function Inbox({
                   {last && <Text style={[styles.time, unread && styles.unreadTime]}>{time}</Text>}
                 </View>
                 <View style={[shared.row, styles.between]}>
-                  {failed && <Icon name="alert-circle" color={colors.warning} size={16} />}
+                  {failed && <Icon name="alert-circle" color={colors.fail} size={16} />}
                   {!thread.checked && (
                     <Icon name="shield-outline" size={15} color={colors.accent} />
                   )}
@@ -165,9 +169,9 @@ export function Inbox({
 }
 
 const styles = StyleSheet.create({
-  panel: { backgroundColor: colors.white },
+  panel: { backgroundColor: colors.surface },
   controls: { paddingHorizontal: 20, paddingTop: 19, paddingBottom: 13, gap: 16 },
-  heading: { fontSize: 29, fontWeight: '700', letterSpacing: -0.85, color: colors.ink },
+  heading: { fontSize: 29, fontWeight: '800', letterSpacing: -0.9, color: colors.ink },
   filters: { gap: 7, flexWrap: 'wrap' },
   chip: {
     minHeight: 34,
@@ -175,12 +179,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     paddingVertical: 7,
     borderRadius: 20,
-    backgroundColor: colors.pale,
+    backgroundColor: colors.tint,
   },
-  hoverChip: { backgroundColor: '#E0EAE8' },
-  selectedChip: { backgroundColor: colors.accent },
+  hoverChip: { backgroundColor: colors.line },
+  selectedChip: { backgroundColor: colors.main },
   chipText: { fontSize: 14, fontWeight: '500', color: colors.muted },
-  selectedText: { color: colors.white, fontWeight: '600' },
+  selectedText: { color: colors.onMain, fontWeight: '600' },
   rows: { paddingHorizontal: 10, paddingBottom: 20, gap: 3 },
   item: {
     minHeight: 78,
@@ -192,7 +196,7 @@ const styles = StyleSheet.create({
     gap: 13,
   },
   hoverItem: { backgroundColor: colors.canvas },
-  activeItem: { backgroundColor: '#E0F4ED' },
+  activeItem: { backgroundColor: colors.soft },
   details: { gap: 5 },
   between: { justifyContent: 'space-between', gap: 6 },
   name: { flexShrink: 1, fontSize: 16, fontWeight: '600', letterSpacing: -0.2, color: colors.ink },
@@ -206,9 +210,9 @@ const styles = StyleSheet.create({
     minHeight: 20,
     paddingHorizontal: 5,
     borderRadius: 11,
-    backgroundColor: colors.accent,
+    backgroundColor: colors.main,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  counter: { color: colors.white, fontSize: 12, fontWeight: '700' },
+  counter: { color: colors.onMain, fontSize: 12, fontWeight: '700' },
 });

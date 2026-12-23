@@ -95,7 +95,7 @@ export function Thread({
             style={({ hovered, pressed }) => [
               shared.row,
               styles.timer,
-              (hovered || pressed) && { backgroundColor: colors.mint },
+              (hovered || pressed) && { backgroundColor: colors.soft },
             ]}
           >
             <Icon name="timer-outline" size={17} />
@@ -163,9 +163,7 @@ export function Thread({
               <Text role="heading" aria-level={compact ? 1 : 2} style={shared.title}>
                 Verify {person.name} first
               </Text>
-              <Text style={styles.explanation}>
-                Practice comparing a code before opening the sample conversation.
-              </Text>
+              <Text style={styles.explanation}>Compare a code to open the conversation.</Text>
               <Button onPress={() => show('check')}>Verify contact</Button>
             </>
           )}
@@ -180,9 +178,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 25,
     paddingVertical: 16,
     minHeight: 82,
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
   },
   smallHeader: { paddingLeft: 2, paddingRight: 6, paddingVertical: 10, minHeight: 66 },
   who: { gap: 12 },
@@ -190,15 +188,15 @@ const styles = StyleSheet.create({
   heading: { flexShrink: 1 },
   username: { color: colors.muted, fontSize: 13, marginTop: 3 },
   timer: {
-    borderRadius: 22,
+    borderRadius: 12,
     minHeight: 36,
     paddingHorizontal: 12,
     gap: 6,
-    backgroundColor: colors.pale,
+    backgroundColor: colors.tint,
     marginRight: 12,
   },
   timerText: { fontSize: 13, color: colors.muted, fontWeight: '500' },
   pending: { flexGrow: 1, padding: 22, gap: 12, alignItems: 'center', justifyContent: 'center' },
   explanation: { ...shared.sub, textAlign: 'center', maxWidth: 290, marginBottom: 6 },
-  search: { paddingVertical: 10, paddingHorizontal: 20, backgroundColor: colors.white },
+  search: { paddingVertical: 10, paddingHorizontal: 20, backgroundColor: colors.surface },
 });

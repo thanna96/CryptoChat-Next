@@ -5,14 +5,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
   type ViewInstance,
 } from 'react-native';
 import type { Action, Demo } from '../features/demo';
 import { restoreFocus } from '../platform/keyboard';
-import { Avatar, Button, colors, Icon, Search, shared, Tool } from './ui';
+import { Avatar, Button, colors, Flip, Icon, Search, shared, ThemeSetting, Tool } from './ui';
 
 export type Sheet = 'settings' | 'contacts' | 'details' | 'expiry' | 'check';
 
@@ -46,12 +45,7 @@ function Toggle({
         <Text style={styles.name}>{title}</Text>
         <Text style={shared.sub}>{children}</Text>
       </View>
-      <Switch
-        accessibilityLabel={title}
-        value={value}
-        onValueChange={action}
-        trackColor={{ true: colors.accent, false: '#A6B8B4' }}
-      />
+      <Flip label={title} value={value} onChange={action} />
     </View>
   );
 }
@@ -84,7 +78,7 @@ function Choices({ demo, open }: { demo: Demo; open: (p: Conversation) => void }
           style={({ pressed, hovered }) => [
             shared.row,
             styles.contact,
-            (pressed || hovered) && { backgroundColor: colors.pale },
+            (pressed || hovered) && { backgroundColor: colors.tint },
           ]}
         >
           <Avatar index={person.portrait} size={40} />
@@ -160,6 +154,7 @@ export function Dialogs({ sheet, person, demo, dispatch, open, show, reset }: Pr
                 >
                   Hide read labels without changing when a message expires.
                 </Toggle>
+                <ThemeSetting />
                 <Button quiet onPress={() => show('expiry')}>
                   How expiry works
                 </Button>
@@ -198,12 +193,10 @@ export function Dialogs({ sheet, person, demo, dispatch, open, show, reset }: Pr
                 </Text>
                 <View style={styles.codeBox}>
                   <Text style={styles.code}>428 176</Text>
-                  <Text style={shared.sub}>Example code only</Text>
+                  <Text style={shared.sub}>Example code</Text>
                 </View>
                 {person.checked ? (
-                  <Text style={styles.copy}>
-                    Sample match complete. This demo cannot verify anyone’s identity.
-                  </Text>
+                  <Text style={styles.copy}>Sample match complete.</Text>
                 ) : (
                   <Button
                     onPress={() => {
@@ -235,15 +228,10 @@ export function Dialogs({ sheet, person, demo, dispatch, open, show, reset }: Pr
                   copies stay deleted. Hiding read indicators doesn’t hide when a message
                   disappears.
                 </Text>
-                <Text style={shared.sub}>
-                  This local demo illustrates the rule. Sample messages reset on reload and have no
-                  live timer.
-                </Text>
                 <Button onPress={close}>Got it</Button>
               </>
             )}
           </ScrollView>
-          <Text style={styles.notice}>Local demo · Nothing is sent or encrypted.</Text>
         </View>
       </View>
     </Modal>
@@ -255,44 +243,37 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(9,31,27,0.38)',
+    backgroundColor: colors.scrim,
     padding: 18,
   },
   card: {
     maxWidth: 415,
     width: '100%',
     maxHeight: '90%',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderRadius: 23,
     overflow: 'hidden',
-    boxShadow: '0 20px 76px rgba(25,45,40,0.16)',
+    boxShadow: `0 20px 76px ${colors.shadow}`,
   },
   top: {
     minHeight: 64,
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
   },
   body: { padding: 20, gap: 13 },
   profile: { alignItems: 'center', gap: 5, paddingBottom: 8 },
   copy: { fontSize: 15, lineHeight: 22, color: colors.ink },
   toggle: { gap: 14, paddingVertical: 7 },
   name: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 3 },
-  owner: { gap: 12, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 18 },
-  notice: {
-    fontSize: 12,
-    textAlign: 'center',
-    color: colors.muted,
-    backgroundColor: colors.canvas,
-    padding: 13,
-  },
+  owner: { gap: 12, borderBottomWidth: 1, borderColor: colors.line, paddingBottom: 18 },
   contact: { gap: 12, padding: 5, borderRadius: 12 },
   codeBox: {
     alignItems: 'center',
     gap: 4,
     padding: 17,
-    backgroundColor: colors.pale,
+    backgroundColor: colors.tint,
     borderRadius: 16,
   },
   code: { fontSize: 27, fontWeight: '600', letterSpacing: 5, color: colors.ink },

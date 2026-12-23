@@ -15,6 +15,7 @@ export default defineConfig(
   ]),
   js.configs.recommended,
   { files: ['**/*.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['apps/client/public/*.js'], languageOptions: { globals: globals.browser } },
   { files: ['**/*.{ts,tsx}'], extends: [tseslint.configs.recommended] },
   {
     files: ['apps/**/*.{ts,tsx}'],

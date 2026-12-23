@@ -8,20 +8,29 @@ const load = async (value: string | undefined, tag: string) => {
   return import('../apps/client/src/live/deployment.ts?' + tag);
 };
 
-test('the hosted wording says it is a test build and claims nothing about security', async () => {
+test('the hosted wording names the hosted service and claims nothing about security', async () => {
   const local = await load(undefined, 'local');
   const hosted = await load('hosted', 'hosted');
   delete process.env.EXPO_PUBLIC_CRYPTOCHAT_DEPLOYMENT;
   assert.equal(local.hosted, false);
-  assert.equal(local.wording.build, 'Local development build');
+  assert.equal(local.wording.service, 'the local service');
   assert.equal(hosted.hosted, true);
-  assert.equal(hosted.wording.build, 'Test build');
-  assert.match(hosted.wording.notice, /not independently reviewed/);
-  assert.match(hosted.wording.short, /Test build.*not independently reviewed.*invented/);
+  assert.equal(hosted.wording.service, 'the service');
   for (const text of Object.values(hosted.wording) as string[]) {
     assert.doesNotMatch(text, /local|machine|mail page|development/i, text);
     assert.doesNotMatch(text, /\b(secure|encrypted|private|safe|protected)\b/i, text);
   }
+});
+
+test('the landing page keeps its limits now that no bar repeats them', () => {
+  const landing = readFileSync('apps/client/src/live/Landing.tsx', 'utf8');
+  assert.match(
+    landing,
+    /This is a test build\. Its security has not been independently reviewed\./,
+  );
+  assert.match(landing, /Use invented names and text only\./);
+  assert.match(landing, /can still copy or photograph what you send/);
+  assert.match(landing, /Nobody can reset a forgotten passphrase/);
 });
 
 test('only the live build reads the deployment, so the demo build is unchanged', () => {

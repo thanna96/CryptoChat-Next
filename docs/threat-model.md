@@ -2,7 +2,7 @@
 
 **M0 is a local demonstration with synthetic data.** It must work without account credentials, a relay or a cryptographic session. Inspect application traffic while composing, retrying and navigating. No typed text, verification material or conversation metadata may leave the client. Avoid real messages, keys and account details even in screenshots.
 
-The [planned beta](architecture.md) aims to protect message content and prevent unauthorized contact or delivery. Everything below is a requirement to test. No security assessment has been completed.
+The [planned beta](architecture.md) aims to protect message content and prevent unauthorized contact or delivery. Everything below is a requirement to test. No outside [security assessment](assessment.md) has been completed.
 
 ## Trust boundaries
 

@@ -1,6 +1,6 @@
 # Security and privacy
 
-**Use invented messages, contacts and credentials only.** The M0 demo is for synthetic data. This project has no production messaging service or assurance of end-to-end encryption.
+**Use invented messages, contacts and credentials only.** The M0 demo is for synthetic data. A hosted test service exists for the owner's address only. No independent assessment has confirmed its encryption or any other security property. The planned [assessment](docs/assessment.md) is not under way.
 
 ## Report a suspected vulnerability privately
 

@@ -1,4 +1,5 @@
 import {
+  closeDialog,
   connect,
   expect,
   openChat,
@@ -65,4 +66,35 @@ test('a message sent while one person must verify again is kept, and the other i
   await alice.page.reload();
   await openChat(alice.page, bob.name);
   await expect(said(alice.page, 'Synthetic note meanwhile.')).toHaveCount(1);
+});
+
+test('two verified people can compare again, and a comparison can be given up half way', async ({
+  browser,
+  live,
+  profiles,
+}) => {
+  const alice = await person(browser, live, profiles, 'alice');
+  const bob = await person(browser, live, profiles, 'bob');
+  await connect(alice, bob, live);
+  const openCheck = async () => {
+    await alice.page.getByRole('button', { name: 'Chat options' }).click();
+    await alice.page.getByRole('button', { name: 'Verify again' }).click();
+  };
+
+  // Alice confirms and Bob never answers.
+  await openCheck();
+  await alice.page.getByRole('button', { name: `Start verification with @${bob.name}` }).click();
+  const accept = bob.page.getByRole('button', { name: `Accept verification from @${alice.name}` });
+  await accept.first().click();
+  await expect(bob.page.getByLabel('Emoji to compare')).toBeVisible();
+  await alice.page.getByRole('button', { name: 'They match' }).click();
+  await alice.page.getByRole('button', { name: 'Cancel verification' }).click();
+  for (const p of [alice, bob])
+    await expect(p.page.getByText('Verification was cancelled.')).toBeVisible();
+  await closeDialog(bob.page);
+
+  // The earlier verification still holds, and a new comparison works.
+  await verifyEachOther(alice, bob);
+  await send(alice.page, 'Synthetic note after comparing again.');
+  await expect(said(bob.page, 'Synthetic note after comparing again.')).toHaveCount(1);
 });

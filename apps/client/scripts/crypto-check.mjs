@@ -71,6 +71,9 @@ const traffic = [];
 const unsignedDevices = new Set();
 // Key claims the relay fails, as an interrupted Olm session setup.
 let failClaims = 0;
+// Keys the relay lists for a person instead of the current ones, as a service that lists a
+// replaced identity again. Only Alice asks for them.
+let relisted = null;
 // Cross-signing identities uploaded by Alice's and Bob's own installations.
 const identityUploads = () =>
   traffic.filter(
@@ -94,7 +97,7 @@ function relayRequest({ user, device, kind, body, route }) {
     case 'keys_upload':
       return relay.keysUpload(sender, body);
     case 'keys_query':
-      return relay.keysQuery(sender, body);
+      return listKeys(relay.keysQuery(sender, body), sender);
     case 'keys_claim':
       return relay.keysClaim(sender, body);
     case 'signatures_upload':
@@ -106,6 +109,15 @@ function relayRequest({ user, device, kind, body, route }) {
     default:
       throw new Error('Unknown request kind');
   }
+}
+
+function listKeys(response, sender) {
+  if (!relisted || sender.user !== ALICE) return response;
+  for (const part of ['device_keys', 'master_keys', 'self_signing_keys']) {
+    if (relisted.user in response[part])
+      response[part][relisted.user] = structuredClone(relisted.keys[part][relisted.user]);
+  }
+  return response;
 }
 
 function relaySync({ user, device }) {
@@ -572,9 +584,9 @@ async function main() {
         await openAs(copy, 'bob', { check: false });
         const bare = await copy.call('decrypt', item);
         check(
-          'without the guard, the restored SDK databases read the handled message again',
-          bare.ok === text,
-          json(bare.error),
+          'without the guard, nothing is read: the verified key went with it',
+          bare.error === 'undecryptable' && !bare.ok,
+          json(bare),
         );
         await copy.closeProfile();
       }
@@ -694,7 +706,7 @@ async function main() {
     }
 
     // 5. Mutual SAS verification.
-    async function verify(left, leftUser, right, rightUser, label) {
+    async function verify(left, leftUser, right, rightUser, label, rightTrusts = false) {
       const { a, b } = await compare(left, right, rightUser);
       const [va, vb] = [await view(left, a), await view(right, b)];
       check(
@@ -713,7 +725,10 @@ async function main() {
       const half = [await left.call('peer', rightUser), await right.call('peer', leftUser)];
       check(
         label + ': one confirmation completes neither side',
-        ha.state === 'waiting' && hb.state === 'comparing' && half.every((p) => !p.ok.verified),
+        ha.state === 'waiting' &&
+          hb.state === 'comparing' &&
+          !half[0].ok.verified &&
+          half[1].ok.verified === rightTrusts,
         json([ha.state, hb.state, half]),
       );
       await right.call('act', b, 'confirmMatch');
@@ -723,6 +738,11 @@ async function main() {
         label + ': both sides are done after both confirm',
         da.state === 'done' && db.state === 'done',
         json([da.state, db.state]),
+      );
+      check(
+        label + ': the contact is verified as soon as the comparison is done',
+        da.atDone?.verified === true && db.atDone?.verified === true,
+        json([da.atDone, db.atDone]),
       );
       check(
         label + ': subscribers heard the changes',
@@ -737,6 +757,10 @@ async function main() {
       );
     }
     await verify(alice, ALICE, bob, BOB, 'verification');
+    // What the relay listed for Bob's first identity, for the relisting check in part 9.
+    const firstKeys = structuredClone(
+      relay.keysQuery({ user: ALICE, device: ids.alice }, { device_keys: { [BOB]: [] } }),
+    );
 
     // 6. Encrypt and decrypt both ways.
     const uses = (who) => ({
@@ -1103,6 +1127,27 @@ async function main() {
         out.got === out.text && back.got === back.text,
         json([out.error, back.error]),
       );
+      // The service lists the replaced identity again. Alice signed it once, so the SDK still
+      // trusts it. Only the key she verified last may count.
+      relisted = { user: BOB, keys: firstKeys };
+      const relistedView = await alice.call('peer', BOB);
+      check(
+        'a replaced identity that is listed again counts as changed',
+        relistedView.ok?.known && !relistedView.ok.verified && relistedView.ok.changed,
+        json(relistedView),
+      );
+      const toOld = await alice.call('encrypt', ROOM, BOB, 'synthetic text', randomUUID());
+      check('encrypt to the replaced identity is refused', toOld.error === 'changed', json(toOld));
+      relisted = null;
+      const currentView = await alice.call('peer', BOB);
+      check(
+        'the current identity needs a fresh verification after that',
+        currentView.ok && !currentView.ok.verified && currentView.ok.changed,
+        json(currentView),
+      );
+      await verify(alice, ALICE, bob, BOB, 'verification after a relisted identity', true);
+      const resumed = await exchange('after a relisted identity', alice, ALICE, bob, BOB);
+      check('messages flow again', resumed.got === resumed.text, json(resumed.error));
       const lost = await bob.call('decrypt', toBob.envelope);
       check(
         'the new installation cannot read the old history',

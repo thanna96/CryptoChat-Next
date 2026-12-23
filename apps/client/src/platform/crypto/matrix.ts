@@ -14,6 +14,7 @@ import {
   olmContent,
   olmMessageFor,
   olmPosition,
+  onlySigningKey,
   outgoingPositions,
   payloadText,
   receivedDecision,
@@ -29,13 +30,15 @@ import { deleteStore, openGuard, pendingDeletes, type Guard } from './storage';
 
 // The live client's crypto, driven only through the Matrix Rust SDK's public WASM API. The SDK
 // makes every trust and decryption decision. This module moves its requests through `send`,
-// serializes access to its store and refuses anything it cannot prove.
+// serializes access to its store and refuses anything it cannot prove. It trusts a contact only
+// while the SDK does and their identity key is the one this installation verified last.
 //
 // Chat text travels as Olm-encrypted to-device content, produced by `Device.encryptToDeviceEvent`
 // and decrypted by `OlmMachine.receiveSyncChangesMsc4186`, the same Olm channel the SDK uses for
 // its own key traffic. Olm deletes each message key once it decrypts, so a retained ciphertext
 // cannot be read again by an installation that handled it. The guard database records every
-// Olm position sent and received and a counter that the service compares on every call.
+// Olm position sent and received, a digest of each verified identity key and a counter that the
+// service compares on every call.
 
 type Outgoing = {
   readonly id?: string;
@@ -70,6 +73,9 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Binds a contact's identity key to the contact, so a record never fits another person. */
+const keyDigest = (userId: string, key: string) => sha256(userId + '|' + key);
+
 async function processPending() {
   for (const name of pendingDeletes.list()) {
     if (touched.has(name)) continue;
@@ -90,6 +96,7 @@ export function createMatrixPort(load: () => Promise<SdkModule>): CryptoPort {
       }
       active.add(storeName);
       let guard: Guard | undefined;
+      let machine: Sdk.OlmMachine | undefined;
       try {
         guard = await openGuard(storeName);
         // The service compares the counter before the SDK reads its store or sends anything.
@@ -97,7 +104,7 @@ export function createMatrixPort(load: () => Promise<SdkModule>): CryptoPort {
         const sdk = await load();
         touched.add(storeName);
         const handle = await sdk.StoreHandle.openWithKey(storeName, options.storeKey);
-        const machine = await sdk.OlmMachine.initFromStore(
+        machine = await sdk.OlmMachine.initFromStore(
           new sdk.UserId(options.userId),
           new sdk.DeviceId(options.deviceId),
           handle,
@@ -106,6 +113,7 @@ export function createMatrixPort(load: () => Promise<SdkModule>): CryptoPort {
         await session.start();
         return session.api();
       } catch (error) {
+        machine?.close();
         guard?.close();
         active.delete(storeName);
         throw error;
@@ -216,6 +224,7 @@ class MatrixSession {
         JSON.stringify(response ?? {}),
       );
     }
+    if (kind === 'keys_query') await this.keysChanged(body);
   }
 
   /** Sends every request the SDK has queued until it has none left. */
@@ -313,10 +322,16 @@ class MatrixSession {
         parsed.sender !== this.own &&
         typeof parsed.content?.transaction_id === 'string'
       ) {
-        this.adoptIncoming(parsed.sender, parsed.content.transaction_id);
+        await this.adoptIncoming(parsed.sender, parsed.content.transaction_id);
       }
     }
-    await this.flush();
+    // Before the next key query, so the key is still the one the comparison covered.
+    await this.recordVerified();
+    // The SDK has the events now. What it wants to send stays queued if this fails, so a lost
+    // connection must not make the caller hand over the same events again.
+    await this.flush().catch((error: unknown) => {
+      if (this.rolledBack) throw error;
+    });
   }
 
   // -- Identity ------------------------------------------------------------------------------
@@ -327,17 +342,80 @@ class MatrixSession {
     return identity as Sdk.OtherUserIdentity | undefined;
   }
 
+  /** The SDK's current view of a contact. `key` is undefined unless there is one usable key. */
+  private async published(userId: string) {
+    const identity = await this.identity(userId);
+    if (!identity) return undefined;
+    try {
+      return {
+        signed: identity.isVerified() && !identity.hasVerificationViolation(),
+        violation: identity.hasVerificationViolation(),
+        key: onlySigningKey(identity.selfSigningKey) && onlySigningKey(identity.masterKey),
+      };
+    } finally {
+      identity.free();
+    }
+  }
+
+  /**
+   * How this installation sees a contact. The SDK trusts every identity this account ever signed,
+   * so on its own it would trust a replaced one again if the service listed it again. The guard
+   * holds the one key this installation verified last, and only that key counts.
+   */
+  private async trust(userId: string): Promise<PeerIdentity> {
+    const now = await this.published(userId);
+    if (!now) return { known: false, verified: false, changed: false };
+    const recorded = await this.guard.verified(await sha256(userId));
+    const same = now.key !== undefined && recorded === (await keyDigest(userId, now.key));
+    return {
+      known: true,
+      verified: now.signed && same,
+      changed: now.violation || (now.signed && !same),
+    };
+  }
+
   private async peer(userId: string): Promise<PeerIdentity> {
     await this.refresh([userId]);
-    const identity = await this.identity(userId);
-    if (!identity) return { known: false, verified: false, changed: false };
-    const view = {
-      known: true,
-      verified: identity.isVerified(),
-      changed: identity.hasVerificationViolation(),
-    };
-    identity.free();
-    return view;
+    return this.trust(userId);
+  }
+
+  /**
+   * Runs after every key query, the only place where the SDK's view of a contact changes. A key
+   * other than the verified one ends that verification for good. A comparison that was running
+   * while the key changed verifies nothing.
+   */
+  private async keysChanged(query: unknown): Promise<void> {
+    const users = Object.keys((query as { device_keys?: object } | null)?.device_keys ?? {});
+    for (const userId of users) {
+      if (userId === this.own) continue;
+      const key = (await this.published(userId))?.key;
+      for (const flow of this.verifications.values()) {
+        if (flow.peerUserId === userId) flow.sawKey(key);
+      }
+      const contact = await sha256(userId);
+      const recorded = await this.guard.verified(contact);
+      if (recorded === undefined) continue;
+      if (key !== undefined && recorded === (await keyDigest(userId, key))) continue;
+      await this.guard.advance({ verified: { contact, digest: null } });
+    }
+    await this.recordVerified();
+  }
+
+  /**
+   * Records the key of every comparison both people confirmed. The SDK shows its own signature on
+   * the contact's identity only once a key query returned it, so this also runs after each query.
+   */
+  private async recordVerified(): Promise<void> {
+    for (const flow of this.verifications.values()) {
+      if (flow.recorded || flow.state !== 'done') continue;
+      const userId = flow.peerUserId;
+      const now = await this.published(userId);
+      if (!now?.signed || now.key === undefined || now.key !== flow.key) continue;
+      flow.recorded = true;
+      await this.guard.advance({
+        verified: { contact: await sha256(userId), digest: await keyDigest(userId, now.key) },
+      });
+    }
   }
 
   // -- Verification --------------------------------------------------------------------------
@@ -354,23 +432,28 @@ class MatrixSession {
     }
     const device = live[0] as Sdk.Device;
     const [request, toDevice] = device.requestVerification([this.sdk.VerificationMethod.SasV1]);
-    const flow = this.track(request, false);
+    const flow = this.track(request, false, (await this.published(userId))?.key);
     await this.sendRequest(toDevice as Outgoing);
     return flow.view;
   }
 
-  private adoptIncoming(sender: string, flowId: string) {
+  private async adoptIncoming(sender: string, flowId: string) {
     if (this.verifications.has(flowId)) return;
+    const key = (await this.published(sender))?.key;
     const request = this.machine.getVerificationRequest(this.uid(sender), flowId);
     if (!request) return;
-    const flow = this.track(request, true);
+    const flow = this.track(request, true, key);
     for (const listener of this.verificationListeners) {
       queueMicrotask(() => listener(flow.view));
     }
   }
 
-  private track(request: Sdk.VerificationRequest, incoming: boolean): VerificationFlow {
-    const flow = new VerificationFlow(this, request, incoming);
+  private track(
+    request: Sdk.VerificationRequest,
+    incoming: boolean,
+    key: string | undefined,
+  ): VerificationFlow {
+    const flow = new VerificationFlow(this, request, incoming, key);
     this.verifications.set(request.flowId, flow);
     return flow;
   }
@@ -411,13 +494,10 @@ class MatrixSession {
     // Fetch the contact's keys now rather than trust the last sync, so a replacement that has not
     // been announced to this installation yet is still seen before anything is encrypted.
     await this.refresh([peerUserId]);
-    const identity = await this.identity(peerUserId);
-    if (!identity) {
+    const { known, verified, changed } = await this.trust(peerUserId);
+    if (!known) {
       throw new CryptoRefused('not_verified', 'The contact has no published identity.');
     }
-    const changed = identity.hasVerificationViolation();
-    const verified = identity.isVerified();
-    identity.free();
     if (changed) {
       throw new CryptoRefused('changed', 'The contact’s identity changed. Verify them again.');
     }
@@ -527,7 +607,7 @@ class MatrixSession {
       if (found.known) throw refuse();
       throw new CryptoRefused('missing_key', 'The sender’s keys have not arrived yet.');
     }
-    if (!device.verified) throw refuse();
+    if (!device.verified || !(await this.trust(sender)).verified) throw refuse();
     const key = receivedKey(content.sender_key, position);
     const decision = receivedDecision(await this.guard.received(key), envelope.messageId);
     if (decision === 'replayed') {
@@ -570,7 +650,8 @@ class MatrixSession {
     }
     // The key is gone either way. Remember the position so a replay is refused by name.
     if (consumed) await this.guard.advance({ received: { key, messageId: envelope.messageId } });
-    await this.flush();
+    // The text can never be read again, so it must not depend on what the SDK wants to send next.
+    void this.run(() => this.flush()).catch(() => undefined);
     if (text === null) throw refuse();
     return text;
   }
@@ -592,13 +673,25 @@ class VerificationFlow {
   private readonly session: MatrixSession;
   private readonly request: Sdk.VerificationRequest;
   readonly incoming: boolean;
+  readonly peerUserId: string;
+  /** The contact's identity key all along, or null once it changed during this comparison. */
+  key: string | null | undefined;
+  /** The guard holds the key this comparison verified. */
+  recorded = false;
 
-  constructor(session: MatrixSession, request: Sdk.VerificationRequest, incoming: boolean) {
+  constructor(
+    session: MatrixSession,
+    request: Sdk.VerificationRequest,
+    incoming: boolean,
+    key: string | undefined,
+  ) {
     this.session = session;
     this.request = request;
     this.incoming = incoming;
+    this.peerUserId = request.otherUserId.toString();
+    this.key = key;
     request.registerChangesCallback(async () => this.changed());
-    this.view = new VerificationView(this, request.flowId, request.otherUserId.toString());
+    this.view = new VerificationView(this, request.flowId, this.peerUserId);
   }
 
   get emoji() {
@@ -668,6 +761,11 @@ class VerificationFlow {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  sawKey(key: string | undefined): void {
+    if (this.key === undefined) this.key = key;
+    else if (this.key !== key) this.key = null;
   }
 
   get presentable(): boolean {

@@ -19,21 +19,26 @@ export type Guard = {
   sent(position: OlmPosition): Promise<SentRecord>;
   /** The message ID under which this installation decrypted an Olm message, if it did. */
   received(key: string): Promise<string | undefined>;
+  /** The digest of the identity key this installation verified for a contact, if it did. */
+  verified(contact: string): Promise<string | undefined>;
   /**
-   * Records Olm positions and advances the counter in one transaction that resolves only once it
-   * has committed, with strict durability where the browser supports it.
+   * Records Olm positions or a verified key and advances the counter in one transaction that
+   * resolves only once it has committed, with strict durability where the browser supports it.
    */
   advance(change: {
     sent?: { position: OlmPosition; digest: string }[];
     received?: { key: string; messageId: string };
+    /** `digest: null` forgets the key. */
+    verified?: { contact: string; digest: string | null };
   }): Promise<number>;
   close(): void;
 };
 
 /**
  * The adapter's own database next to the SDK's: the crypto state counter that the service
- * compares on every call, the last chain index sent under each ratchet key and the Olm messages
- * received. It holds no text and no key material.
+ * compares on every call, the last chain index sent under each ratchet key, the Olm messages
+ * received and a digest of each contact's verified identity key. It holds no text and no key
+ * material.
  */
 export async function openGuard(storeName: string): Promise<Guard> {
   const name = storeDatabases(storeName)[2] as string;
@@ -56,6 +61,7 @@ export async function openGuard(storeName: string): Promise<Guard> {
       digest: await read<string>('sent', ratchetKey + '|' + index),
     }),
     received: (key) => read<string>('received', key),
+    verified: (contact) => read<string>('meta', 'verified:' + contact),
     advance: async (change) => {
       const next = generation + 1;
       const tx = db.transaction(['meta', 'sent', 'received'], 'readwrite', {
@@ -73,6 +79,11 @@ export async function openGuard(storeName: string): Promise<Guard> {
       }
       if (change.received) {
         tx.objectStore('received').put(change.received.messageId, change.received.key);
+      }
+      if (change.verified) {
+        const { contact, digest } = change.verified;
+        if (digest === null) tx.objectStore('meta').delete('verified:' + contact);
+        else tx.objectStore('meta').put(digest, 'verified:' + contact);
       }
       tx.objectStore('meta').put(next, 'generation');
       await new Promise<void>((resolve, reject) => {

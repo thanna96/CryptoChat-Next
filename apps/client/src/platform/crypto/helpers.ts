@@ -41,6 +41,22 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary).replace(/=+$/, '');
 }
 
+/**
+ * The one Ed25519 key of a published master or self-signing key, or undefined when the object does
+ * not hold exactly one key under its own name. With a second key in it, the key two people compared
+ * and the key that signs could differ.
+ */
+export function onlySigningKey(json: string): string | undefined {
+  try {
+    const entries = Object.entries((JSON.parse(json) as { keys: Record<string, unknown> }).keys);
+    const [name, value] = entries[0] ?? [];
+    if (entries.length !== 1 || typeof value !== 'string' || !value) return undefined;
+    return name === 'ed25519:' + value ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The SDK's Olm algorithm name for to-device encryption. */
 export const olmAlgorithm = 'm.olm.v1.curve25519-aes-sha2';
 /** The event type of a chat message inside an Olm-encrypted payload. */

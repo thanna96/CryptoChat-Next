@@ -46,7 +46,6 @@ const limits = [
     ? 'This is a test build. Its security has not been independently reviewed.'
     : 'This is a local development build. Its security is unproven.',
   'Use invented names and text only.',
-  ...(hosted ? ['Codes go to invited addresses only.'] : []),
   'The other person can still copy or photograph what you send.',
   'It runs on the web only and sends no notifications.',
   'Nobody can reset a forgotten passphrase.',
@@ -108,7 +107,6 @@ export function Landing({ start }: { start: (purpose: CodePurpose) => void }) {
                   Sign in
                 </Button>
               </View>
-              {hosted && <Text style={styles.fine}>Invited addresses only for now.</Text>}
             </View>
             <View style={wide && shared.flex}>
               <Preview />
@@ -352,7 +350,6 @@ const styles = StyleSheet.create({
   headlineMedium: { fontSize: 64, lineHeight: 63, letterSpacing: -3 },
   headlineWide: { fontSize: 82, lineHeight: 80, letterSpacing: -4 },
   lead: { fontSize: 19, lineHeight: 28, color: colors.heroInk, maxWidth: 480 },
-  fine: { fontSize: 15, lineHeight: 21, color: colors.heroInk },
   preview: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: 26,

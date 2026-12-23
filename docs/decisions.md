@@ -68,6 +68,10 @@ The owner also settled the two questions left open on 17 December. A native iPho
 
 The owner asked for a landing page with **Sign in** and **Sign up** ([#107](https://github.com/thanna96/CryptoChat-Next/issues/107)), a catchier description and a separate email for signing up. The page describes what the build does and lists its limits. It makes no claim about how safe the build is. Both buttons lead into one emailed-code flow, so neither shows whether an address has an account.
 
+## Open sign-up and Brevo mail · 23 December 2026 UTC
+
+The owner asked for anyone with an email address to be able to sign up to the hosted build, without buying a domain. Resend's shared sender reaches only its account holder, so mail moved to Brevo, which confirms a single sender address. The [M1 findings](m1-review.md) stay open and the build still has no independent review. The landing page keeps saying so and asks for invented names and text. Codes from a free mail address can land in spam. A domain and any spending still need separate approval.
+
 ## Persimmon look, dark mode and no build notices · 23 December 2026 UTC
 
 The owner chose the persimmon palette and approved the layout from three mockups ([#110](https://github.com/thanna96/CryptoChat-Next/issues/110)). It applies to every screen of the live build and to the demo. Everyone starts in light mode, whatever the system setting, and dark mode is a switch remembered in that browser. The [palette](../apps/client/src/platform/palette.ts) is the only place a color is written.

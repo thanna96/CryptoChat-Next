@@ -244,7 +244,6 @@ export function SignIn({ api, mailPage, notice, purpose, onPurpose, onBack, onEn
             {signingUp
               ? 'Enter your email address and we send you a sign-up code. Next, you pick a username and a passphrase.'
               : 'Enter your email address and we send you a sign-in code.'}
-            {hosted && ' Codes go to invited addresses only.'}
           </Text>
           <Field
             label="Email address"
@@ -274,8 +273,8 @@ export function SignIn({ api, mailPage, notice, purpose, onPurpose, onBack, onEn
           {hosted ? (
             <Text style={shared.sub}>
               {signingUp
-                ? 'If this address is invited, a sign-up email is on its way to its inbox. The code in it works for 10 minutes.'
-                : 'If this address may sign in, a code is on its way to its inbox. It works for 10 minutes.'}
+                ? 'If this address may sign up, an email is on its way to its inbox. Check spam too. The code in it works for 10 minutes.'
+                : 'If this address may sign in, a code is on its way to its inbox. Check spam too. It works for 10 minutes.'}
             </Text>
           ) : (
             <>

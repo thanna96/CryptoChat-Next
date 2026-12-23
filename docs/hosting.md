@@ -1,31 +1,32 @@
 # Hosting the live build
 
-How to run the live build as one hosted service with real sign-in mail, for free, for one or two people. On 21 December 2026 the owner asked for a free setup and to go ahead with it ([decisions](decisions.md#free-hosting--21-december-2026-utc)). The [first deployment](#first-deployment) went live on 22 December 2026 UTC, for the owner's address only. The owner creates the accounts and supplies the credentials. The hosted build is a test build. Its security has not been independently reviewed, and the [M1 review](m1-review.md) still lists open findings, so the deployment is for the owner alone and uses invented names and text.
+How to run the live build as one hosted service with real sign-in mail, for free, for one or two people. On 21 December 2026 the owner asked for a free setup and to go ahead with it ([decisions](decisions.md#free-hosting--21-december-2026-utc)). The [first deployment](#first-deployment) went live on 22 December 2026 UTC, for the owner's address only. On 23 December the owner [opened sign-up to any address](decisions.md#open-sign-up-and-brevo-mail--23-december-2026-utc). The owner creates the accounts and supplies the credentials. The hosted build is a test build. Its security has not been independently reviewed, and the [M1 review](m1-review.md) still lists open findings, so everyone who uses it should stick to invented names and text.
 
 The local build is unchanged: `npm run live` still runs on one machine with the development mail page. Everything below applies only when `CRYPTOCHAT_DEPLOYMENT=hosted`.
 
 ## Set it up for free
 
-Three free accounts, no domain and no payment card: [Render](https://render.com) runs the app, [Neon](https://neon.com) holds the database and [Resend](https://resend.com) sends the sign-in code. Leave payment methods off all three. Render and Neon then stop at a limit instead of charging. If Render asks for a card before it accepts the blueprint, stop there and create a free web service by hand from the same repository with the values in `render.yaml`. [`render.yaml`](../render.yaml) holds every setting that is not secret.
+Three free accounts, no domain and no payment card: [Render](https://render.com) runs the app, [Neon](https://neon.com) holds the database and [Brevo](https://www.brevo.com) sends the sign-in code. Leave payment methods off all three. Render and Neon then stop at a limit instead of charging. If Render asks for a card before it accepts the blueprint, stop there and create a free web service by hand from the same repository with the values in `render.yaml`. [`render.yaml`](../render.yaml) holds every setting that is not secret.
 
 1. **Neon.** Create a project with **PostgreSQL 16** in **AWS US East (N. Virginia)**, next to the app. Open **Connect**, turn **Connection pooling** off and copy the connection string. Its host must not contain `-pooler`.
-2. **Resend.** Sign up with the address you will sign in to CryptoChat with. Without a domain, Resend delivers only to that address. Create an API key with **Sending access**.
-3. **Render.** Sign in and open [the blueprint](https://render.com/deploy?repo=https://github.com/thanna96/CryptoChat-Next). Enter the four values it asks for. Type them only there, never in the repository, an issue or a chat:
+2. **Brevo.** Create a free account. Under **Senders, domains, IPs**, add a sender with an address you control and confirm it. No domain is needed, but recipients may see the address. Under **SMTP & API**, note the login and generate an SMTP key, not an API key. A key expires on its set date and after 90 days without use. Brevo can block unknown addresses for SMTP keys. If it does, add the outbound ranges that Render lists under **Connect** to **Security → Authorized IPs**. Other Render services share those ranges, so the key still has to stay secret.
+3. **Render.** Sign in and open [the blueprint](https://render.com/deploy?repo=https://github.com/thanna96/CryptoChat-Next). Enter the five values it asks for. Type them only there, never in the repository, an issue or a chat:
 
-   | Name                           | Value                                  |
-   | ------------------------------ | -------------------------------------- |
-   | `CRYPTOCHAT_PUBLIC_ORIGIN`     | `https://cryptochat-next.onrender.com` |
-   | `CRYPTOCHAT_DATABASE_URL`      | The Neon connection string             |
-   | `CRYPTOCHAT_SMTP_PASSWORD`     | The Resend API key                     |
-   | `CRYPTOCHAT_SIGN_IN_ALLOWLIST` | The address you used for Resend        |
+   | Name                       | Value                                      |
+   | -------------------------- | ------------------------------------------ |
+   | `CRYPTOCHAT_PUBLIC_ORIGIN` | `https://cryptochat-next.onrender.com`     |
+   | `CRYPTOCHAT_DATABASE_URL`  | The Neon connection string                 |
+   | `CRYPTOCHAT_SMTP_USER`     | The SMTP login Brevo shows                 |
+   | `CRYPTOCHAT_SMTP_PASSWORD` | The Brevo SMTP key                         |
+   | `CRYPTOCHAT_MAIL_FROM`     | `CryptoChat <the address Brevo confirmed>` |
 
 4. **Check the address.** If the name was taken, Render adds a suffix. Copy the real address from the top of the service page into `CRYPTOCHAT_PUBLIC_ORIGIN` and save. Until they match, every page answers 421.
 5. **Turn Auto Sync off** in the blueprint's settings, so a change to `render.yaml` waits for you.
 6. **Try it.** Open the address, request a code, sign in, pick a username and set a passphrase for this browser. Nobody can reset the passphrase. Then work through [what is not yet verified](#not-yet-verified).
 
-**A second person** needs a domain, because Resend's shared sender reaches only its account holder. A domain is the one thing here that costs money, usually about $10–15 a year. Verify it in Resend with [these records](#dns-for-mail), change `CRYPTOCHAT_MAIL_FROM` and add their address to the allowlist. Letting anyone else in is a separate owner decision.
+**Other people** can sign up with any address. To limit sign-up again, set `CRYPTOCHAT_REGISTRATION=allowlist` and list the addresses in `CRYPTOCHAT_SIGN_IN_ALLOWLIST` ([sign-up](#who-can-sign-up)).
 
-**An invented second person** needs no domain. Resend refuses an alias of the account's address (`EMESSAGE 550`), but accepts its own [test addresses](https://resend.com/docs/dashboard/emails/send-test-emails), such as `delivered+label@resend.dev`, and shows the mail in the account's dashboard. Add one to the allowlist, read the code there and take the address off the list afterwards. That ends new codes, not the session already open.
+**Codes can land in spam.** Brevo marks a sender on a free mail domain such as gmail.com as not recommended and replaces it with an address at `brevosend.com` that keeps the part before the `@`. A domain gives the mail its own sender. It is the one thing here that costs money, usually about $10–15 a year, and needs the owner's approval. Verify it with [these records](#dns-for-mail) and change `CRYPTOCHAT_MAIL_FROM`.
 
 ## What free means here
 
@@ -33,7 +34,8 @@ Three free accounts, no domain and no payment card: [Render](https://render.com)
 - **Lock it or close the tab when you are done.** Neon allows 100 compute hours a month for each project, which is about 400 hours awake at its smallest size ([plans](https://neon.com/docs/introduction/plans)). Being awake all month needs about 720, and the database would then stop until the next month.
 - **Expired messages can stay stored while the app sleeps.** The sweep that clears them runs only while the app is awake. An expired message is never served, because every read checks its deadline first. Its ciphertext stays in the database until the next visit, so the seven-day limit holds for reading but not for storage.
 - **Six hours of recovery.** Neon keeps up to six hours of history, and there is no other backup. After a longer unnoticed failure, treat the data as lost. That also means deleted data leaves the history sooner than on a paid plan.
-- **Resend keeps each message for 30 days**, with the address and the code ([retention](https://resend.com/docs/knowledge-base/account-quotas-and-limits)). A code is useless after ten minutes or one use.
+- **Brevo keeps its own record of each message**, with the address and possibly the code. How long is not yet confirmed. A code is useless after ten minutes or one use.
+- **Anyone can use up the day's mail.** Brevo's free plan sends 300 messages a day. The [limits](../apps/service/README.md#public-entry-points) count each address and each client, not the whole service, so many clients together could reach it. Codes then stop for everyone until the next day.
 
 ## Shape
 
@@ -63,7 +65,7 @@ Hosted mode refuses to start when anything below is missing or wrong, and it nam
 | `CRYPTOCHAT_DATABASE_CA` or `CRYPTOCHAT_DATABASE_CA_FILE`                                              | When the provider has its own CA | The provider's CA certificate as PEM text, or a path to it. Without it the system trust store is used.                                                                                                                                                                                                                                                  |
 | `CRYPTOCHAT_MAIL`                                                                                      | `smtp` or unset                  | Hosted mode sends by SMTP only. `sink` is refused.                                                                                                                                                                                                                                                                                                      |
 | `CRYPTOCHAT_SMTP_HOST`                                                                                 | Required                         | The provider's SMTP host name.                                                                                                                                                                                                                                                                                                                          |
-| `CRYPTOCHAT_SMTP_PORT`                                                                                 | Default `465`                    | `465` for implicit TLS, `587` for STARTTLS. Render's free plan blocks both, so the free setup uses Resend's `2465`.                                                                                                                                                                                                                                     |
+| `CRYPTOCHAT_SMTP_PORT`                                                                                 | Default `465`                    | `465` for implicit TLS, `587` for STARTTLS. Render's free plan blocks both, so the free setup uses Brevo's `2525` with STARTTLS.                                                                                                                                                                                                                        |
 | `CRYPTOCHAT_SMTP_TLS`                                                                                  | Default from the port            | `implicit` or `starttls`. The default is `implicit` on 465 only, so set it for 2465. Both require TLS 1.2 or later with a verified certificate. A server that does not offer STARTTLS is sent nothing, not even the password.                                                                                                                           |
 | `CRYPTOCHAT_SMTP_USER`, `CRYPTOCHAT_SMTP_PASSWORD`                                                     | Both or neither (secret)         | SMTP credentials. `CRYPTOCHAT_SMTP_PASSWORD_FILE` reads the password from a file.                                                                                                                                                                                                                                                                       |
 | `CRYPTOCHAT_SMTP_CA` or `CRYPTOCHAT_SMTP_CA_FILE`                                                      | Rarely                           | A private CA for a relay. Public providers need none.                                                                                                                                                                                                                                                                                                   |
@@ -121,7 +123,7 @@ Its security has not been independently reviewed.
 
 **Sign up** sends its own message, with the subject `Finish signing up for CryptoChat`. It carries the code and says what comes next: a username and a passphrase. The person's choice words the mail and nothing else. The service does not look the address up, so the mail says that an existing account is signed in instead, and either code works either way.
 
-Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Each provider in the cost table has it off by default.
+Delivery happens after the answer, two at a time, with at most 100 waiting. A slow or failing server changes neither the answer nor its timing, and the caller never learns whether the address is listed or exists. A failure logs an error code only, such as `Sign-in mail failed: EENVELOPE 550`, because SMTP replies can quote the recipient. Keep the provider's open and click tracking off. Brevo recorded an opening of the first code sent through it, so open tracking was on there on 23 December 2026 and still has to be turned off.
 
 An address is one mailbox spelled one way, in plain ASCII. The local part is letters, digits and the usual punctuation in parts joined by single dots. The domain is labels of letters, digits and hyphens, and its last label starts with a letter. A quoted part, a comment, a list, an address literal, a number-like host and any character outside ASCII are refused, because the mail library would deliver each to a mailbox other than the one the service counted. A domain outside ASCII is entered in its `xn--` form. The limits on codes count each spelling. Spellings a mail provider treats as one mailbox, such as a `+tag`, are separate accounts with separate limits, and the limit on each client address still applies to them.
 
@@ -138,11 +140,13 @@ The free setup for one person needs none of this. With a domain, use a sending s
 
 Start DMARC at `p=quarantine` once SPF and DKIM pass, then move to `p=reject`. Send a test code to the owner's address and check that the headers show `spf=pass`, `dkim=pass` and `dmarc=pass`.
 
-## Sign-in allowlist
+## Who can sign up
 
-Hosted mode starts closed. Only addresses in `CRYPTOCHAT_SIGN_IN_ALLOWLIST` receive a code. Any other address gets the same 202 answer with the same headers, goes through the same rate limits and database writes with a code nobody holds, and is sent nothing. The answer is the same in content, and mail is sent after the answer, so a mail server's delay cannot show who is listed. The screen says a code is on its way if the address may sign in. A code stops working if its address is removed from the list before it is used. Removing an address does not end an existing session: delete that account to do so.
+The deployment is open: any address receives a code. `CRYPTOCHAT_REGISTRATION=open` sets this and needs an empty allowlist. The owner chose it on 23 December 2026 while M1 findings were still open.
 
-Opening registration means `CRYPTOCHAT_REGISTRATION=open` and an empty allowlist. It is a separate owner decision, after the M1 findings are answered.
+Without that setting hosted mode starts closed. Only addresses in `CRYPTOCHAT_SIGN_IN_ALLOWLIST` receive a code. Any other address gets the same 202 answer with the same headers, goes through the same rate limits and database writes with a code nobody holds, and is sent nothing. The answer is the same in content, and mail is sent after the answer, so a mail server's delay cannot show who is listed. The screen says a code is on its way if the address may sign in. A code stops working if its address is removed from the list before it is used. Removing an address does not end an existing session: delete that account to do so.
+
+Closing sign-up again stops new codes. Accounts and sessions already open stay.
 
 ## Deploy and roll back
 
@@ -186,7 +190,7 @@ Read from the providers' documentation on 21 December 2026. **The free setup cos
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Render web    | 750 hours a month, enough for one service all month, plus included bandwidth and build minutes ([free services](https://render.com/docs/free)) | The service or new builds stop until the next month. |
 | Neon database | 100 compute hours a month, 1 GB of storage, 5 GB of transfer ([plans](https://neon.com/docs/introduction/plans))                               | The database stops until the next month.             |
-| Resend mail   | 100 messages a day, 3,000 a month ([quotas](https://resend.com/docs/knowledge-base/account-quotas-and-limits))                                 | Codes stop arriving until the quota resets.          |
+| Brevo mail    | 300 messages a day ([free plan](https://www.brevo.com/features/email-api/))                                                                    | Codes stop arriving until the quota resets.          |
 
 **If free stops being enough**, a paid Render service at about $7 a month never sleeps, which also keeps the sweep on time. Neon would then pass its free hours, so it needs its paid plan too. DigitalOcean App Platform with its managed PostgreSQL costs about $20–25 a month and keeps 7 days of recovery. Those prices were read on 16 December 2026, and either change needs the owner's approval.
 
@@ -205,6 +209,8 @@ On 22 December 2026 UTC the owner approved the deployment and `82542d5` went liv
 - Real sign-in mail went out through Resend on port 2465 and its codes worked, for the owner and for one invented person at a Resend test address.
 - The two connected by username, compared emoji and exchanged messages in both directions, shown as read. The invented person's address was then taken off the allowlist.
 - A request with its own `cf-connecting-ip` was refused with 403 before it reached the service. One with its own `x-forwarded-for` counted against the same client in `rate_windows` as one without.
+
+On 23 December 2026 UTC `1258af1` went live with open sign-up and Brevo. One sign-in code requested for the owner's address left Render on port 2525, and Brevo's log showed it delivered. Sign-up by a new address was not tested.
 
 These are checks of one deployment, not a security review.
 

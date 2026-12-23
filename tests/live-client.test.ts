@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { limits, stateHeader, type Envelope } from '../packages/contracts/src/live.ts';
+import {
+  limits,
+  stateHeader,
+  type Contact,
+  type Envelope,
+} from '../packages/contracts/src/live.ts';
 import { ApiFailure, apiBase, createApi } from '../apps/client/src/live/api.ts';
 import { CryptoRefused } from '../apps/client/src/live/crypto-port.ts';
 import { LiveEngine, notices, type Account } from '../apps/client/src/live/engine.ts';
@@ -627,6 +632,56 @@ test('receiving decrypts once, posts delivered, reads once and refuses a replay 
   );
   assert.equal(live.getState().messages.m1, undefined);
   live.stop();
+});
+
+test('a message that is cleared during its decryption is not stored', async () => {
+  const text = 'Synthetic text that must not come back.';
+  const incomingEnvelope = envelope({ ciphertext: { body: [...text].reverse().join('') } });
+  const blocked = contact({ state: 'blocked', canMessage: false, clearedAt: t0 + 1 });
+  const cases: [string, Contact[][]][] = [
+    ['a block', [[blocked]]],
+    ['a block and an unblock', [[blocked], [contact({ clearedAt: t0 + 1 })]]],
+    ['a removal', [[]]],
+    ['a removal and a new request', [[], [contact({ clearedAt: t0 + 1 })]]],
+  ];
+  for (const waiting of [false, true])
+    for (const [name, lists] of cases) {
+      const kv = memoryKv();
+      if (waiting)
+        await kv.set('msg:' + incomingEnvelope.messageId, {
+          ...incoming({ text: null, awaitingKey: incomingEnvelope.ciphertext }),
+        });
+      const { live, port, http } = await engine(() => undefined, {
+        kv,
+        prepare: (fake) => {
+          if (waiting) fake.decryptErrors.push({ code: 'missing_key' });
+        },
+      });
+      const decrypt = port.session!.decrypt;
+      let finish = () => {};
+      const gate = new Promise<void>((resolve) => (finish = resolve));
+      let started = false;
+      port.session!.decrypt = async (input) => {
+        started = true;
+        await gate;
+        return decrypt(input);
+      };
+      const receiving = live.applySync(
+        syncResponse({ serverTime: t0, messages: [incomingEnvelope] }),
+        false,
+      );
+      await settle();
+      assert.ok(started, name);
+      for (const contacts of lists)
+        await live.applySync(syncResponse({ serverTime: t0 + 1, contacts }), false);
+      finish();
+      await receiving;
+      await settle();
+      assert.deepEqual(live.getState().messages, {}, name);
+      assert.doesNotMatch(JSON.stringify([...kv.data]), /must not come back/, name);
+      assert.ok(!http.calls.some((call) => call.path.endsWith('/delivered')), name);
+      live.stop();
+    }
 });
 
 test('a failed decryption stores a neutral placeholder and no receipt', async () => {

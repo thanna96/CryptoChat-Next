@@ -82,6 +82,37 @@ test('unread messages clear at the deadline on every path without the sweep', as
   assert.deepEqual(late.body, { outcome: 'expired', deadline });
 });
 
+test('a wrong clock on the service host never lets a message ID be used again', async (t) => {
+  const { h, ada, bea, conversation } = await pair(t);
+  const day = 24 * 3600;
+  const right = h.clock.now;
+  /** Moves the clock of the service host alone. The offset moves the database's clock as well. */
+  const step = (seconds: number) => {
+    h.clock.now = () => right.call(h.clock) + seconds;
+  };
+  const again = (id: string) =>
+    h.call('PUT', `/conversations/${conversation}/messages/${id}`, {
+      session: ada.session,
+      body: { ciphertext: { opaque: id } },
+    });
+
+  // Far ahead for a while. The content goes, and the record stays to refuse the ID.
+  const { id } = await deliver(h, ada, bea, conversation);
+  step(15 * day);
+  await sweep(h.service.context);
+  assert.equal((await row(h, id)).ciphertext, null);
+  step(0);
+  assert.equal((await again(id)).body.error.code, 'expired');
+
+  // Far behind after the record went on time.
+  h.clock.offset += 15 * day;
+  await sweep(h.service.context);
+  assert.equal(await row(h, id), undefined);
+  step(-15 * day);
+  assert.equal((await again(id)).body.error.code, 'expired');
+  assert.equal(await row(h, id), undefined);
+});
+
 test('the sweep clears due rows and the horizon deletes records', async (t) => {
   const { h, ada, bea, conversation } = await pair(t);
   const { id, deadline, acceptedAt } = await deliver(h, ada, bea, conversation);

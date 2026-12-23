@@ -117,10 +117,13 @@ export async function person(
   live: LiveService,
   profiles: BrowserContext[],
   label: string,
-  options: { passphrase?: 'by hand' } = {},
+  options: { passphrase?: 'by hand'; directory?: string } = {},
 ) {
   const name = `${label}_${suffix()}`;
-  const context = await browser.newContext();
+  // A directory keeps the profile's files where the test can read them.
+  const context = options.directory
+    ? await browser.browserType().launchPersistentContext(options.directory)
+    : await browser.newContext();
   profiles.push(context);
   await context.route('**/*', (route) =>
     new URL(route.request().url()).origin === live.url ? route.continue() : route.abort(),

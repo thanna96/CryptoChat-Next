@@ -65,6 +65,8 @@ export type EngineState = {
   phase: 'loading' | 'signed-out' | 'locked' | 'ready';
   /** The page is about to reload without its keys. Show nothing. */
   locking: boolean;
+  /** Stored records are open and the service has not said yet that they may stay. Show nothing. */
+  waiting: boolean;
   /** Why the person is back at sign-in. Never contains message text. */
   notice: string | null;
   account: Account | null;
@@ -133,14 +135,20 @@ export const outboxAlerts = {
 };
 
 const tickMs = 1000;
+/** Without an answer for this long, or offline, a browser shows what it has stored. */
+export const answerWaitMs = 6000;
 /** Lock and wipe wait this long for running work, then the page goes regardless. */
 export const closeWaitMs = 5000;
 const skewMs = limits.skewSeconds * 1000;
+/** Deletions that follow each other share one rewrite of the local database. */
+export const scrubDelayMs = 2000;
+export const scrubEveryMs = 60_000;
 
 export class LiveEngine {
   private state: EngineState = {
     phase: 'loading',
     locking: false,
+    waiting: false,
     notice: null,
     account: null,
     contacts: [],
@@ -177,6 +185,8 @@ export class LiveEngine {
   private applying: Promise<void> | null = null;
   private abort: AbortController | null = null;
   private ticker: unknown = null;
+  private scrubTimer: unknown = null;
+  private scrubbedMs = 0;
   private wake: (() => void) | null = null;
   private inflight = new Set<string>();
   /** Next attempt for pending reads and receipts, in milliseconds. In memory only. */
@@ -417,7 +427,10 @@ export class LiveEngine {
     };
     this.checkClock();
     await this.expire();
-    this.set({ phase: 'ready' });
+    // This browser may have been replaced while it was closed. Its messages show only once the
+    // service had the chance to say so.
+    this.set({ phase: 'ready', waiting: true });
+    this.setTimer(() => this.set({ waiting: false }), answerWaitMs);
     void this.run();
   }
 
@@ -478,6 +491,8 @@ export class LiveEngine {
     this.abort = null;
     if (this.ticker !== null) this.clearTimer(this.ticker);
     this.ticker = null;
+    if (this.scrubTimer !== null) this.clearTimer(this.scrubTimer);
+    this.scrubTimer = null;
     this.wake?.();
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     const session = this.session;
@@ -515,6 +530,7 @@ export class LiveEngine {
     this.schedule();
     await this.openCrypto();
     if (!this.running) return;
+    this.set({ waiting: false });
     void this.syncLoop();
   }
 
@@ -769,6 +785,7 @@ export class LiveEngine {
     }
     for (const id of ids) await this.deps.kv.delete('draft:' + id);
     await this.advanceApp();
+    this.scrubSoon();
   }
 
   private contactFor(conversationId: string) {
@@ -792,6 +809,7 @@ export class LiveEngine {
     await this.deps.kv.delete('msg:' + id);
     if (marker) await this.deps.kv.set('marker:' + id, marker);
     await this.advanceApp();
+    this.scrubSoon();
   }
 
   private async receive(envelope: Envelope) {
@@ -834,6 +852,7 @@ export class LiveEngine {
       await this.putMessage({ ...message, text: null, awaitingKey: undefined });
       return;
     }
+    const kept = this.state.messages[message.id] !== undefined;
     let text: string | null = null;
     let awaitingKey: unknown = undefined;
     try {
@@ -851,6 +870,10 @@ export class LiveEngine {
       if (code === 'replayed') return;
       if (code === 'missing_key' || code === 'not_verified') awaitingKey = ciphertext;
     }
+    // A block, a removal or the deadline can clear the message while it is being decrypted.
+    const current = this.contactFor(message.conversationId);
+    if (!current || current.state === 'blocked' || current.clearedAt !== contact.clearedAt) return;
+    if (kept && !this.state.messages[message.id]) return;
     await this.putMessage({ ...message, text, awaitingKey });
     if (text !== null) {
       await this.advanceApp();
@@ -920,8 +943,26 @@ export class LiveEngine {
       if (!result.markers[id]) await this.deps.kv.delete('marker:' + id);
     for (const [id, marker] of Object.entries(result.markers))
       if (before.markers[id] !== marker) await this.deps.kv.set('marker:' + id, marker);
-    if (result.removed.length) await this.advanceApp();
+    if (result.removed.length) {
+      await this.advanceApp();
+      this.scrubSoon();
+    }
     return true;
+  }
+
+  /** The browser's files lose deleted messages soon after, at most once a minute. */
+  private scrubSoon() {
+    if (this.scrubTimer !== null) return;
+    const wait = this.scrubbedMs + scrubEveryMs - this.nowMs();
+    this.scrubTimer = this.setTimer(
+      () => {
+        this.scrubTimer = null;
+        this.scrubbedMs = this.nowMs();
+        // It fails only when the records wait in a copy that the next page load puts back.
+        this.deps.kv.scrub().catch(() => this.deps.reload());
+      },
+      Math.min(Math.max(wait, scrubDelayMs), scrubEveryMs),
+    );
   }
 
   /** The conversation shown in the open thread, or null for the list alone. */

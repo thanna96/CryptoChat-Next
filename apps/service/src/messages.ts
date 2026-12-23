@@ -36,9 +36,16 @@ export type MessageRow = {
 /** Records are deleted once no copy may outlive them. */
 const horizon = limits.unreadSeconds + limits.readSeconds;
 
+/**
+ * A record keeps its message ID from being accepted again. So the database's clock has to agree
+ * before a record goes or an old ID counts as new. On a hosted service it runs on another machine,
+ * and a wrong clock on one of the two then changes neither.
+ */
+const databaseTime = 'floor(extract(epoch from now()))';
+
 /** Clears every row at or past its deadline and deletes records past the horizon. */
 export async function clearDue(writer: Writer) {
-  const { tx, now } = writer;
+  const { tx, now, offset } = writer;
   const due = await tx.query<{ id: string; sender_account: string; recipient_account: string }>(
     `update messages set ciphertext = null, cleared = true
      where not cleared and deadline <= $1
@@ -50,8 +57,8 @@ export async function clearDue(writer: Writer) {
     await writer.change(row.recipient_account, 'message', row.id);
   }
   const gone = await tx.query<{ id: string }>(
-    'delete from messages where accepted_at + $2 <= $1 returning id',
-    [now, horizon],
+    `delete from messages where accepted_at + $2 <= least($1::bigint, ${databaseTime} + $3::int) returning id`,
+    [now, horizon, offset],
   );
   // The sync log names messages by ID, and an ID holds its send time. It goes with the record.
   if (gone.rowCount) {
@@ -193,7 +200,15 @@ export async function send(
     if (found) return repeat(found);
     // From five minutes before the attempt time until 24 hours 5 minutes after it, so automatic
     // retries during the client's full 24 hours are never refused for being late.
-    if (now < attempt - limits.skewSeconds || now > attempt + limits.acceptSeconds) {
+    const { rows } = await tx.query<{ gone: boolean }>(
+      `select $1::bigint + $2::int <= ${databaseTime} + $3::int as gone`,
+      [attempt, horizon, writer.offset],
+    );
+    if (
+      now < attempt - limits.skewSeconds ||
+      now > attempt + limits.acceptSeconds ||
+      rows[0]!.gone
+    ) {
       throw fail('expired', 'The message is outside its acceptance window.');
     }
     const { row, contact } = await one(tx, caller.accountId, conversationId, true);

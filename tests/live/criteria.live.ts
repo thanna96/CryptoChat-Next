@@ -215,24 +215,29 @@ test('a retired profile that stayed closed wipes itself on return without showin
   // Later the old profile comes back. Nothing from before may render, not even for a moment
   // while it waits for the service to say it was retired.
   const page = await bob.context.newPage();
+  // The wipe reloads the page, so what the page saw is kept outside it.
+  let shownOld = false;
+  await page.exposeFunction('sawOld', () => {
+    shownOld = true;
+  });
   await page.addInitScript(() => {
-    const flag = window as unknown as { shownOld: boolean };
-    flag.shownOld = false;
     new MutationObserver(() => {
       if (document.body?.innerText.includes('Synthetic note on the old profile.'))
-        flag.shownOld = true;
+        void (window as unknown as { sawOld(): void }).sawOld();
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
   await page.goto(live.url + '/');
   await expect(page.getByText('This browser was signed out', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Email address')).toBeVisible();
-  expect(await page.evaluate(() => (window as unknown as { shownOld: boolean }).shownOld)).toBe(
-    false,
-  );
-  const after = await stored(page);
-  expect(after.cryptoStores).toEqual([]);
-  expect(after.appRecords).toBe(0);
-  expect(after.text).not.toContain('Synthetic note on the old profile.');
+  expect(shownOld).toBe(false);
+  // The page reloads once more before the wipe is complete.
+  await expect(async () => {
+    const after = await stored(page);
+    expect(after.cryptoStores).toEqual([]);
+    expect(after.appRecords).toBe(0);
+    expect(after.text).not.toContain('Synthetic note on the old profile.');
+  }).toPass();
+  expect(shownOld).toBe(false);
 });
 
 /** Both sign up, one asks, the other accepts and both open the chat, without verifying. */

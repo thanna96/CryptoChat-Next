@@ -269,6 +269,8 @@ export const mayReceiveCode = (policy: SignInPolicy, email: string) =>
 export type Writer = {
   tx: Tx;
   now: number;
+  /** Seconds that tests and local development added to the time. */
+  offset: number;
   /** Records a change for an account. */
   change(account: string, kind: ChangeKind, ref?: string | null): Promise<number>;
   /** Draws a sequence number for a row that sync reports by itself. */
@@ -291,6 +293,7 @@ export async function write<T>(context: Context, work: (writer: Writer) => Promi
     const writer: Writer = {
       tx,
       now: context.clock.now(),
+      offset: context.clock.offset,
       seq,
       wake: (account) => woken.add(account),
       purged: () => {

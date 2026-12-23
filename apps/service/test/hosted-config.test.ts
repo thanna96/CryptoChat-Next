@@ -220,22 +220,24 @@ test('render.yaml is free, holds no secret and completes a hosted configuration'
   }
   assert.deepEqual(asked.sort(), [
     'CRYPTOCHAT_DATABASE_URL',
+    'CRYPTOCHAT_MAIL_FROM',
     'CRYPTOCHAT_PUBLIC_ORIGIN',
-    'CRYPTOCHAT_SIGN_IN_ALLOWLIST',
     'CRYPTOCHAT_SMTP_PASSWORD',
+    'CRYPTOCHAT_SMTP_USER',
   ]);
   const config = readConfig({
     ...env,
     CRYPTOCHAT_PUBLIC_ORIGIN: 'https://chat.example.invalid',
     CRYPTOCHAT_DATABASE_URL:
       'postgresql://owner:invented@db.example.invalid/app?sslmode=require&channel_binding=require',
+    CRYPTOCHAT_SMTP_USER: 'invented',
     CRYPTOCHAT_SMTP_PASSWORD: 'invented',
-    CRYPTOCHAT_SIGN_IN_ALLOWLIST: 'ada@example.invalid',
+    CRYPTOCHAT_MAIL_FROM: 'CryptoChat <sender@example.invalid>',
   });
   assert.equal(Number(env.PORT), config.port);
-  assert.equal(config.signIn.open, false);
+  assert.deepEqual(config.signIn, { open: true, allowlist: [] });
   assert.ok(config.mail.kind === 'smtp');
-  assert.equal(config.mail.smtp.tls, 'implicit');
+  assert.equal(config.mail.smtp.tls, 'starttls');
   // The free plan blocks outbound traffic on these.
   assert.ok(![25, 465, 587].includes(config.mail.smtp.port));
 });

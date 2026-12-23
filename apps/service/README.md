@@ -1,6 +1,6 @@
 # Local service
 
-The service behind the functioning local build. By default it runs on one machine only, against a private PostgreSQL cluster, with a development mail sink and invented test people. A hosted mode (`CRYPTOCHAT_DEPLOYMENT=hosted`) runs a test deployment that admits only the owner: the [hosting guide](../../docs/hosting.md) covers its configuration, mail, deployment, backups and costs. Its security properties stay unproven until the [M1 review](../../docs/m1-review.md) says otherwise.
+The service behind the functioning local build. By default it runs on one machine only, against a private PostgreSQL cluster, with a development mail sink and invented test people. A hosted mode (`CRYPTOCHAT_DEPLOYMENT=hosted`) runs a test deployment that anyone with an email address can join: the [hosting guide](../../docs/hosting.md) covers its configuration, mail, deployment, backups and costs. Its security properties stay unproven until the [M1 review](../../docs/m1-review.md) says otherwise.
 
 ## Run
 

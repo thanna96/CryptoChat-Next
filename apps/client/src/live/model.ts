@@ -83,8 +83,8 @@ export type LocalMessage = {
   /** The delivery receipt was answered by the service. */
   receipted?: boolean;
   /**
-   * The room key had not arrived. The envelope's ciphertext is kept so decryption can be retried
-   * after the next sync. Hidden until it decrypts.
+   * The sender's keys had not arrived, or the contact has to be verified again first. The
+   * envelope's ciphertext is kept so decryption can be retried. Hidden until it decrypts.
    */
   awaitingKey?: unknown;
 };

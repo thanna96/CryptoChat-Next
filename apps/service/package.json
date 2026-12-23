@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {
     "@cryptochat/contracts": "0.0.0",
-    "nodemailer": "10.6.7",
+    "nodemailer": "10.6.8",
     "pg": "8.23.1"
   },
   "devDependencies": {

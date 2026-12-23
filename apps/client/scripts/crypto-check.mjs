@@ -38,6 +38,7 @@ const ALICE = '@alice:example.invalid';
 const BOB = '@bob:example.invalid';
 const CAROL = '@carol:example.invalid';
 const ROOM = '!synthetic-conversation:example.invalid';
+const WAITING_ID = randomUUID();
 const MARKER = 'synthetic-marker-' + randomUUID().slice(0, 8);
 const lines = [
   'Synthetic note for the adapter check.',
@@ -443,21 +444,26 @@ async function main() {
         return person;
       }
 
-      // A. Retained ciphertext. A copy of Bob with the adapter's guard removed shows the SDK's
-      // own verdict on a message Bob already handled.
+      // A. Retained ciphertext. A copy of Bob without the guard's list of received messages shows
+      // the SDK's own verdict on a message Bob already handled. The verified key stays, or the
+      // SDK would not be asked at all.
       const kept = await exchange('retained', alice, ALICE, bob, BOB);
       check('the retained message was read once', kept.got === kept.text, json(kept.error));
       await swap(bob, 'bob', 'bob-guardless');
       await openAs(bob, 'bob');
       {
         const copy = await side('bob', 'bob-guardless');
-        await copy.call('deleteDatabase', stores.bob + '::cryptochat-guard');
+        const cleared = await copy.call(
+          'clearStore',
+          stores.bob + '::cryptochat-guard',
+          'received',
+        );
         const opened = await openAs(copy, 'bob', { check: false });
         const sdk = await copy.call('decrypt', kept.envelope);
         check(
           'retained ciphertext: the SDK itself refuses a message it already decrypted',
-          opened.ok && sdk.error === 'undecryptable' && !sdk.ok,
-          json([opened, sdk]),
+          cleared.ok && opened.ok && sdk.error === 'undecryptable' && !sdk.ok,
+          json([cleared, opened, sdk]),
         );
         await copy.closeProfile();
       }
@@ -581,13 +587,17 @@ async function main() {
           json([read.error, same, renamed]),
         );
         await copy.load();
-        await copy.call('deleteDatabase', stores.bob + '::cryptochat-guard');
+        const cleared = await copy.call(
+          'clearStore',
+          stores.bob + '::cryptochat-guard',
+          'received',
+        );
         await openAs(copy, 'bob', { check: false });
         const bare = await copy.call('decrypt', item);
         check(
-          'without the guard, nothing is read: the verified key went with it',
-          bare.error === 'undecryptable' && !bare.ok,
-          json(bare),
+          'without that record, the restored SDK databases read the handled message again',
+          cleared.ok && bare.ok === text,
+          json([cleared, bare.error]),
         );
         await copy.closeProfile();
       }
@@ -1173,6 +1183,50 @@ async function main() {
       relisted = null;
       await verify(alice, ALICE, bob, BOB, 'verification after a relisted identity', true);
       const resumed = await exchange('after a relisted identity', alice, ALICE, bob, BOB);
+      // Confirming a comparison ends the earlier trust until this one is complete.
+      await verify(alice, ALICE, bob, BOB, 'verifying a trusted contact again', true);
+      // The service ends the comparison itself after Bob confirmed. Alice confirmed nothing.
+      relisted = { user: BOB, keys: firstKeys };
+      await alice.call('peer', BOB);
+      relisted = null;
+      const ended = await compare(alice, bob, BOB);
+      const waiting = await bob.call('encrypt', ROOM, ALICE, 'synthetic waiting text', WAITING_ID);
+      await bob.call('act', ended.b, 'confirmMatch');
+      await settle();
+      relay.toDevice({ user: BOB, device: ids.bob }, 'm.key.verification.done', {
+        messages: { [ALICE]: { [ids.alice]: { transaction_id: ended.a } } },
+      });
+      await settle();
+      const [endedView, endedPeer] = [await view(alice, ended.a), await alice.call('peer', BOB)];
+      check(
+        'a comparison this person never confirmed is not done and verifies nobody',
+        endedView.state !== 'done' && endedPeer.ok && !endedPeer.ok.verified,
+        json([endedView.state, endedPeer]),
+      );
+      const heldBack = await alice.call('decrypt', envelope(BOB, waiting.ok, WAITING_ID));
+      check(
+        'a message from a contact who must be verified again is left for later',
+        heldBack.error === 'not_verified',
+        json(heldBack),
+      );
+      await alice.call('act', ended.a, 'cancel');
+      await settle();
+      // An unreadable event beside the genuine closing one must not hide it.
+      const plainSync = relay.sync;
+      relay.sync = (user, device) => {
+        const result = plainSync(user, device);
+        if (result.events.some((event) => event?.type === 'm.key.verification.mac'))
+          result.events.unshift(null);
+        return result;
+      };
+      await verify(alice, ALICE, bob, BOB, 'verification beside an unreadable event');
+      relay.sync = plainSync;
+      const readLater = await alice.call('decrypt', envelope(BOB, waiting.ok, WAITING_ID));
+      check(
+        'that message is readable after the fresh verification',
+        readLater.ok === 'synthetic waiting text',
+        json(readLater),
+      );
       check('messages flow again', resumed.got === resumed.text, json(resumed.error));
       const lost = await bob.call('decrypt', toBob.envelope);
       check(

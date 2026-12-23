@@ -288,13 +288,16 @@ export type VerificationSnapshot = {
   sas?: { cancelled: boolean; done: boolean; presentable: boolean; weConfirmed: boolean };
 };
 
-/** The port state for what the SDK reports about one request and its SAS flow. */
+/**
+ * The port state for what the SDK reports about one request and its SAS flow. Anyone who can
+ * deliver events can end the request, so only a comparison that both people confirmed is done.
+ */
 export function verificationState(s: VerificationSnapshot): VerificationState {
   if (s.requestCancelled || s.sas?.cancelled) return 'cancelled';
-  if (s.sas?.done || s.requestDone) return 'done';
+  if (s.sas?.done && s.sas.weConfirmed) return 'done';
   if (s.sas?.presentable) return s.sas.weConfirmed ? 'waiting' : 'comparing';
   if (s.sas?.weConfirmed) return 'waiting';
-  if (s.requestReady || s.sas) return 'ready';
+  if (s.requestReady || s.requestDone || s.sas) return 'ready';
   return 'requested';
 }
 

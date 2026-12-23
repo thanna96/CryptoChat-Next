@@ -300,34 +300,39 @@ class MatrixSession {
       await this.machine.updateTrackedUsers(users.map((user) => this.uid(user)));
       await this.flush();
     }
-    const processed = await this.machine.receiveSyncChanges(
-      JSON.stringify(sync.toDevice ?? []),
-      new this.sdk.DeviceLists(
-        (sync.deviceListsChanged ?? []).map((user) => this.uid(user)),
-        [],
-      ),
-      new Map(Object.entries(sync.oneTimeKeyCounts ?? {})),
-      new Set(sync.unusedFallbackKeyTypes ?? []),
-    );
-    for (const event of processed) {
-      let parsed: { type?: unknown; sender?: unknown; content?: { transaction_id?: unknown } };
-      try {
-        parsed = JSON.parse(event.rawEvent);
-      } catch {
-        continue;
-      } finally {
-        event.free();
+    await this.reading(async () => {
+      const processed = await this.machine.receiveSyncChanges(
+        JSON.stringify(sync.toDevice ?? []),
+        new this.sdk.DeviceLists(
+          (sync.deviceListsChanged ?? []).map((user) => this.uid(user)),
+          [],
+        ),
+        new Map(Object.entries(sync.oneTimeKeyCounts ?? {})),
+        new Set(sync.unusedFallbackKeyTypes ?? []),
+      );
+      type Event = { type?: unknown; sender?: unknown; content?: { transaction_id?: unknown } };
+      const events: (Event | null)[] = [];
+      for (const event of processed) {
+        try {
+          events.push(JSON.parse(event.rawEvent));
+        } catch {
+          continue;
+        } finally {
+          event.free();
+        }
       }
-      this.sawVouched(parsed);
-      if (
-        parsed.type === 'm.key.verification.request' &&
-        typeof parsed.sender === 'string' &&
-        parsed.sender !== this.own &&
-        typeof parsed.content?.transaction_id === 'string'
-      ) {
-        await this.adoptIncoming(parsed.sender, parsed.content.transaction_id);
+      for (const event of events) this.sawVouched(event);
+      for (const event of events) {
+        if (
+          event?.type === 'm.key.verification.request' &&
+          typeof event.sender === 'string' &&
+          event.sender !== this.own &&
+          typeof event.content?.transaction_id === 'string'
+        ) {
+          await this.adoptIncoming(event.sender, event.content.transaction_id);
+        }
       }
-    }
+    });
     // Before the next key query, so the key is still the one the comparison covered.
     await this.recordVerified();
     // The SDK has the events now. What it wants to send stays queued if this fails, so a lost
@@ -335,6 +340,19 @@ class MatrixSession {
     await this.flush().catch((error: unknown) => {
       if (this.rolledBack) throw error;
     });
+  }
+
+  /**
+   * Hands events to the SDK and goes through what it read. If that stops half way, the SDK may have
+   * acted on an event nobody here saw, so no comparison that is open now can verify anyone.
+   */
+  private async reading<T>(task: () => Promise<T>): Promise<T> {
+    try {
+      return await task();
+    } catch (error) {
+      for (const flow of this.verifications.values()) flow.voided = true;
+      throw error;
+    }
   }
 
   // -- Identity ------------------------------------------------------------------------------
@@ -411,13 +429,30 @@ class MatrixSession {
   }
 
   /**
+   * Runs when this person confirms a comparison. From here on only this comparison can make the
+   * contact trusted: an earlier record may be of a key that the service brought back, and an
+   * earlier comparison may have covered an installation that was replaced since.
+   */
+  async confirming(flow: VerificationFlow): Promise<void> {
+    if (flow.confirmed) return;
+    for (const other of this.verifications.values()) {
+      if (other !== flow && other.peerUserId === flow.peerUserId) other.voided = true;
+    }
+    const contact = await sha256(flow.peerUserId);
+    if (await this.guard.verified(contact)) {
+      await this.guard.advance({ verified: { contact, digest: null } });
+    }
+    flow.confirmed = true;
+  }
+
+  /**
    * Records the key of every comparison both people confirmed. The SDK shows its own signature on
    * the contact's identity only once a key query returned it, so this also runs after each query.
    * That signature can be from an earlier comparison, so this one must have covered the key itself.
    */
   private async recordVerified(): Promise<void> {
     for (const flow of this.verifications.values()) {
-      if (flow.recorded || flow.state !== 'done') continue;
+      if (flow.recorded || flow.voided || !flow.confirmed || flow.state !== 'done') continue;
       const userId = flow.peerUserId;
       const now = await this.published(userId);
       if (!now?.signed || now.key === undefined || now.key !== flow.key) continue;
@@ -621,7 +656,11 @@ class MatrixSession {
       if (found.known) throw refuse();
       throw new CryptoRefused('missing_key', 'The sender’s keys have not arrived yet.');
     }
-    if (!device.verified || !(await this.trust(sender)).verified) throw refuse();
+    // Verifying the contact again can still make this message readable, and its key is unused.
+    if (!(await this.trust(sender)).verified) {
+      throw new CryptoRefused('not_verified', 'Verify this contact to read this message.');
+    }
+    if (!device.verified) throw refuse();
     const key = receivedKey(content.sender_key, position);
     const decision = receivedDecision(await this.guard.received(key), envelope.messageId);
     if (decision === 'replayed') {
@@ -629,40 +668,47 @@ class MatrixSession {
     }
     if (decision === 'consumed') throw refuse();
 
-    const processed = await this.machine.receiveSyncChangesMsc4186(
-      JSON.stringify([{ type: 'm.room.encrypted', sender, content }]),
-      new this.sdk.DeviceLists([], []),
-      new Map(),
-      undefined,
-      new this.sdk.DecryptionSettings(this.sdk.TrustRequirement.CrossSigned),
-    );
-    let consumed = false;
-    let text: string | null = null;
-    for (const item of processed) {
-      try {
-        if (item.type !== this.sdk.ProcessedToDeviceEventType.Decrypted) continue;
-        const decrypted = item as Sdk.DecryptedToDeviceEvent;
-        consumed = true;
-        const info = decrypted.encryptionInfo;
-        const trusted =
-          info.isSenderVerified() &&
-          info.sender.toString() === sender &&
-          info.senderDevice?.toString() === device.deviceId &&
-          info.senderCurve25519Key === content.sender_key;
-        info.free();
-        if (!trusted) continue;
-        let raw: unknown;
+    const { consumed, text } = await this.reading(async () => {
+      let consumed = false;
+      let text: string | null = null;
+      const processed = await this.machine.receiveSyncChangesMsc4186(
+        JSON.stringify([{ type: 'm.room.encrypted', sender, content }]),
+        new this.sdk.DeviceLists([], []),
+        new Map(),
+        undefined,
+        new this.sdk.DecryptionSettings(this.sdk.TrustRequirement.CrossSigned),
+      );
+      for (const item of processed) {
         try {
-          raw = JSON.parse(decrypted.rawEvent);
-        } catch {
-          continue;
+          if (item.type !== this.sdk.ProcessedToDeviceEventType.Decrypted) continue;
+          const decrypted = item as Sdk.DecryptedToDeviceEvent;
+          consumed = true;
+          let raw: unknown;
+          try {
+            raw = JSON.parse(decrypted.rawEvent);
+          } catch {
+            continue;
+          }
+          this.sawVouched(raw);
+          const info = decrypted.encryptionInfo;
+          const trusted =
+            info.isSenderVerified() &&
+            info.sender.toString() === sender &&
+            info.senderDevice?.toString() === device.deviceId &&
+            info.senderCurve25519Key === content.sender_key;
+          info.free();
+          if (!trusted) continue;
+          text = payloadText(raw, {
+            sender,
+            roomId: envelope.roomId,
+            messageId: envelope.messageId,
+          });
+        } finally {
+          item.free();
         }
-        this.sawVouched(raw);
-        text = payloadText(raw, { sender, roomId: envelope.roomId, messageId: envelope.messageId });
-      } finally {
-        item.free();
       }
-    }
+      return { consumed, text };
+    });
     // The key is gone either way. Remember the position so a replay is refused by name.
     if (consumed) await this.guard.advance({ received: { key, messageId: envelope.messageId } });
     // The text can never be read again, so it must not depend on what the SDK wants to send next.
@@ -693,6 +739,10 @@ class VerificationFlow {
   key: string | null | undefined;
   /** The guard holds the key this comparison verified. */
   recorded = false;
+  /** This person confirmed the match. Nothing that arrives can set it. */
+  confirmed = false;
+  /** This comparison can no longer verify anyone. */
+  voided = false;
   /** The key names in each closing event for this comparison, genuine or not. */
   readonly vouched: string[][] = [];
 
@@ -749,6 +799,7 @@ class VerificationFlow {
     return this.session.run(async () => {
       const sas = this.sas;
       if (!sas || !this.presentable) throw new Error('Nothing to compare yet');
+      await this.session.confirming(this);
       for (const outgoing of await sas.confirm()) {
         await this.session.sendRequest(outgoing as Outgoing);
       }

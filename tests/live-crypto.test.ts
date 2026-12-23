@@ -189,6 +189,14 @@ test('verification state follows the SDK and needs both confirmations for done',
     verificationState({ ...base, sas: { ...sas, weConfirmed: true, done: true } }),
     'done',
   );
+  // A delivered event alone can end the request. That never counts as a comparison.
+  assert.equal(verificationState({ ...base, requestDone: true, sas }), 'comparing');
+  assert.equal(
+    verificationState({ ...base, requestDone: true, sas: { ...sas, weConfirmed: true } }),
+    'waiting',
+  );
+  assert.equal(verificationState({ ...base, requestDone: true }), 'ready');
+  assert.equal(verificationState({ ...base, sas: { ...sas, done: true } }), 'comparing');
   assert.equal(verificationState({ ...base, requestCancelled: true, sas }), 'cancelled');
   assert.equal(
     verificationState({ ...base, sas: { ...sas, cancelled: true, done: true } }),

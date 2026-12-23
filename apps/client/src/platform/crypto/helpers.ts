@@ -41,6 +41,53 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary).replace(/=+$/, '');
 }
 
+/**
+ * The one Ed25519 key of a published master or self-signing key, or undefined when the object does
+ * not hold exactly one key under its own name. With a second key in it, the key two people compared
+ * and the key that signs could differ.
+ */
+export function onlySigningKey(json: string): string | undefined {
+  try {
+    const entries = Object.entries((JSON.parse(json) as { keys: Record<string, unknown> }).keys);
+    const [name, value] = entries[0] ?? [];
+    if (entries.length !== 1 || typeof value !== 'string' || !value) return undefined;
+    return name === 'ed25519:' + value ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The key names one side of an emoji comparison vouched for in its closing `mac` event, or
+ * undefined for any other event. The SDK checks the list but ignores a name it does not know.
+ */
+export function vouchedKeys(event: unknown): { flowId: string; names: string[] } | undefined {
+  const { type, content } = (event ?? {}) as {
+    type?: unknown;
+    content?: { transaction_id?: unknown; mac?: unknown } | null;
+  };
+  if (type !== 'm.key.verification.mac' || typeof content?.transaction_id !== 'string') {
+    return undefined;
+  }
+  const mac = typeof content.mac === 'object' && content.mac !== null ? content.mac : {};
+  return { flowId: content.transaction_id, names: Object.keys(mac) };
+}
+
+/**
+ * Whether every closing event seen for a comparison vouched for both the installation and this
+ * identity key. The service picks installation IDs, so one that equals the key proves nothing.
+ */
+export function vouchesFor(
+  seen: readonly (readonly string[])[],
+  deviceId: string | undefined,
+  key: string,
+): boolean {
+  if (!deviceId || deviceId === key || seen.length === 0) return false;
+  return seen.every(
+    (names) => names.includes('ed25519:' + deviceId) && names.includes('ed25519:' + key),
+  );
+}
+
 /** The SDK's Olm algorithm name for to-device encryption. */
 export const olmAlgorithm = 'm.olm.v1.curve25519-aes-sha2';
 /** The event type of a chat message inside an Olm-encrypted payload. */
@@ -241,13 +288,16 @@ export type VerificationSnapshot = {
   sas?: { cancelled: boolean; done: boolean; presentable: boolean; weConfirmed: boolean };
 };
 
-/** The port state for what the SDK reports about one request and its SAS flow. */
+/**
+ * The port state for what the SDK reports about one request and its SAS flow. Anyone who can
+ * deliver events can end the request, so only a comparison that both people confirmed is done.
+ */
 export function verificationState(s: VerificationSnapshot): VerificationState {
   if (s.requestCancelled || s.sas?.cancelled) return 'cancelled';
-  if (s.sas?.done || s.requestDone) return 'done';
+  if (s.sas?.done && s.sas.weConfirmed) return 'done';
   if (s.sas?.presentable) return s.sas.weConfirmed ? 'waiting' : 'comparing';
   if (s.sas?.weConfirmed) return 'waiting';
-  if (s.requestReady || s.sas) return 'ready';
+  if (s.requestReady || s.requestDone || s.sas) return 'ready';
   return 'requested';
 }
 

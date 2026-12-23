@@ -21,7 +21,7 @@ The [planned beta](architecture.md) aims to protect message content and prevent 
 | Notification provider       | Device routing token and optional generic alert                                                             | No message or sender preview. Invalidate stale routes on logout, deletion or removal.                                                         |
 | Support                     | Reported account and a reason selected from a fixed list                                                    | Preview and confirm before sending. No text input, message IDs, transcripts, screenshots or attachments. Blocking alone creates no report.    |
 
-Network operators may observe addresses, timing and volume. Hiding a read indicator still allows someone to infer approximate reading time from disappearance. Before beta, document purpose, access, retention interval and purge evidence for each stored field, including throttling records, logs and reports. These operational retention limits remain open.
+Network operators may observe addresses, timing and volume. Hiding a read indicator does not hide the reading time: the other person's client receives the new deadline, which is the first read plus seven days, to the second. Before beta, document purpose, access, retention interval and purge evidence for each stored field, including throttling records, logs and reports. These operational retention limits remain open.
 
 ## Failure cases to reproduce
 

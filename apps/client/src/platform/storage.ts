@@ -106,7 +106,8 @@ export async function openKv(): Promise<{ kv: Kv; vault: Vault }> {
           .filter((entry) => entry !== null && entry.name.startsWith(prefix))
           .map((entry): [string, T] => [entry!.name.slice(prefix.length), entry!.value as T]);
       }),
-    // The header goes with the records, so anything the browser keeps of them stays unreadable.
+    // The header goes with the records. Chromium can keep the bytes of both until it compacts its
+    // files, so this does not stop someone who has those files and the passphrase.
     clear: () =>
       inOrder(async () => {
         await write((target) => target.clear());

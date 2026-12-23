@@ -83,8 +83,8 @@ export type LocalMessage = {
   /** The delivery receipt was answered by the service. */
   receipted?: boolean;
   /**
-   * The room key had not arrived. The envelope's ciphertext is kept so decryption can be retried
-   * after the next sync. Hidden until it decrypts.
+   * The sender's keys had not arrived, or the contact has to be verified again first. The
+   * envelope's ciphertext is kept so decryption can be retried. Hidden until it decrypts.
    */
   awaitingKey?: unknown;
 };
@@ -105,11 +105,25 @@ export function clockNow(nowMs: number, highWater: number): number {
   return Math.max(Math.floor(nowMs / 1000), highWater);
 }
 
+/**
+ * The latest time any copy may exist, whatever deadline the service gives: 14 days after its
+ * acceptance. The acceptance itself is bounded by the attempt time in the message ID, which the
+ * encrypted payload repeats.
+ */
+export function lastDeadline(message: LocalMessage): number {
+  const attemptMs = uuidv7Time(message.id) ?? (message.from === 'me' ? message.timeMs : null);
+  const latest =
+    attemptMs === null ? Infinity : Math.floor(attemptMs / 1000) + limits.acceptSeconds;
+  return Math.min(message.acceptedAt ?? latest, latest) + limits.unreadSeconds + limits.readSeconds;
+}
+
 /** The time this copy must be gone. */
 export function deadlineOf(message: LocalMessage): number | undefined {
-  if (message.deadline !== undefined) return message.deadline;
+  if (message.deadline !== undefined) return Math.min(message.deadline, lastDeadline(message));
   if (message.from === 'contact' && message.acceptedAt !== undefined)
-    return message.acceptedAt + limits.unreadSeconds;
+    return Math.min(message.acceptedAt + limits.unreadSeconds, lastDeadline(message));
+  // The service may hold it although no answer arrived, so it gets the same limit.
+  if (message.from === 'me' && message.submitted) return lastDeadline(message);
   return undefined;
 }
 
@@ -201,7 +215,7 @@ export function received(envelope: Envelope, text: string | null): LocalMessage 
     text,
     timeMs: envelope.acceptedAt * 1000,
     acceptedAt: envelope.acceptedAt,
-    deadline: envelope.deadline,
+    deadline: Math.min(envelope.deadline, envelope.acceptedAt + limits.unreadSeconds),
   };
 }
 
@@ -466,6 +480,8 @@ export type ViewInput = {
   held: Record<string, boolean>;
   offline: boolean;
   readIndicators: boolean;
+  /** The device clock was set back and no answer has said what time it is. Show no text. */
+  clockBehind?: boolean;
   now: number;
 };
 
@@ -478,6 +494,8 @@ export type LiveView = {
 };
 
 export const undecryptable = 'This message could not be decrypted.';
+/** Shown in place of text while the device clock cannot say whether a deadline passed. */
+export const clockBehindText = `Hidden until ${wording.service} answers, because this device’s clock is behind.`;
 
 /** A stable, neutral placeholder index: the live build shows no portraits. */
 export const noPortrait = -1;
@@ -532,7 +550,7 @@ export function toView(input: ViewInput): LiveView {
         unread: list.filter((m) => m.from === 'contact' && m.readAt === undefined).length,
         messages: list.map((m): SampleMessage => ({
           id: m.id,
-          text: m.text ?? undecryptable,
+          text: input.clockBehind ? clockBehindText : (m.text ?? undecryptable),
           time: m.timeMs,
           from: m.from,
           delivery: delivery(m),

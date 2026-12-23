@@ -8,7 +8,7 @@ import type {
   ReportReason,
   SyncResponse,
 } from '@cryptochat/contracts/live';
-import { stateEarlierRuns } from '@cryptochat/contracts/live';
+import { limits, stateEarlierRuns } from '@cryptochat/contracts/live';
 import { ApiFailure, type Api } from './api.ts';
 import { wording } from './deployment.ts';
 import {
@@ -87,6 +87,8 @@ export type EngineState = {
   crypto: CryptoStatus;
   /** Highest service or device time observed, in seconds. Deadlines never move back with it. */
   clock: number;
+  /** The device clock is behind `clock` and no answer arrived since. Text stays hidden. */
+  clockBehind: boolean;
   /** A problem with the outbox the person should know about. Never contains message text. */
   alert: string | null;
   version: number;
@@ -131,6 +133,9 @@ export const outboxAlerts = {
 };
 
 const tickMs = 1000;
+/** Lock and wipe wait this long for running work, then the page goes regardless. */
+export const closeWaitMs = 5000;
+const skewMs = limits.skewSeconds * 1000;
 
 export class LiveEngine {
   private state: EngineState = {
@@ -152,11 +157,20 @@ export class LiveEngine {
     readIndicators: true,
     crypto: 'closed',
     clock: 0,
+    clockBehind: false,
     alert: null,
     version: 0,
   };
   private listeners = new Set<() => void>();
   private cursor: string | null = null;
+  /**
+   * Service time minus device time at the last answer, or 0 when they agree within the tolerated
+   * skew. Null until a service answered, and again once the device clock is set back.
+   */
+  private offsetMs: number | null = null;
+  private deviceMs = 0;
+  /** Encrypted chat could not start because the service did not answer. */
+  private cryptoWaits = false;
   private session: CryptoSession | null = null;
   private running = false;
   /** The sync response being applied, or the last one. */
@@ -218,7 +232,39 @@ export class LiveEngine {
   }
 
   now() {
-    return clockNow(this.nowMs(), this.state.clock);
+    return clockNow(this.nowMs() + Math.max(0, this.offsetMs ?? 0), this.state.clock);
+  }
+
+  /** Learns how far the device clock is off. A service time behind an earlier one says nothing. */
+  private heard(serverTime: number) {
+    const offset = serverTime < this.state.clock ? 0 : serverTime * 1000 - this.nowMs();
+    this.offsetMs = Math.abs(offset) <= skewMs ? 0 : offset;
+    this.deviceMs = this.nowMs();
+  }
+
+  /**
+   * A device clock behind a service time already seen was set back, so nobody knows which
+   * deadlines passed meanwhile. Text stays hidden until the service answers.
+   */
+  private checkClock() {
+    const device = this.nowMs();
+    if (device < this.deviceMs - skewMs) this.offsetMs = null;
+    this.deviceMs = device;
+    const clockBehind = this.offsetMs === null && device < this.state.clock * 1000 - skewMs;
+    if (clockBehind !== this.state.clockBehind) this.set({ clockBehind });
+  }
+
+  /** Waits for work that a stalled connection can hold up, but only for `closeWaitMs`. */
+  private within(work: Promise<unknown>) {
+    return new Promise<void>((resolve) => {
+      const timer = this.setTimer(resolve, closeWaitMs);
+      void work
+        .catch(() => {})
+        .then(() => {
+          this.clearTimer(timer);
+          resolve();
+        });
+    });
   }
 
   /** The rollback check value for the service, once both counters are known. */
@@ -308,17 +354,21 @@ export class LiveEngine {
   /**
    * Hides everything at once, then forgets the keys. Only a fresh page is certain to hold none of
    * them, so it reloads. A sync being applied finishes first: a message is decrypted only once, so
-   * it has to be stored before the page goes.
+   * it has to be stored before the page goes. A stalled connection cannot hold the page open.
    */
   async lock() {
     if (this.state.phase !== 'ready' || this.state.locking) return;
     this.set({ locking: true });
-    await this.applying?.catch(() => {});
     const session = this.session;
+    const settle = async () => {
+      await this.applying?.catch(() => {});
+      this.stop();
+      // Waits for a running encryption. The read then waits for every write made so far.
+      await session?.close().catch(() => {});
+      await this.deps.kv.get('account');
+    };
+    await this.within(settle());
     this.stop();
-    // Waits for a running encryption. The read then waits for every write made so far.
-    await session?.close().catch(() => {});
-    await this.deps.kv.get('account').catch(() => {});
     this.deps.reload();
   }
 
@@ -361,6 +411,7 @@ export class LiveEngine {
       clock: clock ?? 0,
       readIndicators: prefs?.readIndicators ?? true,
     };
+    this.checkClock();
     await this.expire();
     this.set({ phase: 'ready' });
     void this.run();
@@ -396,9 +447,7 @@ export class LiveEngine {
     this.session = null;
     this.stop();
     this.deps.wipe.set({ storeName, notice });
-    if (session) await session.close().catch(() => {});
-    // The adapter records the store and deletes it on the next load (`reload_required`).
-    if (storeName) await this.deps.port.destroy(storeName).catch(() => {});
+    // Nothing stays on screen or in memory while the rest waits.
     this.set({
       phase: 'signed-out',
       notice,
@@ -412,6 +461,9 @@ export class LiveEngine {
     });
     this.pins = undefined;
     this.pinsLoaded = false;
+    if (session) await this.within(session.close());
+    // The adapter records the store and deletes it on the next load (`reload_required`).
+    if (storeName) await this.deps.port.destroy(storeName).catch(() => {});
     await this.deps.kv.clear().catch(() => {});
     this.deps.reload();
   }
@@ -448,8 +500,8 @@ export class LiveEngine {
   private async rolledBack() {
     const session = this.session;
     this.session = null;
-    if (session) await session.close().catch(() => {});
-    await this.api.logout().catch(() => {});
+    if (session) await this.within(session.close());
+    await this.within(this.api.logout());
     await this.wipe(notices.rolledBack);
   }
 
@@ -465,6 +517,7 @@ export class LiveEngine {
   private async openCrypto() {
     const account = this.state.account;
     if (!account) return;
+    this.cryptoWaits = false;
     this.set({ crypto: 'opening' });
     try {
       const session = await this.deps.port.open({
@@ -494,6 +547,11 @@ export class LiveEngine {
       this.set({ crypto: 'ready' });
     } catch (error) {
       if (await this.failed(error)) return;
+      if (error instanceof ApiFailure && error.transient) {
+        // The browser is fine. Try again once the service answers a sync.
+        this.cryptoWaits = true;
+        return;
+      }
       // CryptoUnavailable or an SDK failure: chat stays off. Never fall back to readable text.
       if (!(error instanceof CryptoUnavailable)) console.warn('Encrypted chat could not start.');
       this.set({ crypto: 'unavailable' });
@@ -534,6 +592,8 @@ export class LiveEngine {
         if (!this.running) return;
         failures = 0;
         if (this.state.offline) this.set({ offline: false });
+        if (this.cryptoWaits) await this.openCrypto();
+        if (!this.running) return;
         this.applying = this.applySync(response, query.since === null);
         await this.applying;
         if (this.state.crypto !== 'ready') await this.sleep(20_000);
@@ -555,16 +615,23 @@ export class LiveEngine {
   /** Applies one sync response. Exposed for tests. */
   async applySync(response: SyncResponse, full: boolean) {
     const { kv } = this.deps;
+    this.heard(response.serverTime);
     const clock = Math.max(this.state.clock, response.serverTime);
     if (clock !== this.state.clock) {
       this.state = { ...this.state, clock };
       await kv.set('clock', clock);
     }
+    this.checkClock();
     // Keys and to-device events first, so envelopes in the same response can be decrypted.
     if (this.session) {
       try {
         await this.session.receiveSync(response.crypto);
-      } catch {
+      } catch (error) {
+        // Without an answer the SDK never got these events, and the service drops them once the
+        // cursor passes. Keep the cursor and take the same response again.
+        if (error instanceof ApiFailure && error.transient) throw error;
+        // A store that proved older than its records must not look ready until the next message.
+        if (await this.failed(error)) return;
         // The SDK reports its own failures. Envelopes it cannot decrypt show a placeholder.
       }
     }
@@ -738,8 +805,23 @@ export class LiveEngine {
     await this.decryptInto(base, envelope.ciphertext);
   }
 
-  /** Decrypts into the local copy. A missing room key keeps the ciphertext for a later sync. */
+  /**
+   * Decrypts into the local copy. The ciphertext is kept for later while the sender's keys are
+   * missing or the contact has to be verified again.
+   */
   private async decryptInto(message: LocalMessage, ciphertext: unknown) {
+    const key = 'decrypt:' + message.id;
+    // A message key works once, so a second attempt at the same time would only lose the text.
+    if (this.inflight.has(key)) return;
+    this.inflight.add(key);
+    try {
+      await this.decryptOnce(message, ciphertext);
+    } finally {
+      this.inflight.delete(key);
+    }
+  }
+
+  private async decryptOnce(message: LocalMessage, ciphertext: unknown) {
     const session = this.session;
     const contact = this.contactFor(message.conversationId);
     if (!session || !contact || message.acceptedAt === undefined) return;
@@ -763,7 +845,7 @@ export class LiveEngine {
       const code = (error as { code?: string } | null)?.code;
       // A second ciphertext for the same key material is never shown or stored.
       if (code === 'replayed') return;
-      if (code === 'missing_key') awaitingKey = ciphertext;
+      if (code === 'missing_key' || code === 'not_verified') awaitingKey = ciphertext;
     }
     await this.putMessage({ ...message, text, awaitingKey });
     if (text !== null) {
@@ -773,8 +855,9 @@ export class LiveEngine {
   }
 
   private async retryAwaitingKeys() {
-    for (const message of Object.values(this.state.messages)) {
-      if (message.from === 'contact' && message.awaitingKey !== undefined)
+    for (const id of Object.keys(this.state.messages)) {
+      const message = this.state.messages[id];
+      if (message?.from === 'contact' && message.awaitingKey !== undefined)
         await this.decryptInto(message, message.awaitingKey);
     }
   }
@@ -858,6 +941,7 @@ export class LiveEngine {
   setVisible(visible: boolean) {
     this.visible = visible;
     if (visible) {
+      this.checkClock();
       void this.expire().then((changed) => {
         if (changed) this.set({});
         this.markReads();
@@ -872,15 +956,16 @@ export class LiveEngine {
    */
   markReads() {
     if (!this.visible || !this.viewing || this.state.phase !== 'ready') return;
+    if (this.state.clockBehind) return;
     const presented = this.presented.get(this.viewing);
     if (!presented) return;
     const now = this.now();
-    const deviceNow = Math.floor(this.nowMs() / 1000);
+    const readNow = Math.floor((this.nowMs() + (this.offsetMs ?? 0)) / 1000);
     const newly: LocalMessage[] = [];
     for (const message of Object.values(this.state.messages)) {
       if (message.conversationId !== this.viewing || !presented.has(message.id)) continue;
       if (!canRecordRead(message, now)) continue;
-      newly.push(recordRead(message, deviceNow));
+      newly.push(recordRead(message, readNow));
     }
     if (!newly.length) return;
     void (async () => {
@@ -899,7 +984,9 @@ export class LiveEngine {
     if (readAt === undefined) return;
     this.inflight.add(key);
     try {
-      const result = await this.api.read(id, readAt);
+      // Read offline with a fast clock, the time can still lie ahead of the service.
+      const latest = Math.floor((this.nowMs() + (this.offsetMs ?? 0)) / 1000);
+      const result = await this.api.read(id, Math.min(readAt, latest));
       if (this.state.offline) this.reconnect();
       this.backoff.delete(key);
       const current = this.state.messages[id];
@@ -914,7 +1001,7 @@ export class LiveEngine {
       this.set({});
     } catch (error) {
       if (await this.failed(error)) return;
-      if (error instanceof ApiFailure && !error.transient) {
+      if (error instanceof ApiFailure && !error.transient && this.offsetMs !== null) {
         // The service answered. Keep the earlier deadline and stop reporting.
         const current = this.state.messages[id];
         if (current) await this.putMessage({ ...current, readPending: false });
@@ -940,6 +1027,7 @@ export class LiveEngine {
   /** One pass of deadlines, retries and pending reports. Exposed for tests. */
   async tick() {
     if (this.state.phase !== 'ready') return;
+    this.checkClock();
     const changed = await this.expire();
     if (changed) this.set({});
     this.markReads();
@@ -1347,6 +1435,17 @@ export class LiveEngine {
   private async verified(peerUserId: string) {
     const contact = this.state.contacts.find((c) => c.cryptoUserId === peerUserId);
     if (!contact) return;
+    // The adapter has the last word: a key that changed during the comparison verifies nobody.
+    const peer = await this.session?.peer(peerUserId).catch(() => null);
+    if (!peer?.verified) {
+      this.setNote(
+        contact.conversationId,
+        peer
+          ? 'Their installation changed during the check. Verify again.'
+          : 'The match could not be saved. Verify again.',
+      );
+      return;
+    }
     if (this.pins) {
       this.pins = pinVerified(this.pins, contact.conversationId, peerUserId);
       await this.deps.kv.set('pins', this.pins);
@@ -1358,6 +1457,9 @@ export class LiveEngine {
       if (!this.state.pinConflicts[contact.conversationId]) delete held[contact.conversationId];
       this.set({ held });
       await this.setContacts(mergeContacts(this.state.contacts, [updated], false));
+      // What arrived while this contact was not trusted can be read now.
+      await this.retryAwaitingKeys();
+      this.set({});
     } catch (error) {
       if (await this.failed(error)) return;
       if (error instanceof ApiFailure && !error.transient) {

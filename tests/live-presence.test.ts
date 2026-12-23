@@ -15,6 +15,7 @@ import {
   memoryVault,
   memoryWipe,
   syncResponse,
+  verifiedPins,
   type Handler,
 } from './live-client-fakes.ts';
 
@@ -38,6 +39,7 @@ const settle = async () => {
 async function engine(extra: Handler = () => undefined) {
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   const clock = { ms: t0 * 1000 };
   const net = { online: true };
   const http = fakeFetch((call) => {

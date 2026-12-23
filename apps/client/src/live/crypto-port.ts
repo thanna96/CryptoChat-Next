@@ -9,7 +9,10 @@ import type { CryptoRequestKind, SyncCrypto } from '@cryptochat/contracts/live';
 export class CryptoUnavailable extends Error {}
 
 export type CryptoRefusal =
-  /** The contact's identity is unknown or not verified by this installation. */
+  /**
+   * The contact's identity is unknown or not verified by this installation. A received envelope is
+   * untouched: keep it and retry after the contact was verified.
+   */
   | 'not_verified'
   /** The contact's identity changed after it was verified. A fresh verification is needed. */
   | 'changed'

@@ -25,12 +25,20 @@ let me;
 let session;
 const flows = new Map();
 const changes = new Map();
+/** How the contact looked when this page asked at the moment a comparison was done. */
+const atDone = new Map();
 
 function watch(flow) {
   if (flows.has(flow.id)) return;
   flows.set(flow.id, flow);
   changes.set(flow.id, 0);
-  flow.subscribe(() => changes.set(flow.id, changes.get(flow.id) + 1));
+  flow.subscribe(() => {
+    changes.set(flow.id, changes.get(flow.id) + 1);
+    if (flow.state === 'done' && !atDone.has(flow.id)) {
+      atDone.set(flow.id, null);
+      void session.peer(flow.peerUserId).then((peer) => atDone.set(flow.id, peer));
+    }
+  });
 }
 
 const describe = (error) => ({
@@ -158,6 +166,23 @@ window.harness = {
           r.onblocked = () => reject(new Error('blocked'));
         }),
     ),
+  clearStore: (name, store) =>
+    guard(
+      () =>
+        new Promise((resolve, reject) => {
+          const open = indexedDB.open(name);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction(store, 'readwrite');
+            tx.objectStore(store).clear();
+            tx.onabort = () => reject(tx.error);
+            tx.oncomplete = () => {
+              open.result.close();
+              resolve(true);
+            };
+          };
+        }),
+    ),
   sync: () =>
     guard(async () => {
       const crypto = await post('/__relay/sync', me);
@@ -185,6 +210,7 @@ window.harness = {
       decimals: flow.decimals ?? null,
       cancelCode: flow.cancelCode ?? null,
       changes: changes.get(id),
+      atDone: atDone.get(id) ?? null,
     };
   },
   act: (id, action) => guard(() => flows.get(id)[action]()),

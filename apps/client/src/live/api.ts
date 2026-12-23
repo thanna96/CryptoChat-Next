@@ -54,6 +54,9 @@ export class ApiFailure extends Error {
   }
 }
 
+/** How long a call may take before it counts as unanswered. A free host needs a minute to wake. */
+const answerWithinMs = 90_000;
+
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type ApiOptions = {
@@ -81,7 +84,7 @@ export function createApi({
     method: string,
     path: string,
     body?: unknown,
-    options: { signal?: AbortSignal; auth?: boolean } = {},
+    options: { signal?: AbortSignal; auth?: boolean; waitMs?: number } = {},
   ): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -89,13 +92,16 @@ export function createApi({
     if (token) headers.Authorization = 'Bearer ' + token;
     const reported = token ? state?.() : null;
     if (reported) headers[stateHeader] = reported;
+    // Without a limit one stalled connection would hold up everything queued behind it.
+    const limit = AbortSignal.timeout(answerWithinMs + (options.waitMs ?? 0));
+    const signal = options.signal ? AbortSignal.any([options.signal, limit]) : limit;
     let response: Response;
     try {
       response = await send(base + path, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: options.signal,
+        signal,
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
@@ -189,7 +195,7 @@ export function createApi({
         'GET',
         '/sync' + (since === null ? '' : `?since=${id(since)}&wait=${wait}`),
         undefined,
-        { signal },
+        { signal, waitMs: wait * 1000 },
       ),
   };
 }

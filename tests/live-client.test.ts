@@ -36,6 +36,7 @@ import {
   memoryVault,
   memoryWipe,
   syncResponse,
+  verifiedPins,
   type Handler,
 } from './live-client-fakes.ts';
 
@@ -291,7 +292,7 @@ test('sent status never moves backwards', () => {
     conversationId: 'c1',
     from: 'me',
     text: 'Invented',
-    timeMs: 0,
+    timeMs: t0 * 1000,
     status: 'read',
   };
   const update = applyUpdate(
@@ -461,6 +462,7 @@ async function engine(
   const kv = options.kv ?? memoryKv();
   const clock = options.now ?? { ms: t0 * 1000 };
   if (!kv.data.has('account')) await kv.set('account', account);
+  if (!kv.data.has('pins')) await kv.set('pins', verifiedPins());
   const port = fakeCrypto();
   options.prepare?.(port);
   const wipe = memoryWipe();
@@ -762,6 +764,7 @@ test('a message stopped silently, as by a block, keeps showing Sent without a no
 test('expired copies are removed on load before anything renders', async () => {
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('msg:m1', incoming({ deadline: t0 + 5 }));
   await kv.set('msg:m2', incoming({ id: 'm2' }));
   const { live } = await engine(() => undefined, { kv, now: { ms: (t0 + 5) * 1000 } });
@@ -774,6 +777,7 @@ test('expired copies are removed on load before anything renders', async () => {
 test('a retired installation wipes local data, reloads and removes the crypto store on start', async () => {
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('msg:m2', incoming({ id: 'm2' }));
   const { live, wipe, reloads } = await engine(
     ({ path }) =>
@@ -864,6 +868,7 @@ function mine(overrides: Partial<LocalMessage> = {}): LocalMessage {
 async function reloaded(message: LocalMessage, handler: Handler, nowMs: number) {
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('msg:' + message.id, message);
   return engine(handler, { kv, now: { ms: nowMs } });
 }
@@ -1388,6 +1393,7 @@ const stateOf = (call: { headers?: Record<string, string> }) => call.headers?.[s
 test('every call reports both counters once the crypto counter is known', async () => {
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('generation', 7);
   const { live, http } = await engine(
     ({ method, path }) => {
@@ -1526,6 +1532,7 @@ test('a crash, a failed commit, a lost reply, a retry and an offline reload neve
   const rule = stateRule();
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('generation', 3);
   let crypto = 2;
   const online =
@@ -1609,6 +1616,7 @@ test('a tab that takes over reports what the closed tab committed, not what it l
   };
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('generation', 5);
 
   // The first tab reports, stores a message and reports the higher counters.
@@ -1654,6 +1662,7 @@ test('a first report held up until a later page load advanced does not look like
   const rule = stateRule();
   const kv = memoryKv();
   await kv.set('account', account);
+  await kv.set('pins', verifiedPins());
   await kv.set('generation', 5);
   const prepare = (port: ReturnType<typeof fakeCrypto>) => {
     port.checkState = true;

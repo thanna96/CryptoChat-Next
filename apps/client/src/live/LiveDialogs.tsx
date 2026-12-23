@@ -109,7 +109,7 @@ export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props
                 </Text>
                 <Text style={styles.copy}>
                   Because both copies share one timer, someone who notices when a message disappears
-                  can still work out roughly when it was first read.
+                  can still work out when it was first read.
                 </Text>
                 <Button onPress={close}>Got it</Button>
               </>
@@ -463,13 +463,16 @@ function Check({
         Encrypted chat is unavailable in this browser, so verification cannot start.
       </Text>
     );
-  const status = contact.canMessage
-    ? 'You have verified each other.'
-    : contact.iVerified
-      ? `You verified ${who}. Waiting for them to verify you.`
-      : contact.theyVerified
-        ? `${who} verified you. Compare the code to finish.`
-        : 'Chatting starts after you both verify each other.';
+  const held = Boolean(state.held[contact.conversationId]);
+  const status = held
+    ? `Compare again with ${who} to keep chatting. Messages wait until then.`
+    : contact.canMessage
+      ? 'You have verified each other.'
+      : contact.iVerified
+        ? `You verified ${who}. Waiting for them to verify you.`
+        : contact.theyVerified
+          ? `${who} verified you. Compare the code to finish.`
+          : 'Chatting starts after you both verify each other.';
   const v = verification;
   return (
     <>
@@ -483,7 +486,7 @@ function Check({
       {note && <Feedback text={note} />}
       {(!v || v.state === 'done' || v.state === 'cancelled') && (
         <>
-          {v?.state === 'done' && <Text style={styles.copy}>The emoji matched.</Text>}
+          {v?.state === 'done' && !note && <Text style={styles.copy}>The emoji matched.</Text>}
           {v?.state === 'cancelled' && (
             <Text style={styles.copy}>
               {v.cancelCode === 'm.mismatched_sas'
@@ -491,7 +494,7 @@ function Check({
                 : 'Verification was cancelled.'}
             </Text>
           )}
-          {!contact.canMessage || v?.state === 'cancelled' ? (
+          {!contact.canMessage || held || v?.state === 'cancelled' ? (
             <Button onPress={start} label={`Start verification with ${who}`}>
               {v ? 'Start again' : 'Start verification'}
             </Button>

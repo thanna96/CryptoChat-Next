@@ -35,7 +35,7 @@ The site must be served from its root. Pass `createCryptoPort({ vendorUrl })` if
 ## What is persisted in IndexedDB
 
 - `<storeName>::matrix-sdk-crypto` and `<storeName>::matrix-sdk-crypto-meta` hold the SDK's account, device keys, private cross-signing keys, Olm sessions, tracked users and trust. The SDK encrypts them with the `storeKey` passed to `open()`, which the live client derives from the person's passphrase ([stored data](../../../../docs/privacy.md#stored-data)). A store opens only with the key it was created with.
-- `<storeName>::cryptochat-guard` holds a counter that rises with every change and the Olm positions this installation sent and received. A sent position is the recipient key, the sender's ratchet key, the chain index and a SHA-256 of the ciphertext. A received position is the sender key, ratchet key and chain index with the message ID. It holds no text and no key material. Positions are read from the Olm wire format, not computed. It lives as long as the installation.
+- `<storeName>::cryptochat-guard` holds a counter that rises with every change and the Olm positions this installation sent and received. A sent position is the recipient key, the sender's ratchet key, the chain index and a SHA-256 of the ciphertext. A received position is the sender key, ratchet key and chain index with the message ID. For each contact it also holds a SHA-256 of the identity key this installation verified last. It holds no text and no key material. Positions are read from the Olm wire format, not computed. It lives as long as the installation.
 - `localStorage` key `cryptochat.crypto.pending-deletes` lists stores that are waiting to be deleted. A legacy `<storeName>::cryptochat-replay` from earlier builds is deleted with the store.
 
 ## Deleting a store
@@ -44,11 +44,25 @@ The SDK does not release its IndexedDB connection on `close()`, so a store opene
 
 ## What the adapter refuses
 
-- `encrypt()` first fetches the contact's current keys from the service, so an identity change that no sync has announced yet is still seen. It refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). The contact must have exactly one device and it must be verified (`device_count`, `unsigned_device`). Only then does it claim a key and set up an Olm session, so a device the identity never signed costs no claim. The text is encrypted for that device alone with the SDK's `Device.encryptToDeviceEvent` (`m.olm.v1.curve25519-aes-sha2`, event type `cryptochat.message`) under `errorOnUnverifiedUserProblem`. The encrypted payload binds the conversation and message ID. No Megolm room key is shared. It never encrypts for a fallback or returns text.
+- `encrypt()` first fetches the contact's current keys from the service, so an identity change that no sync has announced yet is still seen. It refuses if the contact is unknown or unverified (`not_verified`) or their identity changed after verification (`changed`). See [the verified key](#the-verified-key). The contact must have exactly one device and it must be verified (`device_count`, `unsigned_device`). Only then does it claim a key and set up an Olm session, so a device the identity never signed costs no claim. The text is encrypted for that device alone with the SDK's `Device.encryptToDeviceEvent` (`m.olm.v1.curve25519-aes-sha2`, event type `cryptochat.message`) under `errorOnUnverifiedUserProblem`. The encrypted payload binds the conversation and message ID. No Megolm room key is shared. It never encrypts for a fallback or returns text.
 - `decrypt()` requires `TrustRequirement.CrossSigned`, the claimed sender, a device of that sender this installation verified, an `m.text` payload and the expected conversation and message ID. Otherwise it rejects with `undecryptable`. Megolm envelopes from earlier builds are refused the same way.
 - **Replays and deleted keys.** Olm deletes each message key once it has decrypted with it. The SDK refuses the same ciphertext again, including after a restart, and including a first message sent with a one-time or fallback key. The guard refuses a second ciphertext at a position it already accepted (`replayed`) and a retained copy of a message it already showed (`undecryptable`).
 - **Rollback.** See below. A refusal is `rolled_back`, and every later call on that session is refused too.
 - It sends no room messages, key backups or plaintext anywhere. It does not log.
+
+## The verified key
+
+The SDK keeps trusting every identity this account ever signed. If the service lists a contact's replaced identity again, the SDK calls it verified, with no warning. The adapter therefore keeps its own record:
+
+1. When this person has confirmed a comparison, the SDK has finished it and the SDK shows its signature on the contact's identity, the guard stores a digest of that one identity key. A comparison during which the key changed records nothing. The contact's client must also have vouched for that key in the comparison's closing `mac` event. The SDK ignores a listed identity that the event does not name, and its signature may be from an earlier comparison. An installation ID that equals the key does not count, because the service picks those IDs. If a batch of events cannot be gone through completely, no comparison open at that moment counts.
+2. Confirming a comparison deletes the contact's earlier record and rules out every other comparison with them. Only the one just confirmed can make them trusted again. An event that merely ends the request is not a finished comparison.
+3. `peer()`, `encrypt()` and `decrypt()` trust a contact only while the SDK does and the current key matches the record. A signed identity without a matching record counts as `changed`.
+4. Every key query compares the contact's key with the record. A different key deletes it for good, so an older identity that comes back needs a fresh comparison, and so does the current one afterwards.
+5. A master or self-signing key object must hold exactly one key under its own name.
+
+A message from a contact without a record is refused with `not_verified` before the SDK sees it. The client keeps its ciphertext and reads it after a fresh comparison, unless it expires first.
+
+A contact verified before this record existed has none, so both people verify again. That is intended: SDK 18.9.2, used until 22 December 2026, had published flaws in emoji verification ([GHSA-88h7-52fr-r3r8](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-88h7-52fr-r3r8), [GHSA-45gv-27rj-p9hg](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-45gv-27rj-p9hg)), and `npm audit` did not report them. Watch the SDK's own advisories.
 
 ## Rollback
 
@@ -70,7 +84,7 @@ What it does not cover:
 - A restored copy shows its stored conversation until the service answers. It shows nothing new.
 - A healthy page load can still be retired like a restored copy if the profile could not record its run ID, for example because storage was full, and its first request then arrives after a later page load advanced a counter. The service fails closed.
 - Undelivered ciphertext that the service deletes on expiry stays decryptable to a copy of the recipient's store, because Olm keeps the keys it has not used yet.
-- Old ratchet state may remain in browser files after it changes. This was not measured for Olm.
+- Old state stays in Chromium's database files after it changes or is deleted, until the browser compacts them. That includes Olm sessions, message records and the wrapped key of a wiped profile. Someone with a copy of the files and the passphrase can read it. Nothing was found in Playwright WebKit's files. A page cannot force a browser to overwrite them.
 
 ## Checks
 

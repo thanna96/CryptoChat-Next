@@ -5,17 +5,15 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
   type ViewInstance,
 } from 'react-native';
 import type { Sheet } from '../components/Dialogs';
-import { Avatar, Button, colors, Icon, shared, Tool } from '../components/ui';
+import { Avatar, Button, colors, Flip, Icon, shared, ThemeSetting, Tool } from '../components/ui';
 import { restoreFocus } from '../platform/keyboard';
 import { TextField } from '../platform/TextField';
 import type { EngineState, LiveEngine } from './engine';
-import { wording } from './deployment';
 import { idleLockMs } from './idle';
 import { describeInstallation } from './SignIn';
 
@@ -117,7 +115,6 @@ export function LiveDialogs({ sheet, engine, state, contact, open, show }: Props
               </>
             )}
           </ScrollView>
-          <Text style={styles.notice}>{wording.short}</Text>
         </View>
       </View>
     </Modal>
@@ -169,10 +166,10 @@ function Small({
       onPress={onPress}
       style={({ hovered, pressed }) => [
         styles.small,
-        (hovered || pressed) && { backgroundColor: colors.mint },
+        (hovered || pressed) && { backgroundColor: colors.soft },
       ]}
     >
-      <Text style={[styles.smallText, danger && { color: colors.warning }]}>{children}</Text>
+      <Text style={[styles.smallText, danger && { color: colors.fail }]}>{children}</Text>
     </Pressable>
   );
 }
@@ -213,7 +210,7 @@ function Contacts({
         <TextField
           accessibilityLabel="Username to add"
           placeholder="Exact username"
-          placeholderTextColor={colors.subtle}
+          placeholderTextColor={colors.muted}
           value={username}
           onChangeText={setUsername}
           autoCapitalize="none"
@@ -582,13 +579,13 @@ function Settings({
           <Text style={styles.name}>Read indicators</Text>
           <Text style={shared.sub}>Hide read labels without changing when a message expires.</Text>
         </View>
-        <Switch
-          accessibilityLabel="Read indicators"
+        <Flip
+          label="Read indicators"
           value={state.readIndicators}
-          onValueChange={async (value) => setFeedback(await engine.setReadIndicators(value))}
-          trackColor={{ true: colors.accent, false: '#A6B8B4' }}
+          onChange={async (value) => setFeedback(await engine.setReadIndicators(value))}
         />
       </View>
+      <ThemeSetting />
       <Button quiet onPress={() => show('expiry')}>
         How expiry works
       </Button>
@@ -636,24 +633,24 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(9,31,27,0.38)',
+    backgroundColor: colors.scrim,
     padding: 18,
   },
   card: {
     maxWidth: 440,
     width: '100%',
     maxHeight: '90%',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surface,
     borderRadius: 23,
     overflow: 'hidden',
-    boxShadow: '0 20px 76px rgba(25,45,40,0.16)',
+    boxShadow: `0 20px 76px ${colors.shadow}`,
   },
   top: {
     minHeight: 64,
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.line,
   },
   body: { padding: 20, gap: 13 },
   profile: { alignItems: 'center', gap: 5, paddingBottom: 8 },
@@ -661,14 +658,7 @@ const styles = StyleSheet.create({
   preview: { gap: 4, padding: 12, borderRadius: 12, backgroundColor: colors.canvas },
   toggle: { gap: 14, paddingVertical: 7 },
   name: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 3 },
-  owner: { gap: 12, borderBottomWidth: 1, borderColor: colors.border, paddingBottom: 18 },
-  notice: {
-    fontSize: 12,
-    textAlign: 'center',
-    color: colors.muted,
-    backgroundColor: colors.canvas,
-    padding: 13,
-  },
+  owner: { gap: 12, borderBottomWidth: 1, borderColor: colors.line, paddingBottom: 18 },
   contact: { gap: 8, paddingVertical: 4 },
   section: { gap: 6, paddingTop: 6 },
   sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.muted },
@@ -677,7 +667,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#D6E2DE',
+    borderColor: colors.field,
     paddingHorizontal: 12,
     fontSize: 15,
     color: colors.ink,
@@ -687,7 +677,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 18,
     justifyContent: 'center',
-    backgroundColor: colors.pale,
+    backgroundColor: colors.tint,
   },
   smallText: { fontSize: 14, fontWeight: '600', color: colors.accent },
   feedback: { fontSize: 14, lineHeight: 20, color: colors.ink },
@@ -695,7 +685,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     padding: 17,
-    backgroundColor: colors.pale,
+    backgroundColor: colors.tint,
     borderRadius: 16,
   },
   emojiRow: { flexWrap: 'wrap', justifyContent: 'center', gap: 10 },

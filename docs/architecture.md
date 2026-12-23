@@ -6,7 +6,7 @@
 
 | Location                   | Responsibility                                                                                                                |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `apps/client`              | Provisional Expo Router and TypeScript client for web and iPhone. Keep the demo label visible throughout the journey.         |
+| `apps/client`              | Provisional Expo Router and TypeScript client for web and iPhone. Colors come from `src/platform/palette.ts` only.            |
 | `packages/contracts`       | Shared data shapes for presenting conversations. A displayed state carries no proof of identity or delivery.                  |
 | `packages/fixtures`        | Invented people, messages and scenarios. Keep these isolated from any future live account.                                    |
 | `apps/client/src/platform` | Platform-specific behavior. Keep browser and native APIs out of shared contracts and fixtures.                                |

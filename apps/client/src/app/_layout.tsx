@@ -1,3 +1,4 @@
+import '../platform/palette.css';
 import '../platform/web.css';
 import { Slot } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';

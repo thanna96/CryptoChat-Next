@@ -50,11 +50,11 @@ Each test uses its own disposable cluster with a private Unix socket. Leave any 
 
 ## Walk through the demo
 
-1. Confirm the local demo notice stays visible. Find a person by name, open the conversation, then go back. The keyboard should return to the previous row or to search if the row left the list.
+1. Find a person by name, open the conversation, then go back. The keyboard should return to the previous row or to search if the row left the list.
 2. Try a multiline Unicode draft, switch contacts and return. Send locally and confirm a single bubble. Reload to check that local changes disappear.
 3. Cancel Kai's simulated verification. Confirm that composing stays unavailable until a simulated match. No real identity check takes place.
 4. Try Theo's failed message while simulating offline behavior. Reconnect and confirm a single copy. Hide read labels and inspect the expiry explanation. Sample messages have no running deletion timer.
-5. Walk through settings and confirmation dialogs with a screen reader. Check that sender, message, status, controls and the demo warning are understandable without relying on color. Repeat at large text sizes.
+5. Walk through settings and confirmation dialogs with a screen reader. Check that sender, message, status, and controls are understandable without relying on color. Repeat at large text sizes and in dark mode.
 
 ## Isolated verification proof
 

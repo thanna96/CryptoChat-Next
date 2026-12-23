@@ -15,8 +15,8 @@ export type RateLimits = {
   codeDay: RateRule;
   /** Codes per client network address. On the local build every client is 127.0.0.1. */
   codeClient: RateRule;
-  /** Verification attempts per email address. */
-  verify: RateRule;
+  /** The same over a day, so one client cannot use up the mail everyone shares. */
+  codeClientDay: RateRule;
   /** Verification attempts per client network address. */
   verifyClient: RateRule;
   /** Username checks per account: exact lookups, contact requests and taken usernames. */
@@ -38,7 +38,7 @@ export const defaultRateLimits: RateLimits = {
   code: { count: 5, seconds: 600 },
   codeDay: { count: 20, seconds: 86_400 },
   codeClient: { count: 30, seconds: 600 },
-  verify: { count: 20, seconds: 600 },
+  codeClientDay: { count: 60, seconds: 86_400 },
   verifyClient: { count: 100, seconds: 600 },
   lookup: { count: 30, seconds: 600 },
   request: { count: 30, seconds: 3600 },
@@ -100,7 +100,14 @@ export function rateLimitsFromEnv(value: string | undefined): Partial<RateLimits
   return limits;
 }
 
-export type MailMessage = { to: string; code: string; at: number; purpose: CodePurpose };
+export type MailMessage = {
+  to: string;
+  code: string;
+  at: number;
+  purpose: CodePurpose;
+  /** Goes along once the address has used up its codes. */
+  backup?: string;
+};
 
 export class MailSink {
   messages: MailMessage[] = [];

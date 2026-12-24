@@ -24,10 +24,8 @@ test('the hosted wording names the hosted service and claims nothing about secur
 
 test('the landing page keeps its limits now that no bar repeats them', () => {
   const landing = readFileSync('apps/client/src/live/Landing.tsx', 'utf8');
-  assert.match(
-    landing,
-    /This is a test build\. Its security has not been independently reviewed\./,
-  );
+  // The owner removed the hosted line about review. Nothing may claim the opposite.
+  assert.doesNotMatch(landing, /independently (reviewed|assessed)|proven secure/);
   assert.match(landing, /Use invented names and text only\./);
   assert.match(landing, /can still copy or photograph what you send/);
   assert.match(landing, /Nobody can reset a forgotten passphrase/);

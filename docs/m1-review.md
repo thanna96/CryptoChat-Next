@@ -91,7 +91,7 @@ This is the review [#7](https://github.com/thanna96/CryptoChat-Next/issues/7) as
 - **Who it covers.** The reviewers support the owner and one or two people they know. They advise against letting anyone else sign up without an outside assessment. The owner was told this and keeps sign-up open to everyone. No review supports that part.
 - **Limits the owner accepts.** Someone who controls a person's mailbox can replace that person's browser without a warning first. A device that is offline with its clock set back can still show expired text.
 - **Limits the owner did not accept.** Deleted data stayed in the browser's files, and anyone who knew an address could use up its sign-in codes. #126 and #125 answer them. #126 also keeps a wrong clock on the service's machine from freeing an old message ID. What is left of each is in the [privacy controls](privacy.md#stored-data) and the [hosting guide](hosting.md#what-free-means-here).
-- **No outside assessment.** The owner decided that there will be none, so nothing here may be called independently assessed or proven secure. The landing page and the sign-in mail keep saying so.
+- **No outside assessment.** The owner decided that there will be none, so nothing here may be called independently assessed or proven secure. The sign-in mail keeps saying so. The owner removed the line from the hosted landing page the same day.
 
 The decision approves no spending, distribution, outreach or real conversations.
 

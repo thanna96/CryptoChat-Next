@@ -42,9 +42,7 @@ const steps = [
 ];
 
 const limits = [
-  hosted
-    ? 'This is a test build. Its security has not been independently reviewed.'
-    : 'This is a local development build. Its security is unproven.',
+  ...(hosted ? [] : ['This is a local development build. Its security is unproven.']),
   'Use invented names and text only.',
   'The other person can still copy or photograph what you send.',
   'It runs on the web only and sends no notifications.',

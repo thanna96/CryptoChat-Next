@@ -84,6 +84,8 @@ The owner decided [#7](https://github.com/thanna96/CryptoChat-Next/issues/7): go
 
 The owner also decided that the outside assessment in [#65](https://github.com/thanna96/CryptoChat-Next/issues/65) will never be done. No assessor was contacted. No text may claim or suggest that the security was independently assessed.
 
+The owner then had the line "This is a test build. Its security has not been independently reviewed." removed from the hosted landing page. This replaces the statements above that the page keeps saying so. The other limits stay on the page, and the sign-in mail and the README still say it.
+
 The hosted build got the corrections up to [#123](https://github.com/thanna96/CryptoChat-Next/pull/123) the same day, with the owner's approval. A later deployment needs a new one.
 
 ## Trade-offs in the answers to #6 · 17 December 2026 UTC

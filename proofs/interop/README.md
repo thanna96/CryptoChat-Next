@@ -6,7 +6,7 @@
 
 ## Run locally
 
-Use an Apple silicon Mac with Xcode, an iPhone 17 simulator runtime, the [pinned Node and npm versions](../../README.md#run-locally) and the [root test dependencies](../../docs/verification.md#clean-checkout). The source and Xcode target allow simulator builds only. Choose each browser separately.
+Use an Apple silicon Mac with Xcode, an iPhone 17 simulator runtime, the [pinned Node and npm versions](../../README.md#run-the-demo) and the [root test dependencies](../../docs/verification.md#clean-checkout). The source and Xcode target allow simulator builds only. Choose each browser separately.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

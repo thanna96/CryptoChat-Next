@@ -1,15 +1,28 @@
 # CryptoChat Next
 
-A one-to-one messenger in development for the web and iPhone.
+A one-to-one messenger for the web. Text is encrypted in your browser. A message lasts seven days unread and seven days after it is first read.
 
-[Run the demo](#run-locally) · [Run the local build](#run-the-local-build) · [Beta roadmap](https://github.com/thanna96/CryptoChat-Next/issues/27) · [Security](SECURITY.md)
+**[Open CryptoChat → cryptochat-next.onrender.com](https://cryptochat-next.onrender.com/)**
+
+[Use the site](#use-the-site) · [Run the demo](#run-the-demo) · [Run the local build](#run-the-local-build) · [Beta roadmap](https://github.com/thanna96/CryptoChat-Next/issues/27) · [Security](SECURITY.md)
 
 > [!IMPORTANT]
-> **The default build is a local demo. Use invented text.** It has no real accounts, encryption, message delivery or secure storage. The people, portraits, verification codes and receipts are fictional. Reloading or resetting the demo clears your changes.
->
-> **The [local build](#run-the-local-build) is for development on one machine.** It signs in, verifies contacts and encrypts chat through a local service. Its security is unproven, so use invented people and text there too.
+> **This is a test build. Use invented names and text.** Nobody outside the project has assessed its security, and it is not ready for real conversations. The [review](docs/m1-review.md#decision) lists the known limits.
 
-## Run locally
+## Use the site
+
+Anyone with an email address can sign up.
+
+1. Choose **Sign up** and enter the code sent to your email. Check the spam folder if it does not arrive.
+2. Choose a username and a passphrase for this browser. Nobody can reset the passphrase.
+3. Add someone by exact username. They accept your request before either of you can write.
+4. Compare the emoji and numbers with them, confirm on both sides and chat.
+
+An account works in one browser at a time. There are no notifications, so a new message shows only while the app is open. The site runs on free plans and sleeps when unused, so the first visit can take about a minute. The [hosting guide](docs/hosting.md#what-free-means-here) explains what else that means.
+
+## Run the demo
+
+The default build is a demo with fictional people, messages and verification codes. It has no accounts, encryption or message delivery, and reloading clears your changes.
 
 Start in the repository root with **Node.js 24.18.1** and **npm 11.16.0**. If you use nvm, run `nvm install` and `nvm use` to select the [pinned version](.nvmrc).
 
@@ -22,7 +35,7 @@ Open the local URL printed by Expo. You can start exploring immediately without 
 
 ## Run the local build
 
-The local build is a working messenger for one machine. It needs PostgreSQL 16 server binaries, for example from `brew install postgresql@16`. No database service has to be running.
+The local build is the messenger behind the site, running on one machine with a local mail page in place of real email. It needs PostgreSQL 16 server binaries, for example from `brew install postgresql@16`. No database service has to be running.
 
 ```sh
 npm ci --ignore-scripts
@@ -38,17 +51,13 @@ Open `http://127.0.0.1:4400/` in two separate browser profiles, such as two brow
 
 Signing in from a third profile offers to replace the installation. Replacing retires the old profile, keeps no history and makes contacts verify again. `npm run live:reset` deletes the local data in `.local/`. The [service notes](apps/service/README.md) list the configuration and what the service can see.
 
-**Limits.** Web only. An iPhone build needs a native SDK binding and signing. The local build runs on one machine and sends no real mail. A hosted test build with real sign-in mail runs on free plans and lets anyone with an email address sign up: see the [hosting guide](docs/hosting.md). The [single-candidate proof](proofs/candidate/README.md) found that a restored older browser profile can replay a message and reuse a message key, and that received message keys could not be deleted. The [follow-up](proofs/candidate/README.md#follow-up-in-the-live-build--16-december-2026-utc) carries text over Olm, which deletes each key once used, and retires a restored profile when it next reaches the service. Undelivered ciphertext stays readable to the recipient's store, so expiry still depends on the service deleting it on time. A crash between decrypting and storing loses that message. A restored copy run outside the client, or restored after changes it never reported, is not caught. Messages and keys in the browser profile are [encrypted under a passphrase](docs/privacy.md#stored-data), which protects a copied or stolen profile only as well as the passphrase resists guessing.
+**Limits.** Web only. An iPhone build needs a native SDK binding and signing. The [single-candidate proof](proofs/candidate/README.md) found that a restored older browser profile can replay a message and reuse a message key, and that received message keys could not be deleted. The [follow-up](proofs/candidate/README.md#follow-up-in-the-live-build--16-december-2026-utc) carries text over Olm, which deletes each key once used, and retires a restored profile when it next reaches the service. Undelivered ciphertext stays readable to the recipient's store, so expiry still depends on the service deleting it on time. A crash between decrypting and storing loses that message. A restored copy run outside the client, or restored after changes it never reported, is not caught. Messages and keys in the browser profile are [encrypted under a passphrase](docs/privacy.md#stored-data), which protects a copied or stolen profile only as well as the passphrase resists guessing.
 
-## What the beta must prove
+## Where the project stands
 
-The goal is private chat with automatic encryption. Two people will find each other by exact username, accept a contact request and verify each other before messaging. Each account uses either one iPhone or one browser profile at a time. Switching requires explicit replacement and fresh verification. History stays behind.
+On 23 December 2026 the owner decided to go ahead on the web, with invented content only. The [M1 review](docs/m1-review.md#decision) has the terms and the limits. There will be no outside security assessment. An iPhone app stays in scope for later. The [candidate comparison](docs/messaging-stacks.md) covers the assessed SDKs and services.
 
-**The local build is a test build.** The owner asked for a working app on 16 December 2026. On 23 December the owner decided to go ahead on the web, with invented content only. The [M1 review](docs/m1-review.md#decision) has the terms and the limits. No outside review has assessed the security, so nothing here is ready for real conversations. The [candidate comparison](docs/messaging-stacks.md) covers the assessed SDKs and services.
-
-The current milestone tests [verified delivery between Safari and iPhone](https://github.com/thanna96/CryptoChat-Next/issues/6), [installation replacement and revocation](https://github.com/thanna96/CryptoChat-Next/issues/18) and [message expiry](https://github.com/thanna96/CryptoChat-Next/issues/19). The proposed rule gives an unread message seven days. A first read in that window starts a full seven days for both people, so a read message lasts seven days after it was first seen. The demo illustrates the rule without deleting messages on a timer.
-
-The [issue tracker](https://github.com/thanna96/CryptoChat-Next/issues/27) lists the six milestones, dependencies and acceptance criteria. The [decision record](docs/decisions.md) explains changes to the [original plan](CryptoChat-Next-Plan.html) and [brief](CryptoChat-Next.prompt.txt).
+The remaining work covers accounts, conversations, privacy, accessibility and beta readiness. The [issue tracker](https://github.com/thanna96/CryptoChat-Next/issues/27) lists the six milestones, dependencies and acceptance criteria. The [decision record](docs/decisions.md) explains changes to the [original plan](CryptoChat-Next-Plan.html) and [brief](CryptoChat-Next.prompt.txt).
 
 ## Verify a change
 
